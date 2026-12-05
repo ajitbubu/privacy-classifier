@@ -189,6 +189,9 @@ tasks = sa.Table(
     sa.Column("error_code", sa.String(100), nullable=True),
     sa.Column("created_ms", sa.BigInteger, nullable=False),
     sa.Column("finished_ms", sa.BigInteger, nullable=True),
+    # migration 0040: what became of a read task's object (result, failure, found, new), for the
+    # run's summary when its last task ends
+    sa.Column("outcome", sa.JSON, nullable=True),
     sa.UniqueConstraint("run_id", "object_key", name="uq_tasks_run_object"),
     sa.Index("ix_tasks_status_run", "status", "run_id", "not_before_ms"),
 )
@@ -1149,7 +1152,7 @@ class Store:
 
     # --- gap T114: the task ledger (PostgreSQL only) -----------------------------------------
 
-    def _ledger(self) -> None:
+    def require_ledger(self) -> None:
         """The ledger needs FOR UPDATE SKIP LOCKED: refused on SQLite, never run there without it."""
         if self.engine.dialect.name != "postgresql":
             raise StoreError("ledger_needs_postgres")
@@ -1158,7 +1161,7 @@ class Store:
         """New ready tasks for the lease's run, fenced on it. Each item: id, kind, object_key and
         optionally locator (masked) and ref_sealed. A task whose object_key the run already has
         is left out (a repeated listing adds nothing). Returns how many were added."""
-        self._ledger()
+        self.require_ledger()
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
         if not items:
@@ -1178,7 +1181,7 @@ class Store:
                     run_id: str | None = None) -> list[TaskClaim]:
         """Ready tasks of running runs, claimed for this worker: each a new generation, its
         attempts counted. Rows another worker is claiming are skipped, never waited for."""
-        self._ledger()
+        self.require_ledger()
         now = self.clock()
         with self.engine.begin() as conn:
             query = (sa.select(tasks.c.id, tasks.c.run_id, tasks.c.kind, tasks.c.generation,
@@ -1214,27 +1217,31 @@ class Store:
         self._fence(conn, claim.lease)
 
     def heartbeat_task(self, claim: TaskClaim) -> None:
-        self._ledger()
+        self.require_ledger()
         with self.engine.begin() as conn:
             self._fence_task(conn, claim)
 
     def commit_task(self, claim: TaskClaim, asset: AssetRecord,
                     stored: list[StoredFinding] | None,
                     events: list[tuple[str, dict[str, Any]]] | None = None,
-                    looked_for: set[str] | None = None) -> dict[str, Any]:
+                    looked_for: set[str] | None = None,
+                    outcome: dict[str, Any] | None = None) -> dict[str, Any]:
         """One read task's outcome and the task done, in one transaction fenced on the claim and
-        the run's lease (record_asset's writes): a replaced or duplicate worker writes nothing."""
-        self._ledger()
+        the run's lease (record_asset's writes): a replaced or duplicate worker writes nothing.
+        outcome (what became of the object) is kept with the task, with how many findings were
+        new, for the run's summary."""
+        self.require_ledger()
         with self.engine.begin() as conn:
             self._fence_task(conn, claim)
             result = self._record_asset(conn, claim.lease, asset, stored, events, looked_for)
+            kept = {**outcome, "new": len(result["new_keys"])} if outcome is not None else None
             conn.execute(tasks.update().where(tasks.c.id == claim.task_id).values(
-                status="done", finished_ms=self.clock(), claimed_by=None))
+                status="done", finished_ms=self.clock(), claimed_by=None, outcome=kept))
         return result
 
     def finish_task(self, claim: TaskClaim) -> None:
         """A task with nothing of its own to write (a discovery) done, fenced as a commit."""
-        self._ledger()
+        self.require_ledger()
         with self.engine.begin() as conn:
             self._fence_task(conn, claim)
             conn.execute(tasks.update().where(tasks.c.id == claim.task_id).values(
@@ -1243,7 +1250,7 @@ class Store:
     def fail_task(self, claim: TaskClaim, code: str, retry_after_ms: int | None = None) -> None:
         """A task that could not be done: ready again after retry_after_ms (a throttled source),
         or failed with its code (counted against the run, never as nothing found)."""
-        self._ledger()
+        self.require_ledger()
         now = self.clock()
         with self.engine.begin() as conn:
             self._fence_task(conn, claim)
@@ -1257,7 +1264,7 @@ class Store:
     def sweep_tasks(self, stale_after_ms: int, max_attempts: int = 3) -> dict[str, int]:
         """Claims whose worker stopped beating: ready again for another, or dead (counted as
         failed, code task_attempts_exhausted) after max_attempts. Returns the counts."""
-        self._ledger()
+        self.require_ledger()
         now = self.clock()
         out = {"ready": 0, "dead": 0}
         with self.engine.begin() as conn:
@@ -1274,9 +1281,106 @@ class Store:
                 out["dead" if dead else "ready"] += 1
         return out
 
+    def fail_ledger_run(self, claim: TaskClaim, code: str) -> None:
+        """A discovery that failed (the source could not be listed): the task failed and the run
+        with it, as run_job fails a run whose listing fails. Objects already read keep their
+        results, the others their earlier state; nothing is taken to be gone."""
+        self.require_ledger()
+        now = self.clock()
+        with self.engine.begin() as conn:
+            self._fence_task(conn, claim)
+            conn.execute(tasks.update().where(tasks.c.id == claim.task_id).values(
+                status="failed", finished_ms=now, claimed_by=None, error_code=code))
+            self._close_ledger_run(conn, claim.lease, "failed", {"error": code}, code)
+
+    def _close_ledger_run(self, conn: sa.Connection, lease: Lease, status: str,
+                          summary: dict[str, Any], error_code: str | None) -> None:
+        conn.execute(runs.update().where(runs.c.id == lease.run_id).values(
+            status=status, finished_ms=self.clock(), summary=summary, error_code=error_code))
+        conn.execute(leases.update().where(leases.c.source_id == lease.source_id)
+                     .where(leases.c.generation == lease.generation)
+                     .values(holder_run_id=None, heartbeat_ms=None))
+
+    def finish_ledger_runs(self) -> list[str]:
+        """Running ledger runs with no task left ready or claimed, finished (each by one caller):
+        failed when the discovery failed or died; else partial when an object failed or a task
+        failed or died, completed otherwise. The summary counts objects as run_job's does."""
+        self.require_ledger()
+        open_task = (sa.exists().where(tasks.c.run_id == runs.c.id)
+                     .where(tasks.c.status.in_(("ready", "claimed"))))
+        finished = []
+        with self.engine.begin() as conn:
+            rows = conn.execute(
+                sa.select(runs.c.id, runs.c.source_id, runs.c.lease_generation, runs.c.versions)
+                .where(runs.c.status == "running")
+                .where(sa.exists().where(tasks.c.run_id == runs.c.id)).where(~open_task)
+                .with_for_update(of=runs, skip_locked=True)).all()
+            for row in rows:
+                lease = Lease(row.source_id, row.id, int(row.lease_generation))
+                try:
+                    self._fence(conn, lease)
+                except LeaseLost:
+                    continue  # another run took the source; that run's start marked this one
+                found = conn.execute(sa.select(tasks.c.kind, tasks.c.status, tasks.c.error_code,
+                                               tasks.c.outcome)
+                                     .where(tasks.c.run_id == row.id)).all()
+                discovery = [t for t in found if t.kind == "discover"]
+                if any(t.status != "done" for t in discovery):
+                    code = next(t.error_code for t in discovery if t.status != "done")
+                    self._close_ledger_run(conn, lease, "failed", {"error": code}, code)
+                    finished.append(row.id)
+                    continue
+                counts: dict[str, int] = {}
+                failures: dict[str, int] = {}
+                new = 0
+                for task in found:
+                    if task.kind != "read":
+                        continue
+                    if task.status != "done":  # failed or dead: the object was not read
+                        code = task.error_code or "task_failed"
+                        failures[code] = failures.get(code, 0) + 1
+                        counts["failed"] = counts.get("failed", 0) + 1
+                        continue
+                    outcome = task.outcome or {"result": "scanned"}
+                    counts[outcome["result"]] = counts.get(outcome["result"], 0) + 1
+                    if outcome.get("failure"):
+                        failures[outcome["failure"]] = failures.get(outcome["failure"], 0) + 1
+                    new += int(outcome.get("new", 0))
+                ledger_versions = (row.versions or {}).get("ledger", {})
+                summary = {"assets": counts, "failures": failures, "new_findings": new,
+                           "full_rescan": bool(ledger_versions.get("full_rescan", False)),
+                           "ledger": {"tasks": len(found)}}
+                self._close_ledger_run(conn, lease, "partial" if failures else "completed",
+                                       summary, None)
+                finished.append(row.id)
+        return finished
+
+    def ledger_progress(self, run_id: str) -> None:
+        """A ledger run's progress for the Scans page: objects listed (once its discovery is
+        done) and objects ended. Only while it runs."""
+        self.require_ledger()
+        with self.engine.begin() as conn:
+            found = {(str(r.kind), str(r.status)): int(r.n) for r in conn.execute(
+                sa.select(tasks.c.kind, tasks.c.status, sa.func.count().label("n"))
+                .where(tasks.c.run_id == run_id).group_by(tasks.c.kind, tasks.c.status)).all()}
+            listed = sum(n for (kind, _), n in found.items() if kind == "read")
+            ended = sum(n for (kind, status), n in found.items()
+                        if kind == "read" and status in ("done", "failed", "dead"))
+            discovered = found.get(("discover", "done"), 0) > 0
+            conn.execute(runs.update().where(runs.c.id == run_id)
+                         .where(runs.c.status == "running")
+                         .values(assets_total=listed if discovered else None, assets_done=ended))
+
+    def run_job_state(self, run_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        """The job and versions a run started with (a ledger worker reads it as they say)."""
+        with self._read() as conn:
+            row = conn.execute(sa.select(runs.c.job_snapshot, runs.c.versions)
+                               .where(runs.c.id == run_id)).one()
+        return dict(row.job_snapshot), dict(row.versions)
+
     def task_counts(self, run_id: str) -> dict[str, int]:
         """A run's tasks by status (every status, zero included)."""
-        self._ledger()
+        self.require_ledger()
         with self._read() as conn:
             found: dict[str, int] = {str(row[0]): int(row[1]) for row in conn.execute(
                 sa.select(tasks.c.status, sa.func.count()).where(tasks.c.run_id == run_id)

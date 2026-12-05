@@ -390,6 +390,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - API: uvicorn pii_app.api:app --host 127.0.0.1 --no-access-log
 - Worker: python -m pii_app.worker
 - Scheduled jobs: privacy-scan run --job job.yaml | privacy-scan serve --job a.yaml --job b.yaml
+- One run shared by many workers (gap T114; PostgreSQL and PII_LEDGER_KEY_FILE): privacy-scan run --job a.yaml --ledger,
+  then python -m pii_app.worker --role all on each machine (jobs/ledger.py)
 - Inventory report: privacy-scan report --job job.yaml [--format html|jsonl|summary] [--out file]
 - Operations: privacy-scan runs --job job.yaml | privacy-scan sources test --job job.yaml
 - Where the data is, before a large scan (gap T111): privacy-scan sources estate --job a.yaml [--job b.yaml] (listing counts and bytes; reads no content)

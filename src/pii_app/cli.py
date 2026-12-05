@@ -95,6 +95,9 @@ def ops_main(argv: list[str]) -> None:
     mig.add_argument("--yes", action="store_true", help="confirm a move to an older revision")
     run = sub.add_parser("run", help="run one scan job")
     run.add_argument("--job", required=True)
+    # gap T114: queue the run in the task ledger (PostgreSQL) for `python -m pii_app.worker
+    # --role all` workers instead of reading it here; prints the run and returns at once
+    run.add_argument("--ledger", action="store_true")
     serve = sub.add_parser("serve", help="run jobs continuously on their interval_minutes")
     serve.add_argument("--job", action="append", required=True)
     report = sub.add_parser("report", help="write the inventory report for a job's source")
@@ -347,7 +350,10 @@ def ops_main(argv: list[str]) -> None:
                     write(sys.stdout)
                 return
 
-            outcome = _job_runner(store)(job)
+            if args.ledger:  # gap T114
+                outcome = _ledger_start(store, job)
+            else:
+                outcome = _job_runner(store)(job)
             _print_outcome(job, outcome)
             sys.exit(outcome.exit_code)
         finally:
@@ -582,6 +588,20 @@ def _job_runner(store: Any) -> Callable[..., Any]:
     return lambda job, only=None, started_by=None: jobs.run_job(
         job, store=store, pipeline=pipeline, keyring=keyring, settings=settings, config=config,
         only=only, started_by=started_by)
+
+
+def _ledger_start(store: Any, job: Any) -> Any:
+    """gap T114: the run queued in the task ledger (needs PostgreSQL and PII_LEDGER_KEY_FILE)."""
+    from .audit.keys import load_keyring, load_ledger_key
+    from .jobs import jobs
+    from .jobs.ledger import start_ledger_run
+
+    store.require_ledger()  # before any key or model is loaded
+    settings = load_settings()
+    return start_ledger_run(job, store=store, pipeline=_pipeline(),
+                            keyring=load_keyring(os.getenv("PII_HMAC_KEYRING")),
+                            settings=settings, config=jobs.RunnerConfig.from_env(),
+                            ledger_key=load_ledger_key(settings.ledger_key_file))
 
 
 def _print_outcome(job: Any, outcome: Any) -> None:

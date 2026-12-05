@@ -1089,6 +1089,17 @@ def scan_config_hash(pipeline: Pipeline, settings: Settings) -> str:
     return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
 
 
+def run_versions(pipeline: Pipeline, keyring: KeyRing, config_hash: str) -> dict[str, Any]:
+    """What a run records it read with (run_job; a ledger run too, gap T114)."""
+    return {
+        "policy_version": POLICY_VERSION,
+        "model_reference": pipeline.model_reference,
+        "normalization_version": NORMALIZATION_VERSION,
+        "key_id": keyring.active,
+        "scan_config_hash": config_hash,
+    }
+
+
 def tier_for(labels: Iterable[str]) -> str:
     labels = set(labels)
     for tier in TIER_ORDER[:-1]:
@@ -1147,13 +1158,7 @@ def run_job(
         config_hash = hashlib.sha256(
             (config_hash + "".join(layout.fingerprint for layout in connector.layouts)).encode()
         ).hexdigest()
-    versions = {
-        "policy_version": POLICY_VERSION,
-        "model_reference": pipeline.model_reference,
-        "normalization_version": NORMALIZATION_VERSION,
-        "key_id": keyring.active,
-        "scan_config_hash": config_hash,
-    }
+    versions = run_versions(pipeline, keyring, config_hash)
     completed_before = store.count_runs(source_id, ("completed", "partial"))
     full_rescan = (only is None
                    and completed_before % job.full_rescan_every == job.full_rescan_every - 1)

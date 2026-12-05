@@ -1,0 +1,221 @@
+"""Ledger runs on PostgreSQL (gap T114; the scale plan's S4b): `privacy-scan run --ledger` queues a
+run as a discovery task, `python -m pii_app.worker --role all` lists it into read tasks, reads them
+and finishes the run, and the run finds exactly what run_job finds on the same files. Runs only
+when PII_TEST_POSTGRES_URL points at a disposable test database (its tables are dropped). Invented
+names only."""
+
+import os
+
+import pytest
+import sqlalchemy as sa
+
+from pii_app.audit.keys import KeyRing, LedgerKey
+from pii_app.jobs import ledger
+from pii_app.jobs.jobs import Job, JobConfigError, RunnerConfig, run_job
+from pii_app.pipeline import Pipeline
+from pii_app.settings import Settings
+from pii_app.store import store as store_mod
+from pii_app.store.store import Store, StoreError
+
+URL = os.getenv("PII_TEST_POSTGRES_URL")
+pytestmark = pytest.mark.skipif(not URL, reason="PII_TEST_POSTGRES_URL not set")
+KEY = LedgerKey(b"l" * 32)
+KEYRING = KeyRing("k1", {"k1": b"k" * 32})
+SETTINGS = Settings(provider="none", ocr=False)
+CONFIG = RunnerConfig(60, 120, 300)
+
+
+class Clock:
+    def __init__(self, now=1_000_000):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture
+def store():
+    engine = sa.create_engine(URL)
+    with engine.begin() as conn:
+        existing = sa.MetaData()
+        existing.reflect(bind=conn)
+        existing.drop_all(bind=conn)
+    engine.dispose()
+    store_mod.migrate(URL)
+    opened = Store(URL, clock=Clock())
+    yield opened
+    opened.close()
+
+
+@pytest.fixture
+def share(tmp_path):
+    root = tmp_path / "share"
+    (root / "HR").mkdir(parents=True)
+    (root / "notes.txt").write_text("Write to asha.rao@example.com or call +1 415 555 0134\n")
+    (root / "people.csv").write_text("name,email\nRavi Kumar,ravi@example.org\n")
+    (root / "HR" / "staff.txt").write_text("SSN 123-45-6789 for Lena Ortiz\n")
+    (root / "empty.txt").write_text("nothing personal here\n")
+    return root
+
+
+def job(name, root, **extra):
+    return Job.model_validate({"version": 1, "name": name,
+                               "source": {"kind": "fs", "root": str(root)}, **extra})
+
+
+def worker(store, name="w1", **kwargs):
+    return ledger.LedgerWorker(store, Pipeline(), KEYRING, SETTINGS, KEY, name=name,
+                               config=CONFIG, **kwargs)
+
+
+def drain(*workers, limit=200):
+    for _ in range(limit):
+        if not any(w.step() for w in workers):
+            return
+    raise AssertionError("the ledger never went quiet")
+
+
+def start(store, job_, key=KEY):
+    return ledger.start_ledger_run(job_, store=store, pipeline=Pipeline(), keyring=KEYRING,
+                                   settings=SETTINGS, config=CONFIG, ledger_key=key)
+
+
+def found(store, name):
+    source_id = store.ensure_source(name, "fs")
+    with store.engine.connect() as conn:
+        objects = {(r.locator, r.coverage, r.tier) for r in conn.execute(
+            sa.select(store_mod.assets).where(store_mod.assets.c.source_id == source_id))}
+        values = {(r.locator, r.structural_path, r.entity, r.value_digest) for r in conn.execute(
+            sa.select(store_mod.assets.c.locator, store_mod.findings.c.structural_path,
+                      store_mod.findings.c.entity, store_mod.findings.c.value_digest)
+            .join(store_mod.findings, store_mod.findings.c.asset_id == store_mod.assets.c.id)
+            .where(store_mod.assets.c.source_id == source_id))}
+    return objects, values
+
+
+def latest(store, name):
+    return store.latest_run(store.ensure_source(name, "fs"), ("completed", "partial"))
+
+
+def test_a_ledger_run_finds_exactly_what_a_run_finds(store, share):
+    direct = run_job(job("direct", share), store=store, pipeline=Pipeline(), keyring=KEYRING,
+                     settings=SETTINGS, config=CONFIG)
+    queued = start(store, job("queued", share))
+    assert queued.status == "queued"
+    drain(worker(store, "w1"), worker(store, "w2"))
+    run = latest(store, "queued")
+    assert run is not None and run.id == queued.run_id and run.status == "completed"
+    assert run.summary["assets"] == direct.summary["assets"]
+    assert run.summary["failures"] == {} and run.summary["new_findings"] > 0
+    assert found(store, "queued") == found(store, "direct")
+    assert store.task_counts(queued.run_id)["done"] == 5  # the discovery and four files
+
+
+def test_an_unchanged_source_is_skipped_on_the_next_ledger_run(store, share):
+    start(store, job("queued", share))
+    drain(worker(store))
+    store.clock.now += 60_000
+    second = start(store, job("queued", share))
+    drain(worker(store))
+    run = latest(store, "queued")
+    assert run.id == second.run_id and run.summary["assets"] == {"skipped_unchanged": 4}
+
+
+def test_a_discovery_that_dies_lists_again_without_a_second_task(store, share, monkeypatch):
+    queued = start(store, job("queued", share))
+    real = ledger.LedgerWorker._discover
+    calls = []
+
+    def dies_once(self, claim, context):
+        calls.append(1)
+        if len(calls) == 1:
+            raise KeyboardInterrupt  # the worker process is killed mid-discovery
+        return real(self, claim, context)
+
+    monkeypatch.setattr(ledger.LedgerWorker, "_discover", dies_once)
+    with pytest.raises(KeyboardInterrupt):
+        worker(store).step()
+    store.clock.now += 121_000  # past the claim's stale time (RunnerConfig: 120 s)
+    store.heartbeat(store_mod.Lease(*_run_lease(store, queued.run_id)))  # the run lives on
+    drain(worker(store, "w2"))
+    assert latest(store, "queued").status == "completed"
+    assert store.task_counts(queued.run_id)["done"] == 5
+
+
+def _run_lease(store, run_id):
+    with store.engine.connect() as conn:
+        row = conn.execute(sa.select(store_mod.runs.c.source_id, store_mod.runs.c.lease_generation)
+                           .where(store_mod.runs.c.id == run_id)).one()
+    return row.source_id, run_id, row.lease_generation
+
+
+def test_a_file_that_cannot_be_read_makes_the_run_partial(store, share, monkeypatch):
+    from pii_app.connectors.fs import FsConnector
+
+    real = FsConnector.read
+
+    def read(self, ref):
+        if ref.filename == "people.csv":
+            from pii_app.connectors.base import AssetReadError
+            raise AssetReadError("asset_unreadable")
+        return real(self, ref)
+
+    monkeypatch.setattr(FsConnector, "read", read)
+    start(store, job("queued", share))
+    drain(worker(store))
+    run = latest(store, "queued")
+    assert run.status == "partial" and run.summary["failures"] == {"asset_unreadable": 1}
+
+
+def test_a_listing_that_fails_fails_the_run(store, tmp_path):
+    queued = start(store, job("gone", tmp_path / "missing"))
+    drain(worker(store))
+    with store.engine.connect() as conn:
+        row = conn.execute(sa.select(store_mod.runs).where(
+            store_mod.runs.c.id == queued.run_id)).one()
+    assert (row.status, row.error_code) == ("failed", "source_root_missing")
+
+
+def test_a_worker_with_other_detection_settings_reads_nothing(store, share):
+    queued = start(store, job("queued", share))
+    other = ledger.LedgerWorker(store, Pipeline(), KEYRING, Settings(provider="none", ocr=True),
+                                KEY, name="w-ocr", config=CONFIG)
+    drain(other)
+    assert store.task_counts(queued.run_id)["done"] == 0  # its findings would not compare
+    counts = store.task_counts(queued.run_id)
+    assert counts["failed"] == 1  # the discovery, with its code
+    with store.engine.connect() as conn:
+        code = conn.execute(sa.select(store_mod.tasks.c.error_code)).scalar()
+    assert code == "ledger_config_mismatch"
+
+
+def test_jobs_a_ledger_run_cannot_honour_yet_are_refused(store, share):
+    for extra, field in (({"alerts": [{"kind": "webhook", "url_secret": "/run/hook"}]}, "alerts"),
+                         ({"interval_minutes": 15, "watch": True}, "watch")):
+        with pytest.raises(JobConfigError) as error:
+            start(store, job("queued", share, **extra))
+        assert (error.value.code, error.value.fields) == ("ledger_unsupported", [field])
+
+
+def test_a_ledger_run_needs_postgres_and_a_key(store, share, tmp_path):
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    sqlite = Store(url)
+    with pytest.raises(StoreError) as error:
+        start(sqlite, job("queued", share))
+    assert error.value.code == "ledger_needs_postgres"
+    sqlite.close()
+    with pytest.raises(JobConfigError) as missing:
+        start(store, job("queued", share), key=None)
+    assert missing.value.code == "ledger_key_not_configured"
+
+
+def test_source_errors_never_leak_a_path(store, tmp_path):
+    root = tmp_path / "secret-asha-rao"
+    queued = start(store, job("gone", root))
+    drain(worker(store))
+    with store.engine.connect() as conn:
+        dumped = " ".join(str(v) for row in conn.execute(
+            sa.select(store_mod.tasks).where(store_mod.tasks.c.run_id == queued.run_id)).all()
+            for v in row)
+    assert "asha" not in dumped

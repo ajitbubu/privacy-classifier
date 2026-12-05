@@ -1,0 +1,242 @@
+"""Ledger runs (gap T114; the scale plan's S4b): one run's work shared by many workers through the
+task ledger (store table tasks, PostgreSQL only).
+
+  privacy-scan run --job a.yaml --ledger
+      the run starts as run_job's does (the source's lease, its versions) and holds one
+      discovery task; the command returns at once ("queued")
+  python -m pii_app.worker --role all          (any number, on any machine with the job's secrets)
+      loop: stale claims swept back (or dead after 3 attempts)
+            runs with no task left open finished: completed, partial, or failed when the
+              discovery failed
+            claim a task (SKIP LOCKED) and do it, beating its heartbeat meanwhile:
+              discover: the listing a page at a time into read tasks (raw references sealed
+                        under PII_LEDGER_KEY_FILE, one task per object)
+              read:     _scan_asset, as run_job reads an object, its writes and the task done in
+                        one transaction fenced on the claim and the run's lease
+
+A worker reads a run only with the detection settings the run started with (scan_config_hash),
+so every object of a run is read alike; another's claim fails with ledger_config_mismatch.
+Not in ledger runs yet (refused, ledger_unsupported): alerts, retention rules, transforms, change
+watches and copybooks. Saved sources (web UI) keep running in the upload worker.
+"""
+
+import logging
+import threading
+import time
+import uuid
+from dataclasses import dataclass
+from typing import Any
+
+from ..audit.keys import KeyRing, LedgerKey
+from ..connectors.base import SourceError, discovery, mask_locator
+from ..pipeline import Pipeline
+from ..settings import Settings
+from ..store.store import AssetRecord, LeaseLost, Store, TaskClaim
+from .jobs import (
+    EXIT_OK,
+    Job,
+    JobConfigError,
+    RunnerConfig,
+    RunOutcome,
+    _scan_asset,
+    build_connector,
+    run_versions,
+    scan_config_hash,
+)
+from .tasks import LedgerError, object_key, seal_ref, unseal_ref
+
+log = logging.getLogger(__name__)
+
+DISCOVER_KEY = "discover"  # a run's discovery task (an object key is 64 hex characters)
+PROGRESS_SECONDS = 5.0
+
+
+def check_ledger_job(job: Job) -> None:
+    """What a ledger run cannot honour yet is refused by field, never dropped."""
+    fields = [name for name, value in (
+        ("alerts", job.alerts), ("retention_rules_ref", job.retention_rules_ref),
+        ("transform", job.transform), ("watch", job.watch),
+        ("source.copybooks", getattr(job.source, "copybooks", None))) if value]
+    if fields:
+        raise JobConfigError("ledger_unsupported", fields)
+
+
+def start_ledger_run(job: Job, *, store: Store, pipeline: Pipeline, keyring: KeyRing,
+                     settings: Settings, config: RunnerConfig,
+                     ledger_key: LedgerKey | None) -> RunOutcome:
+    """The run, queued as one discovery task for the ledger's workers."""
+    store.require_ledger()
+    if ledger_key is None:
+        raise JobConfigError("ledger_key_not_configured")
+    check_ledger_job(job)
+    source_id = store.ensure_source(job.name, job.source.kind)
+    completed_before = store.count_runs(source_id, ("completed", "partial"))
+    full_rescan = completed_before % job.full_rescan_every == job.full_rescan_every - 1
+    versions = {**run_versions(pipeline, keyring, scan_config_hash(pipeline, settings)),
+                "ledger": {"full_rescan": full_rescan}}
+    run_id, lease = store.start_run(source_id, job.model_dump(mode="json"), versions,
+                                    stale_after_ms=int(config.stale_after_seconds * 1000))
+    if lease is None:
+        return RunOutcome(run_id, "skipped_locked", {}, EXIT_OK)
+    store.add_tasks(lease, [{"id": str(uuid.uuid4()), "kind": "discover",
+                             "object_key": DISCOVER_KEY}])
+    return RunOutcome(run_id, "queued", {}, EXIT_OK)
+
+
+@dataclass
+class _RunContext:
+    connector: Any
+    config_hash: str
+    full_rescan: bool
+
+
+class _TaskStore:
+    """The store as _scan_asset sees it in a ledger run: its one record_asset is the task's
+    commit (with what became of the object), every read is the store's own."""
+
+    def __init__(self, store: Store, claim: TaskClaim):
+        self._store, self._claim = store, claim
+
+    def record_asset(self, lease: Any, asset: AssetRecord, stored: list[Any] | None,
+                     events: Any = None, looked_for: set[str] | None = None) -> dict[str, Any]:
+        failed = asset.coverage.startswith("failed:")
+        outcome: dict[str, Any] = (
+            {"result": "failed", "failure": asset.coverage.split(":", 1)[1]} if failed
+            else {"result": "skipped_unchanged"} if stored is None
+            else {"result": "scanned", "found": len(stored)})
+        return self._store.commit_task(self._claim, asset, stored, events, looked_for,
+                                       outcome=outcome)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._store, name)
+
+
+class _Beat(threading.Thread):
+    """The claim's heartbeat while its task is done; a lost claim is noted, never raised here."""
+
+    def __init__(self, store: Store, claim: TaskClaim, interval: float):
+        super().__init__(daemon=True)
+        self.store, self.claim, self.interval = store, claim, interval
+        self.stop = threading.Event()
+
+    def run(self) -> None:
+        while not self.stop.wait(self.interval):
+            try:
+                self.store.heartbeat_task(self.claim)
+            except LeaseLost:
+                return
+
+
+class LedgerWorker:
+    def __init__(self, store: Store, pipeline: Pipeline, keyring: KeyRing, settings: Settings,
+                 ledger_key: LedgerKey, *, name: str, config: RunnerConfig,
+                 max_attempts: int = 3):
+        store.require_ledger()
+        self.store, self.pipeline, self.keyring, self.settings = store, pipeline, keyring, settings
+        self.key, self.name, self.config, self.max_attempts = ledger_key, name, config, max_attempts
+        self.config_hash = scan_config_hash(pipeline, settings)
+        self._contexts: dict[str, _RunContext] = {}
+        self._progress_at = 0.0
+
+    def step(self) -> bool:
+        """One pass: sweep, finish what is done, do one task. False when there was nothing."""
+        stale_ms = int(self.config.stale_after_seconds * 1000)
+        swept = self.store.sweep_tasks(stale_ms, self.max_attempts)
+        finished = self.store.finish_ledger_runs()
+        for run_id in finished:
+            self._close(run_id)
+        claims = self.store.claim_tasks(self.name, limit=1)
+        for claim in claims:
+            self._do(claim)
+        if time.monotonic() - self._progress_at >= PROGRESS_SECONDS or claims:
+            self._progress_at = time.monotonic()
+            for run_id in list(self._contexts):
+                self.store.ledger_progress(run_id)
+        return bool(claims or finished or any(swept.values()))
+
+    def serve(self, stop: threading.Event, idle_seconds: float = 2.0) -> None:
+        while not stop.is_set():
+            if not self.step():
+                stop.wait(idle_seconds)
+
+    def _close(self, run_id: str) -> None:
+        context = self._contexts.pop(run_id, None)
+        if context is not None and hasattr(context.connector, "close"):
+            context.connector.close()
+
+    def _context(self, claim: TaskClaim) -> _RunContext:
+        if claim.run_id not in self._contexts:
+            snapshot, versions = self.store.run_job_state(claim.run_id)
+            job = Job.model_validate(snapshot)
+            self._contexts[claim.run_id] = _RunContext(
+                build_connector(job, self.keyring), str(versions["scan_config_hash"]),
+                bool(versions.get("ledger", {}).get("full_rescan", False)))
+        return self._contexts[claim.run_id]
+
+    def _do(self, claim: TaskClaim) -> None:
+        beat = _Beat(self.store, claim, self.config.heartbeat_seconds)
+        beat.start()
+        try:
+            try:
+                context = self._context(claim)
+            except (JobConfigError, SourceError) as exc:
+                self._failed(claim, exc.code)
+                return
+            if context.config_hash != self.config_hash:
+                self._failed(claim, "ledger_config_mismatch")
+                return
+            if claim.kind == "discover":
+                self._discover(claim, context)
+            else:
+                self._read(claim, context)
+        except LeaseLost:  # replaced, or the run lost its source: it writes nothing more
+            log.info("task given up: claim lost", extra={"task_id": claim.task_id})
+        finally:
+            beat.stop.set()
+            beat.join(timeout=5)
+
+    def _failed(self, claim: TaskClaim, code: str) -> None:
+        if claim.kind == "discover":
+            self.store.fail_ledger_run(claim, code)
+        else:
+            self.store.fail_task(claim, code)
+
+    def _discover(self, claim: TaskClaim, context: _RunContext) -> None:
+        pages, cursor = discovery(context.connector), None
+        try:
+            while True:
+                page = pages.discover(cursor)
+                items = []
+                for ref in page.items:
+                    task_id = str(uuid.uuid4())
+                    items.append({
+                        "id": task_id, "kind": "read",
+                        "object_key": object_key(self.key, claim.run_id, ref.locator),
+                        "locator": mask_locator(ref.locator, self.keyring.fingerprint),
+                        "ref_sealed": seal_ref(self.key, claim.run_id, task_id, ref)})
+                self.store.add_tasks(claim.lease, items)
+                cursor = page.cursor
+                if cursor is None:
+                    break
+        except (SourceError, LedgerError) as exc:
+            self.store.fail_ledger_run(claim, exc.code)
+            return
+        self.store.finish_task(claim)
+        self.store.ledger_progress(claim.run_id)
+
+    def _read(self, claim: TaskClaim, context: _RunContext) -> None:
+        if claim.ref_sealed is None:
+            self.store.fail_task(claim, "ledger_ref_missing")
+            return
+        try:
+            ref = unseal_ref(self.key, claim.run_id, claim.task_id, claim.ref_sealed)
+        except LedgerError as exc:
+            self.store.fail_task(claim, exc.code)
+            return
+        locator = mask_locator(ref.locator, self.keyring.fingerprint)
+        try:
+            _scan_asset(_TaskStore(self.store, claim), claim.lease,  # type: ignore[arg-type]
+                        context.connector, self.pipeline, self.keyring, self.settings, ref,
+                        locator, context.config_hash, context.full_rescan)
+        except SourceError as exc:  # the source went away: this object later, or another worker
+            self.store.fail_task(claim, exc.code, retry_after_ms=60_000)
