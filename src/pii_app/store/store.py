@@ -304,6 +304,17 @@ change_checkpoints = sa.Table(
     sa.Column("updated_ms", sa.BigInteger, nullable=False),
 )
 
+# gap T131 (migration 0044): a scheduled source's Overview figures, kept when a run of it ends and
+# when a reviewer's mark changes them (the user's choice: recomputed then, not per commit)
+source_summaries = sa.Table(
+    "source_summaries", metadata,
+    sa.Column("source_id", sa.String(36), sa.ForeignKey("sources.id"), primary_key=True),
+    sa.Column("assets_scanned", sa.Integer, nullable=False),
+    sa.Column("findings", sa.JSON, nullable=False),
+    sa.Column("first_seen", sa.JSON, nullable=False),
+    sa.Column("computed_ms", sa.BigInteger, nullable=False),
+)
+
 findings = sa.Table(
     "findings", metadata,
     sa.Column("id", sa.String(36), primary_key=True),
@@ -1194,6 +1205,7 @@ class Store:
                 )
                 conn.execute(run_credentials.delete().where(  # gap T117 S9b
                     run_credentials.c.run_id == current.holder_run_id))
+                self._keep_summaries(conn, [source_id])  # gap T131: what the abandoned run read
             conn.execute(runs.insert().values(
                 id=run_id, source_id=source_id, status="running",
                 lease_generation=generation, started_ms=now,
@@ -1233,6 +1245,7 @@ class Store:
                     error_code=error_code,
                 )
             )
+            self._keep_summaries(conn, [lease.source_id])  # gap T131: the run's end
             conn.execute(
                 leases.update()
                 .where(leases.c.source_id == lease.source_id)
@@ -1492,6 +1505,7 @@ class Store:
                           events: list[tuple[str, dict[str, Any]]] | None = None) -> None:
         conn.execute(runs.update().where(runs.c.id == lease.run_id).values(
             status=status, finished_ms=self.clock(), summary=summary, error_code=error_code))
+        self._keep_summaries(conn, [lease.source_id])  # gap T131: the run's end
         for kind, payload in events or []:  # gap T122: in the run's last transaction, as finish_run
             self._enqueue(conn, lease.run_id, kind, payload)
         conn.execute(run_credentials.delete().where(run_credentials.c.run_id == lease.run_id))
@@ -1621,6 +1635,7 @@ class Store:
                 if row.control == "pause":
                     conn.execute(runs.update().where(runs.c.id == row.id)
                                  .values(status="paused"))
+                    self._keep_summaries(conn, [row.source_id])  # gap T131: what it read
                     finished.append(row.id)
                     continue
                 if row.control == "stop":
@@ -1740,6 +1755,7 @@ class Store:
                                  .values(status="stopped", control="stop", control_by=actor,
                                          control_ms=now, finished_ms=now))
                     self._cancel_ledger_tasks(conn, run_id, row.source_id, now)
+                    self._keep_summaries(conn, [row.source_id])  # gap T131: the run's end
                     return "stopped"
             if row.status == "running" and action in ("pause", "stop"):
                 if row.control == "pause" and action == "stop":  # web W92: Stop overrides a pause
@@ -1758,6 +1774,7 @@ class Store:
                 conn.execute(runs.update().where(runs.c.id == run_id).where(runs.c.status == "paused")
                              .values(status="stopped", control="stop", control_by=actor, control_ms=now))
                 self._cancel_ledger_tasks(conn, run_id, row.source_id, now)
+                self._keep_summaries(conn, [row.source_id])  # gap T131: the run's end
                 return "stopped"
             if row.status == "paused" and action == "resume" and "ledger" in (row.versions or {}):
                 # gap T118: a paused ledger run goes on as the same run, its tasks still queued,
@@ -2242,56 +2259,99 @@ class Store:
             ).scalars())
 
     # web W26 (PRD V4): the Overview's figures for scheduled sources
-    def scheduled_sources(self) -> list[dict[str, Any]]:
-        """Every source a scan job owns (not an upload's), with its latest run (status,
-        error code, times), how many assets it has read, and the values its latest read
-        found per data type and tier, without suppressed ones and without assets the
-        latest listing no longer names. Counts only: values per location (web K15).
-        web W129: first_seen, the same values by when the read that first found them ended."""
+    def _count_sources(self, conn: sa.Connection, ids: list[str]) -> dict[str, dict[str, Any]]:
+        """Each source's figures, counted from its findings: how many assets it has read, the
+        values its latest read found per data type and tier, without suppressed ones and without
+        assets the latest listing no longer names (web K15: values per location), and the same
+        values by when the read that first found them ended (web W129)."""
         listing = ("completed", "partial")
         seen = runs.alias("seen")
         listed = runs.alias("listed")
         latest_listing = (sa.select(sa.func.max(listed.c.started_ms))
                           .where(listed.c.source_id == assets.c.source_id)
                           .where(listed.c.status.in_(listing)).scalar_subquery())
+        scanned_rows: Any = conn.execute(
+            sa.select(assets.c.source_id, sa.func.count())
+            .where(assets.c.source_id.in_(ids))
+            .where(assets.c.last_scanned_run_id.is_not(None))
+            .group_by(assets.c.source_id)).all()
+        counts: Any = conn.execute(
+            sa.select(assets.c.source_id, findings.c.entity, findings.c.internal_label,
+                      sa.func.count())
+            .join(assets, findings.c.asset_id == assets.c.id)
+            .join(seen, seen.c.id == assets.c.last_seen_run_id)
+            .where(assets.c.source_id.in_(ids))
+            .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
+            .where(sa.or_(latest_listing.is_(None), seen.c.started_ms >= latest_listing))
+            .where(assets.c.removed_run_id.is_(None))
+            .where(~sa.exists().where(suppressions.c.finding_id == findings.c.id))
+            .group_by(assets.c.source_id, findings.c.entity,
+                      findings.c.internal_label)).all()
+        first = runs.alias("first")
+        first_ms = sa.func.coalesce(first.c.finished_ms, first.c.started_ms)
+        firsts: Any = conn.execute(
+            sa.select(assets.c.source_id, first_ms, sa.func.count())
+            .join(assets, findings.c.asset_id == assets.c.id)
+            .join(seen, seen.c.id == assets.c.last_seen_run_id)
+            .join(first, first.c.id == findings.c.first_seen_run_id)
+            .where(assets.c.source_id.in_(ids))
+            .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
+            .where(sa.or_(latest_listing.is_(None), seen.c.started_ms >= latest_listing))
+            .where(assets.c.removed_run_id.is_(None))
+            .where(~sa.exists().where(suppressions.c.finding_id == findings.c.id))
+            .group_by(assets.c.source_id, first_ms)).all()
+        out: dict[str, dict[str, Any]] = {
+            i: {"assets_scanned": 0, "findings": [], "first_seen": []} for i in ids}
+        for source_id, count in scanned_rows:
+            out[str(source_id)]["assets_scanned"] = int(count)
+        for source_id, entity, tier, count in sorted(counts, key=lambda r: (r[0], r[1], r[2])):
+            out[str(source_id)]["findings"].append(
+                {"entity": entity, "tier": tier, "count": int(count)})
+        for source_id, ms, count in sorted(firsts, key=lambda r: (r[0], r[1])):
+            out[str(source_id)]["first_seen"].append({"ms": int(ms), "count": int(count)})
+        return out
+
+    def _keep_summaries(self, conn: sa.Connection, ids: list[str]) -> dict[str, dict[str, Any]]:
+        """gap T131: the sources' figures counted now and kept, in the caller's transaction (a
+        run's end, a reviewer's mark), so readers take one row per source."""
+        ids = sorted(set(ids))
+        if not ids:
+            return {}
+        counted = self._count_sources(conn, ids)
+        now = self.clock()
+        conn.execute(source_summaries.delete().where(source_summaries.c.source_id.in_(ids)))
+        conn.execute(source_summaries.insert(), [
+            {"source_id": i, "computed_ms": now, **counted[i]} for i in ids])
+        return counted
+
+    def _keep_summaries_of_findings(self, conn: sa.Connection, finding_ids: list[Any]) -> None:
+        """gap T131: a reviewer's mark on findings changes their sources' figures."""
+        if not finding_ids:
+            return
+        found: Any = conn.execute(
+            sa.select(assets.c.source_id).distinct()
+            .join(findings, findings.c.asset_id == assets.c.id)
+            .join(sources, sources.c.id == assets.c.source_id)
+            .where(findings.c.id.in_(finding_ids)).where(sources.c.kind != "upload")).scalars()
+        self._keep_summaries(conn, [str(r) for r in found])
+
+    def scheduled_sources(self) -> list[dict[str, Any]]:
+        """Every source a scan job owns (not an upload's), with its latest run (status,
+        error code, times), how many assets it has read, and the values its latest read
+        found per data type and tier, without suppressed ones and without assets the
+        latest listing no longer names. Counts only: values per location (web K15).
+        web W129: first_seen, the same values by when the read that first found them ended.
+        gap T131: the figures are those kept when the source's latest run ended or a reviewer's
+        mark last changed them (figures_ms); a run in progress changes them only when it ends.
+        A source with none kept yet is counted once and kept."""
         with self._read() as conn:
             rows = conn.execute(sa.select(sources).where(sources.c.kind != "upload")
                                 .order_by(sources.c.name)).all()
             ids = [r.id for r in rows]
             if not ids:
                 return []
-            scanned_rows: Any = conn.execute(
-                sa.select(assets.c.source_id, sa.func.count())
-                .where(assets.c.source_id.in_(ids))
-                .where(assets.c.last_scanned_run_id.is_not(None))
-                .group_by(assets.c.source_id)).all()
-            scanned = {str(k): int(v) for k, v in scanned_rows}
-            counts: Any = conn.execute(
-                sa.select(assets.c.source_id, findings.c.entity, findings.c.internal_label,
-                          sa.func.count())
-                .join(assets, findings.c.asset_id == assets.c.id)
-                .join(seen, seen.c.id == assets.c.last_seen_run_id)
-                .where(assets.c.source_id.in_(ids))
-                .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
-                .where(sa.or_(latest_listing.is_(None), seen.c.started_ms >= latest_listing))
-                .where(assets.c.removed_run_id.is_(None))
-                .where(~sa.exists().where(suppressions.c.finding_id == findings.c.id))
-                .group_by(assets.c.source_id, findings.c.entity,
-                          findings.c.internal_label)).all()
-            # web W129 (08a's "+N this week"): the same values by when their first read ended
-            first = runs.alias("first")
-            first_ms = sa.func.coalesce(first.c.finished_ms, first.c.started_ms)
-            firsts: Any = conn.execute(
-                sa.select(assets.c.source_id, first_ms, sa.func.count())
-                .join(assets, findings.c.asset_id == assets.c.id)
-                .join(seen, seen.c.id == assets.c.last_seen_run_id)
-                .join(first, first.c.id == findings.c.first_seen_run_id)
-                .where(assets.c.source_id.in_(ids))
-                .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
-                .where(sa.or_(latest_listing.is_(None), seen.c.started_ms >= latest_listing))
-                .where(assets.c.removed_run_id.is_(None))
-                .where(~sa.exists().where(suppressions.c.finding_id == findings.c.id))
-                .group_by(assets.c.source_id, first_ms)).all()
+            kept = {r.source_id: r for r in conn.execute(
+                sa.select(source_summaries).where(source_summaries.c.source_id.in_(ids)))}
             latest: dict[str, dict[str, Any] | None] = {}
             for source_id in ids:
                 run = conn.execute(
@@ -2311,17 +2371,17 @@ class Store:
                     "started_ms": run.started_ms, "finished_ms": run.finished_ms,
                     "kind": run.kind,
                     "schedule": {key: job.get(key) for key in SCHEDULE_FIELDS}}
-        by_source: dict[str, list[dict[str, Any]]] = {}
-        for source_id, entity, tier, count in counts:
-            by_source.setdefault(source_id, []).append(
-                {"entity": entity, "tier": tier, "count": int(count)})
-        first_seen: dict[str, list[dict[str, int]]] = {}
-        for source_id, ms, count in firsts:
-            first_seen.setdefault(source_id, []).append({"ms": int(ms), "count": int(count)})
+        figures: dict[str, dict[str, Any]] = {
+            i: {"assets_scanned": r.assets_scanned, "findings": r.findings,
+                "first_seen": r.first_seen, "figures_ms": r.computed_ms} for i, r in kept.items()}
+        missing = [i for i in ids if i not in kept]
+        if missing:  # gap T131: a store from before migration 0044, or a source never ended
+            now = self.clock()
+            with self.engine.begin() as conn:
+                for i, counted in self._keep_summaries(conn, missing).items():
+                    figures[i] = {**counted, "figures_ms": now}
         return [{"id": r.id, "name": r.name, "kind": r.kind, "created_ms": r.created_ms,
-                 "latest_run": latest[r.id], "assets_scanned": scanned.get(r.id, 0),
-                 "findings": by_source.get(r.id, []),
-                 "first_seen": first_seen.get(r.id, [])} for r in rows]
+                 "latest_run": latest[r.id], **figures[r.id]} for r in rows]
 
     # web W25: the Findings page's rows for scheduled sources
     @staticmethod
@@ -3411,6 +3471,7 @@ class Store:
                 self._suppressible(conn, finding_id)
                 conn.execute(suppressions.insert().values(**values))
                 conn.execute(suppression_events.insert().values(action="suppress", **values))
+                self._keep_summaries_of_findings(conn, [finding_id])  # gap T131
                 return values
         except sa.exc.IntegrityError:  # already suppressed (the finding exists: checked above)
             with self._read() as conn:
@@ -3432,6 +3493,7 @@ class Store:
             conn.execute(suppression_events.insert().values(
                 finding_id=finding_id, action="lift", reason=None, actor=actor,
                 created_ms=self.clock()))
+            self._keep_summaries_of_findings(conn, [finding_id])  # gap T131
 
     # --- web W121: element reviews ------------------------------------------------
 
@@ -3499,6 +3561,7 @@ class Store:
                     source_id=source_id, object_key=object_key, structural_path=path,
                     entity=entity, decision=decision, reason=reason, actor=actor, created_ms=now))
                 self._source_event(conn, name, kind, "element_reviewed", decision, actor)
+                self._keep_summaries(conn, [source_id])  # gap T131: its marks change the figures
                 return row
         except sa.exc.IntegrityError:  # another reviewer's decision landed first
             raise StoreError("element_review_conflict") from None

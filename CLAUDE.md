@@ -372,6 +372,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   PII_STORE_URL). Lease generations fence writers; a stale writer gets LeaseLost.
   One object's findings go in statements of at most FINDINGS_BATCH rows, in its one transaction (gap T119).
   The Findings page's sources scope is filtered, counted (GROUP BY) and paged in SQL (gap T121).
+  Each scheduled source's figures (objects read, values by type and tier, by week first found) are kept
+  when a run of it ends or a reviewer's mark changes them, and read from there (store table
+  source_summaries, migration 0044; gap T131): a run in progress shows in Active Scans, not the totals.
   The task ledger (gap T114, PostgreSQL only, table tasks, migration 0039): claims with SKIP LOCKED,
   commits fenced on the claim's generation and the run's lease; raw object references sealed under
   PII_LEDGER_KEY_FILE (jobs/tasks.py), never stored plain; a task told to wait by its provider is

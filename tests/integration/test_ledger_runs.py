@@ -1084,3 +1084,32 @@ def test_cli_serve_queues_only_the_ledger_jobs(store, share, tmp_path):
     with store.engine.connect() as conn:
         kinds = [r.kind for r in conn.execute(sa.select(store_mod.tasks.c.kind))]
     assert kinds == ["discover"]  # only the ledger job's run is in the ledger
+
+
+# gap T131: a ledger run's figures are kept as it ends (or pauses), not object by object
+def summary_row(store, name):
+    with store.engine.connect() as conn:
+        return conn.execute(sa.select(store_mod.source_summaries).where(
+            store_mod.source_summaries.c.source_id == store.ensure_source(name, "fs"))).first()
+
+
+def test_a_ledger_runs_figures_are_kept_when_it_ends(store, share):
+    queued = start(store, job("queued", share))
+    w = worker(store)
+    w.step()  # the discovery
+    w.step()  # one object read
+    assert summary_row(store, "queued") is None  # nothing kept while it reads
+    drain(w)
+    row = summary_row(store, "queued")
+    assert latest(store, "queued").id == queued.run_id
+    assert row.assets_scanned == 4 and sum(f["count"] for f in row.findings) > 0
+
+
+def test_a_paused_ledger_run_keeps_the_figures_of_what_it_read(store, share):
+    queued = start(store, job("queued", share))
+    w = worker(store)
+    w.step()
+    w.step()
+    store.control_run(queued.run_id, "pause", "rev")
+    drain(w)
+    assert summary_row(store, "queued").assets_scanned == 1
