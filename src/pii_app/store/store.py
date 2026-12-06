@@ -1430,6 +1430,30 @@ class Store:
                 return 0
         return window + 60_000 - now
 
+    def keep_waiting_runs(self, older_than_ms: int) -> int:
+        """gap T127: the lease of a running ledger run with a task waiting on its provider (ready,
+        its time still to come) renewed, so a run whose every task waits holds its source as a run
+        being read does. Only a live worker's loop calls it: a run whose workers all stopped goes
+        stale as before. A lease beaten within older_than_ms is left alone. Returns how many."""
+        self.require_ledger()
+        now = self.clock()
+        waiting = (sa.exists().where(tasks.c.run_id == runs.c.id)
+                   .where(tasks.c.status == "ready").where(tasks.c.not_before_ms > now))
+        kept = 0
+        with self.engine.begin() as conn:
+            rows = conn.execute(
+                sa.select(runs.c.id, runs.c.source_id, runs.c.lease_generation)
+                .join(leases, leases.c.holder_run_id == runs.c.id)
+                .where(runs.c.status == "running").where(waiting)
+                .where(leases.c.heartbeat_ms < now - older_than_ms)).all()
+            for row in rows:
+                kept += conn.execute(
+                    leases.update().where(leases.c.source_id == row.source_id)
+                    .where(leases.c.holder_run_id == row.id)
+                    .where(leases.c.generation == row.lease_generation)
+                    .values(heartbeat_ms=now)).rowcount
+        return kept
+
     def sweep_tasks(self, stale_after_ms: int, max_attempts: int = 3) -> dict[str, int]:
         """Claims whose worker stopped beating: ready again for another, or dead (counted as
         failed, code task_attempts_exhausted) after max_attempts. Returns the counts."""

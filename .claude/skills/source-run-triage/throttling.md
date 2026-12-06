@@ -14,8 +14,8 @@ Check:
    times only).
 3. Is the job's own `requests_per_minute` too high for the provider, or several jobs sharing one
    tenant at once? Spread schedules, or set `requests_per_minute`.
-4. Known gap: while every task of a ledger run waits, nothing renews the run's lease, so a new
-   run of the same source may replace it.
+4. A ledger run whose every task waits keeps its source while any worker runs (gap T127: each
+   worker's loop renews its lease). If it was `abandoned` while waiting, no worker was running.
 
 Fix: usually nothing (the next run reads them); otherwise run less often, narrow the scope
 (`since_days`, include patterns), or lower `requests_per_minute`.

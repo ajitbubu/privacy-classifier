@@ -17,6 +17,8 @@ task ledger (store table tasks, PostgreSQL only).
 A provider that asks to be left alone past what is slept (gap T117, connectors/budget.py): the
 task waits in the ledger until then (defer_task), holding no worker, up to MAX_DEFERRALS times;
 then the object is recorded throttled as in a plain run. The run's budget is every worker's.
+While a run's tasks wait so, each live worker's loop renews its lease (gap T127), so no new run
+takes the source meanwhile; a run whose workers all stopped still goes stale.
 A rotating OAuth credential (Outreach) is the run's too: its workers share one access token,
 refreshed one at a time under the store's lock (jobs/credentials.py, gap T117 S9b).
 
@@ -284,6 +286,7 @@ class LedgerWorker:
         """One pass: sweep, finish what is done, do one task. False when there was nothing."""
         stale_ms = int(self.config.stale_after_seconds * 1000)
         swept = self.store.sweep_tasks(stale_ms, self.max_attempts)
+        self.store.keep_waiting_runs(int(self.config.heartbeat_seconds * 1000))  # gap T127
         finished = self.store.finish_ledger_runs(compose_events)
         for run_id in finished:
             self._close(run_id)

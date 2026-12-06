@@ -381,7 +381,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   its retention rules judge every object against the date the run started (gap T123); a copy after
   each run is one more task, done under the run's lease before it ends (gap T124); copybooks' layouts
   are in the run's settings hash, checked by each worker (gap T125); a changes: delta job's
-  discovery takes the change checkpoint, kept as the run ends (changes runs stay plain; gap T126)
+  discovery takes the change checkpoint, kept as the run ends (changes runs stay plain; gap T126); while its every task waits on its provider, live workers renew its lease (gap T127)
 - store/migrations/: Alembic schema versions
 
 ### Other

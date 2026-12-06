@@ -348,6 +348,50 @@ def test_a_throttled_listing_waits_in_the_ledger_and_lists_after(store, share, m
     assert run.status == "completed" and store.task_counts(queued.run_id)["done"] == 5
 
 
+
+def test_a_run_whose_tasks_all_wait_keeps_its_source_while_a_worker_lives(
+        store, share, monkeypatch):
+    # gap T127: nothing is claimed while the object waits, yet the run holds its source
+    state = {"on": True}
+    throttling(monkeypatch, state)
+    queued = start(store, job("queued", share))
+    w = worker(store)
+    drain(w)
+    for _ in range(2):
+        store.clock.now += 100_000  # each step past the heartbeat interval, never past stale
+        w.step()
+    assert start(store, job("queued", share)).status == "skipped_locked"
+    state["on"] = False
+    store.clock.now += 101_000
+    drain(w)
+    run = latest(store, "queued")
+    assert run.id == queued.run_id and run.status == "completed"
+
+
+def test_a_waiting_run_with_no_worker_left_still_goes_stale(store, share, monkeypatch):
+    throttling(monkeypatch, {"on": True})
+    queued = start(store, job("queued", share))
+    drain(worker(store))
+    store.clock.now += CONFIG.stale_after_seconds * 1000 + 1  # no worker stepped meanwhile
+    later = start(store, job("queued", share))
+    assert later.status == "queued" and later.run_id != queued.run_id
+    with store.engine.connect() as conn:
+        status = conn.execute(sa.select(store_mod.runs.c.status)
+                              .where(store_mod.runs.c.id == queued.run_id)).scalar()
+    assert status == "abandoned"
+
+
+def test_keep_waiting_runs_renews_only_a_waiting_run_and_only_an_old_beat(
+        store, share, monkeypatch):
+    throttling(monkeypatch, {"on": True})
+    start(store, job("queued", share))
+    drain(worker(store))  # one object deferred
+    start(store, job("due", share))  # its discovery is due now: nothing of it waits
+    assert store.keep_waiting_runs(60_000) == 0  # beaten by the deferral just now
+    store.clock.now += 61_000
+    assert store.keep_waiting_runs(60_000) == 1
+    assert store.keep_waiting_runs(60_000) == 0
+
 # gap T117 S9b (the scale plan's S9b, infra R13): a rotating OAuth credential is the run's. Its
 # workers share one access token, refreshed one at a time under the store's lock from the newest
 # refresh token, so no worker refreshes from a token another already ended.
