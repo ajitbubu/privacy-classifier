@@ -35,8 +35,11 @@ objects against the date the run started, recorded with its versions. A transfor
 each run (gap T124): a run that would end completed queues one more task, the copy, done fenced
 under the run's lease like any task; the run ends after it, the copy's counts in its summary.
 Copybooks (gap T125): the run's settings hash holds its copybooks' layouts, as run_job's does; a
-worker whose own copybooks differ reads nothing (ledger_config_mismatch). Not in ledger runs yet
-(refused, ledger_unsupported): change watches and change feeds. Saved sources (web UI) keep running in the upload worker.
+worker whose own copybooks differ reads nothing (ledger_config_mismatch). Change feeds (gap T126):
+a job with changes: delta has its discovery take the change checkpoint before it lists and keep
+it with the task; the run keeps it as the source's when it ends completed or partial, and the
+changes runs between full runs stay plain runs (`run --changes`). Not in ledger runs yet
+(refused, ledger_unsupported): change watches. Saved sources (web UI) keep running in the upload worker.
 """
 
 import logging
@@ -44,6 +47,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from ..audit.keys import KeyRing, LedgerKey
@@ -86,7 +90,6 @@ def check_ledger_job(job: Job) -> None:
     """What a ledger run cannot honour yet is refused by field, never dropped."""
     fields = [name for name, value in (
         ("watch", job.watch),
-        ("changes", job.changes == "delta"),  # gap T117 S9c: plain runs only
         ) if value]
     if fields:
         raise JobConfigError("ledger_unsupported", fields)
@@ -188,6 +191,7 @@ class _RunContext:
     budget: Budget  # gap T117: the provider budget every worker of the run shares
     rules: Any = None  # gap T123: the job's retention rules and the run's date
     now_ms: int = 0
+    feed: bool = False  # gap T126: the discovery takes the change checkpoint
 
 
 class _Deferral(Exception):
@@ -323,10 +327,14 @@ class LedgerWorker:
             connector = build_connector(job, self.keyring)
             if rules and hasattr(connector, "retention_rules"):  # gap T123, as run_job
                 connector.retention_rules, connector.now_ms = rules, now_ms
+            feed = job.changes == "delta"
+            if feed:  # gap T126: folder names kept as keyed digests in the checkpoint, as run_job
+                connector.name_digest = partial(self.keyring.mac, "change-folder")
+                connector.digest_key_id = self.keyring.active
             self._contexts[claim.run_id] = _RunContext(
                 connector, str(versions["scan_config_hash"]),
                 bool(ledger_versions.get("full_rescan", False)),
-                source_budget(job, self.store), rules, now_ms)
+                source_budget(job, self.store), rules, now_ms, feed)
         return self._contexts[claim.run_id]
 
     def _do(self, claim: TaskClaim) -> None:
@@ -364,8 +372,10 @@ class LedgerWorker:
             self.store.fail_task(claim, code)
 
     def _discover(self, claim: TaskClaim, context: _RunContext) -> None:
-        pages, cursor = discovery(context.connector), None
+        pages, cursor, link = discovery(context.connector), None, None
         try:
+            if context.feed:  # gap T126: taken before the listing, so no change made meanwhile
+                link = context.connector.change_checkpoint()  # is missed (as run_job)
             while True:
                 page = pages.discover(cursor)
                 items = []
@@ -389,7 +399,10 @@ class LedgerWorker:
             self.store.fail_ledger_run(claim, exc.code)
             self._deliver(claim.run_id)
             return
-        self.store.finish_task(claim)
+        # gap T126: the checkpoint and the folder map this listing built (ids and keyed digests),
+        # kept by the run when it ends completed or partial
+        self.store.finish_task(claim, outcome=None if link is None else {
+            "checkpoint": context.connector.checkpoint_state(link)})
         self.store.ledger_progress(claim.run_id)
 
     def _transform(self, claim: TaskClaim) -> None:

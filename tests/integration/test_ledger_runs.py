@@ -855,3 +855,85 @@ def test_a_bad_copybook_stops_a_ledger_run_before_it_starts(store, mainframe):
     mainframe[1].write_text("000100 01  BROKEN.\n000200     05  X PIC Q(3).\n")
     with pytest.raises(JobConfigError):
         start(store, mf_job("queued", mainframe))
+
+
+# gap T126: change feeds in ledger runs. The discovery takes the change checkpoint before it lists
+# and keeps it with its task; the run keeps it as the source's when it ends completed or partial,
+# and the changes runs between full runs stay plain runs.
+@pytest.fixture
+def graph(tmp_path, monkeypatch):
+    from test_sharepoint_connector import Graph
+
+    monkeypatch.setattr("pii_app.connectors.sharepoint.time.sleep", lambda s: None)
+    g = Graph()
+    secret = tmp_path / "client.secret"
+    secret.write_text("s3cret")
+    g.secret = str(secret)
+    yield g
+    g.close()
+
+
+def feed_job(name, graph):
+    from test_sharepoint_connector import delta_job, source
+
+    return delta_job(**source(graph)).model_copy(update={"name": name})
+
+
+def checkpoint_of(store, name):
+    return store.change_checkpoint(store.ensure_source(name, "sharepoint"))
+
+
+def test_a_ledger_run_keeps_the_change_checkpoint_a_run_keeps(store, graph, monkeypatch):
+    from test_sharepoint_connector import FILES, file_item
+
+    run_job(feed_job("direct", graph), store=store, pipeline=Pipeline(), keyring=KEYRING,
+            settings=SETTINGS, config=CONFIG)
+    queued = start(store, feed_job("queued", graph))
+    assert queued.run_id and checkpoint_of(store, "queued") is None  # none until the run ends
+    drain(worker(store, "w1"), worker(store, "w2"))
+    run = run_row(store, queued.run_id)
+    assert run.status == "partial"  # secret.txt is refused (403), as in a plain run
+    assert run.versions["baseline"]["consistency"] == "baseline_plus_changes"
+    state = checkpoint_of(store, "queued")
+    assert state == checkpoint_of(store, "direct")
+    assert state["delta"].endswith("token=t0") and list(state["folders"]) == ["dirA"]
+    assert "Payroll" not in json.dumps(state)  # folder names only as keyed digests
+    # the changes run after it is a plain run, reading from the ledger run's checkpoint
+    monkeypatch.setitem(FILES, "f2", ("notes.txt", b"write to new@example.com"))
+    graph.delta = {"t0": {"value": [file_item("f2", "notes.txt", "root1", "e2b"),
+                                    {"id": "f1", "deleted": {}}], "next": "t1"}}
+    store.clock.now += 60_000
+    changes = run_job(feed_job("queued", graph), store=store, pipeline=Pipeline(),
+                      keyring=KEYRING, settings=SETTINGS, config=CONFIG, delta=True)
+    assert changes.status == "changes" and changes.summary["changes"] == {"read": 1, "removed": 1}
+    assert checkpoint_of(store, "queued")["delta"].endswith("token=t1")
+
+
+def test_a_stopped_ledger_run_keeps_no_change_checkpoint(store, graph):
+    queued = start(store, feed_job("queued", graph))
+    w = worker(store)
+    w.step()  # the discovery: checkpoint taken, kept with its task
+    assert store.control_run(queued.run_id, "stop", "rev") == "stop_requested"
+    drain(w)
+    assert run_row(store, queued.run_id).status == "stopped"
+    assert checkpoint_of(store, "queued") is None
+
+
+def test_a_failed_ledger_listing_keeps_no_change_checkpoint(store, graph):
+    from test_sharepoint_connector import delta_job, source
+
+    queued = start(store, delta_job(**source(graph, drive="Nope")))
+    drain(worker(store))
+    run = run_row(store, queued.run_id)
+    assert (run.status, run.error_code) == ("failed", "sharepoint_drive_missing")
+    assert checkpoint_of(store, "hr-site") is None
+
+
+def test_run_ledger_and_changes_together_are_refused(capsys, monkeypatch):
+    from pii_app import cli
+
+    monkeypatch.setattr("sys.argv", ["privacy-scan", "run", "--job", "job.yaml", "--ledger",
+                                     "--changes"])
+    with pytest.raises(SystemExit) as stop:
+        cli.main()
+    assert stop.value.code == 2 and "not allowed with" in capsys.readouterr().err

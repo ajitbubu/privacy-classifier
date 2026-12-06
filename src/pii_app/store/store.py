@@ -1487,12 +1487,15 @@ class Store:
         """The run's new checkpoint, fenced on its lease: a replaced run moves nothing."""
         with self.engine.begin() as conn:
             self._fence(conn, lease)
-            values = {"state": state, "run_id": lease.run_id, "updated_ms": self.clock()}
-            moved = conn.execute(change_checkpoints.update()
-                                 .where(change_checkpoints.c.source_id == lease.source_id)
-                                 .values(**values)).rowcount
-            if not moved:
-                conn.execute(change_checkpoints.insert().values(source_id=lease.source_id, **values))
+            self._keep_checkpoint(conn, lease, state)
+
+    def _keep_checkpoint(self, conn: Any, lease: Lease, state: dict[str, Any]) -> None:
+        values = {"state": state, "run_id": lease.run_id, "updated_ms": self.clock()}
+        moved = conn.execute(change_checkpoints.update()
+                             .where(change_checkpoints.c.source_id == lease.source_id)
+                             .values(**values)).rowcount
+        if not moved:
+            conn.execute(change_checkpoints.insert().values(source_id=lease.source_id, **values))
 
     def drop_change_checkpoint(self, lease: Lease) -> None:
         """No more changes from this checkpoint (it expired): changes runs wait for a full run."""
@@ -1631,6 +1634,10 @@ class Store:
                                                   "error": copy[0].error_code or "transform_failed"}
                 events = compose(row.job_snapshot, row.versions, row.id, status, summary, found) \
                     if compose is not None and status != "stopped" else []
+                checkpoint = next((t.outcome["checkpoint"] for t in discovery
+                                   if t.outcome and "checkpoint" in t.outcome), None)
+                if checkpoint is not None and status != "stopped":  # gap T126, as run_job
+                    self._keep_checkpoint(conn, lease, checkpoint)
                 self._close_ledger_run(conn, lease, status, summary, None, events)
                 finished.append(row.id)
         return finished

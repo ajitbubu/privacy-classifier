@@ -539,9 +539,7 @@ def test_change_feeds_are_opt_in_and_scheduled_between_full_runs(delta_run, grap
                             "source": {"kind": "sharepoint", **source(graph)}})
 
 
-def test_a_ledger_run_refuses_a_change_feed(graph):
+def test_a_ledger_run_accepts_a_change_feed(graph):
     from pii_app.jobs.ledger import check_ledger_job
 
-    with pytest.raises(JobConfigError) as error:
-        check_ledger_job(delta_job(**source(graph)))
-    assert (error.value.code, error.value.fields) == ("ledger_unsupported", ["changes"])
+    check_ledger_job(delta_job(**source(graph)))  # gap T126 (test_ledger_runs.py runs it)

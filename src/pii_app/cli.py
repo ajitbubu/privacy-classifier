@@ -97,9 +97,10 @@ def ops_main(argv: list[str]) -> None:
     run.add_argument("--job", required=True)
     # gap T114: queue the run in the task ledger (PostgreSQL) for `python -m pii_app.worker
     # --role all` workers instead of reading it here; prints the run and returns at once
-    run.add_argument("--ledger", action="store_true")
+    how = run.add_mutually_exclusive_group()  # gap T126: a changes run is a plain run
+    how.add_argument("--ledger", action="store_true")
     # gap T117 S9c: one changes run from the job's change feed (changes: delta) now
-    run.add_argument("--changes", action="store_true")
+    how.add_argument("--changes", action="store_true")
     serve = sub.add_parser("serve", help="run jobs continuously on their interval_minutes")
     serve.add_argument("--job", action="append", required=True)
     report = sub.add_parser("report", help="write the inventory report for a job's source")
