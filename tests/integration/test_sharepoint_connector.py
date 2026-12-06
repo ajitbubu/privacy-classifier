@@ -40,6 +40,10 @@ class Graph:
         self.bad_json, self.no_modified = False, False
         self.cut_download = False  # gap T116: a download that breaks off
         self.throttle_content = False  # gap T117: every download asked to wait five minutes
+        # gap T117 S9c: delta answers by token: {"value": [...], "next": token} or "more": token
+        self.delta: dict[str, dict] = {}
+        self.delta_gone = False  # the delta link expired (410 resyncRequired)
+        self.items: dict[str, dict] = {}  # GET /items/{id} answers
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -116,6 +120,27 @@ class Graph:
                         {"id": f, "name": FILES[f][0], "size": len(FILES[f][1]), "eTag": "e" + f,
                          "lastModifiedDateTime": "2026-11-01T10:00:00Z", "file": {}}
                         for f in ("f1", "f3", "f4")]})
+                if path == "/v1.0/drives/d1/root":  # gap T117 S9c
+                    return self._json(200, {"id": "root1", "root": {}, "folder": {}})
+                if path == "/v1.0/drives/d1/root/delta":
+                    token = parse_qs(urlsplit(self.path).query).get("token", [""])[0]
+                    link = f"{base}/drives/d1/root/delta?token="
+                    if token == "latest":
+                        return self._json(200, {"value": [], "@odata.deltaLink": link + "t0"})
+                    if outer.delta_gone:
+                        return self._json(410, {"error": {"code": "resyncRequired"}})
+                    answer = outer.delta.get(token, {"value": [], "next": token})
+                    body = {"value": answer["value"]}
+                    if "more" in answer:
+                        body["@odata.nextLink"] = link + answer["more"]
+                    else:
+                        body["@odata.deltaLink"] = link + answer["next"]
+                    return self._json(200, body)
+                if path.startswith("/v1.0/drives/d1/items/") and path.count("/") == 5:
+                    item = path.rsplit("/", 1)[1]
+                    if item in outer.items:
+                        return self._json(200, outer.items[item])
+                    return self._json(404, {})
                 if path.startswith("/v1.0/drives/d1/items/") and path.endswith("/content"):
                     item = path.split("/")[-2]
                     if outer.throttle_content:
@@ -363,3 +388,150 @@ def test_a_download_that_breaks_off_fails_the_file_never_reads_it_short(
     asset, _ = streamed_asset(store, j, "staff.csv")
     assert asset.coverage == "failed:read_failed" and list(spools.iterdir()) == []
     store.close()
+
+
+# gap T117 S9c: changes runs from Graph's delta feed (opt-in per job, the user's choice): a full
+# run takes the checkpoint before it lists; a changes run reads what changed, marks what the feed
+# says is gone as removed at once (the user's choice), and moves the checkpoint on.
+def delta_job(**extra):
+    return Job.model_validate({"version": 1, "name": "hr-site", "changes": "delta",
+                               "changes_every_minutes": 60, "full_rescan_every": 1000,
+                               "source": {"kind": "sharepoint", **extra}})
+
+
+@pytest.fixture
+def delta_run(graph, tmp_path, monkeypatch):
+    monkeypatch.setattr("pii_app.connectors.sharepoint.time.sleep", lambda s: None)
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url, clock=Clock())
+    job = delta_job(**source(graph))
+    kwargs = dict(store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                  settings=SETTINGS, config=CONFIG)
+
+    def run(**more):
+        store.clock.now += 1_000
+        return run_job(job, **kwargs, **more)
+
+    yield store, run
+    store.close()
+
+
+def held(store):
+    """Each asset's locator -> whether it still counts as listed."""
+    source_id = store.ensure_source("hr-site", "sharepoint")
+    gone = store.unlisted_asset_ids(source_id)
+    with store.engine.connect() as conn:
+        rows = conn.execute(store_mod.assets.select().where(
+            store_mod.assets.c.source_id == source_id)).all()
+    return {r.locator: r.id not in gone for r in rows}
+
+
+def file_item(item_id, name, parent, etag):
+    return {"id": item_id, "name": name, "file": {}, "eTag": etag, "size": 40,
+            "lastModifiedDateTime": "2026-12-01T10:00:00Z", "parentReference": {"id": parent}}
+
+
+def test_a_changes_run_reads_what_changed_and_marks_what_is_gone(delta_run, graph, monkeypatch):
+    store, run = delta_run
+    first = run()
+    assert first.status == "partial"  # secret.txt is refused (403), as before
+    source_id = store.ensure_source("hr-site", "sharepoint")
+    state = store.change_checkpoint(source_id)
+    assert state["delta"].endswith("token=t0") and state["root"] == "root1"
+    assert list(state["folders"]) == ["dirA"] and "Payroll" not in json.dumps(state)
+    full_started = store.last_run_started_ms(source_id)
+    monkeypatch.setitem(FILES, "f2", ("notes.txt", b"call 555-123-4567 or write to new@example.com"))
+    graph.delta = {  # two pages: the delta link comes with the last
+        "t0": {"value": [file_item("f2", "notes.txt", "root1", "e2b"),
+                         {"id": "root1", "root": {}, "folder": {}}], "more": "t0b"},
+        "t0b": {"value": [{"id": "f1", "deleted": {}},
+                          file_item("f4", "secret.txt", "elsewhere", "ef4")], "next": "t1"}}
+    listed = len([c for c in graph.calls if c.endswith("/children")])
+    changes = run(delta=True)
+    assert changes.status == "changes" and changes.summary["changes"] == {"read": 1, "removed": 2}
+    assert len([c for c in graph.calls if c.endswith("/children")]) == listed  # no listing
+    assert held(store) == {"notes.txt": True, "Payroll/staff.csv": False,
+                           "Payroll/secret.txt": False}
+    assert store.change_checkpoint(source_id)["delta"].endswith("token=t1")
+    assert store.last_run_started_ms(source_id) == full_started  # the full run is not pushed back
+    assert run(delta=True).summary["changes"] == {"read": 0, "removed": 0}  # nothing new at t1
+    run()  # the next full run lists them again: no longer removed
+    assert held(store) == {"notes.txt": True, "Payroll/staff.csv": True,
+                           "Payroll/secret.txt": True}
+
+
+def test_a_renamed_folder_is_listed_again_and_its_old_paths_are_gone(delta_run, graph):
+    store, run = delta_run
+    run()
+    graph.items["dirA"] = {"id": "dirA", "name": "Pay 2026", "folder": {},
+                           "parentReference": {"id": "root1", "path": "/drives/d1/root:"}}
+    graph.delta = {"t0": {"value": [{"id": "dirA", "name": "Pay 2026", "folder": {},
+                                     "parentReference": {"id": "root1"}}], "next": "t1"}}
+    changes = run(delta=True)
+    assert changes.status == "changes_partial"  # secret.txt is still refused
+    assert held(store) == {"notes.txt": True, "Payroll/staff.csv": False,
+                           "Payroll/secret.txt": False, "Pay 2026/staff.csv": True,
+                           "Pay 2026/secret.txt": True}
+
+
+def test_a_deleted_folder_takes_its_files_with_it(delta_run, graph):
+    store, run = delta_run
+    run()
+    graph.delta = {"t0": {"value": [{"id": "dirA", "deleted": {}, "folder": {}}], "next": "t1"}}
+    assert run(delta=True).summary["changes"] == {"read": 0, "removed": 2}
+    assert held(store) == {"notes.txt": True, "Payroll/staff.csv": False,
+                           "Payroll/secret.txt": False}
+    source_id = store.ensure_source("hr-site", "sharepoint")
+    assert store.change_checkpoint(source_id)["folders"] == {}
+
+
+def test_an_expired_delta_link_fails_the_changes_run_and_waits_for_a_full_run(delta_run, graph):
+    store, run = delta_run
+    assert run(delta=True).status == "changes_waiting"  # no full run has taken a checkpoint
+    run()
+    graph.delta_gone = True
+    expired = run(delta=True)
+    assert (expired.status, expired.summary["error"]) == ("failed", "sharepoint_changes_expired")
+    source_id = store.ensure_source("hr-site", "sharepoint")
+    assert store.change_checkpoint(source_id) is None
+    assert run(delta=True).status == "changes_waiting"
+    graph.delta_gone = False
+    run()
+    assert store.change_checkpoint(source_id) is not None
+    assert all(held(store).values())  # an expired feed never makes anything look gone
+
+
+def test_change_feeds_are_opt_in_and_scheduled_between_full_runs(delta_run, graph):
+    from pii_app.jobs.scheduler import NEVER_MS, Scheduler
+
+    store, run = delta_run
+    job = delta_job(**source(graph)).model_copy(update={"interval_minutes": 10080})
+    scheduler = Scheduler([job], store, lambda j, **k: run(), run_delta=lambda j: run(delta=True))
+    assert scheduler.delta_due_ms(job) == NEVER_MS  # before a full run took a checkpoint
+    run()
+    source_id = store.ensure_source("hr-site", "sharepoint")
+    assert scheduler.delta_due_ms(job) == store.last_run_started_ms(source_id) + 3_600_000
+    store.clock.now += 3_600_000
+    assert scheduler.run_delta_due() == 1 and scheduler.run_delta_due() == 0
+    assert scheduler.due_ms(job) == store.last_run_started_ms(source_id) + 10080 * 60_000
+    off = Job.model_validate({"version": 1, "name": "hr-site", "interval_minutes": 60,
+                              "source": {"kind": "sharepoint", **source(graph)}})
+    assert Scheduler([off], store, lambda j, **k: None,
+                     run_delta=lambda j: None).delta_due_ms(off) == NEVER_MS
+    with pytest.raises(ValueError):  # a feed only where the source has one
+        Job.model_validate({"version": 1, "name": "x", "changes": "delta",
+                            "changes_every_minutes": 60, "source": {"kind": "fs", "root": "/x"}})
+    with pytest.raises(ValueError):  # and how often
+        Job.model_validate({"version": 1, "name": "x", "changes": "delta",
+                            "source": {"kind": "sharepoint", **source(graph)}})
+
+
+def test_a_ledger_run_refuses_a_change_feed(graph):
+    from pii_app.jobs.ledger import check_ledger_job
+
+    with pytest.raises(JobConfigError) as error:
+        check_ledger_job(delta_job(**source(graph)))
+    assert (error.value.code, error.value.fields) == ("ledger_unsupported", ["changes"])

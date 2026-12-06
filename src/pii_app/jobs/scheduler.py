@@ -61,11 +61,13 @@ class Scheduler:
     def __init__(self, jobs: list[Job], store: Store, run_one: Callable[..., RunOutcome],
                  on_outcome: Callable[[Job, RunOutcome | None], None] = lambda job, out: None,
                  watchers: dict[str, Any] | None = None,
-                 run_changes: Callable[[Job, set[str]], RunOutcome] | None = None):
-        """watchers: job name -> an object with take() and discard() (watch.ChangeWatcher)."""
+                 run_changes: Callable[[Job, set[str]], RunOutcome] | None = None,
+                 run_delta: Callable[[Job], RunOutcome] | None = None):
+        """watchers: job name -> an object with take() and discard() (watch.ChangeWatcher).
+        run_delta: a changes run from a job's change feed (gap T117 S9c)."""
         check_jobs(jobs)
         self.jobs, self.store, self.run_one, self.on_outcome = jobs, store, run_one, on_outcome
-        self.watchers, self.run_changes = watchers or {}, run_changes
+        self.watchers, self.run_changes, self.run_delta = watchers or {}, run_changes, run_delta
         self.source_ids = {job.name: store.ensure_source(job.name, job.source.kind)
                            for job in jobs}
         store.register_job_sources({  # web W23: listed in the web UI, read-only
@@ -139,8 +141,37 @@ class Scheduler:
             self.on_outcome(job, self._guarded(job, partial(run_changes, job, paths)))
         return started
 
+    def delta_due_ms(self, job: Job) -> int:
+        """gap T117 S9c: when a job's next changes run from its change feed is due: every
+        changes_every_minutes after its latest run of either kind, once a full run has taken a
+        checkpoint (never before; never for an archive source or a job without changes)."""
+        if (job.changes != "delta" or job.changes_every_minutes is None
+                or job.data_class == "archive" or self.run_delta is None):
+            return NEVER_MS
+        source_id = self.source_ids[job.name]
+        if self.store.change_checkpoint(source_id) is None:
+            return NEVER_MS
+        last = max(self.store.last_run_started_ms(source_id) or 0,
+                   self.store.last_changes_started_ms(source_id) or 0)
+        return last + job.changes_every_minutes * 60_000
+
+    def run_delta_due(self, stop: threading.Event | None = None) -> int:
+        """A changes run for every job whose change feed is due. Returns runs started."""
+        run_delta = self.run_delta
+        if run_delta is None:
+            return 0
+        started = 0
+        for job in self.jobs:
+            if stop is not None and stop.is_set():
+                break
+            if self.delta_due_ms(job) > self.store.clock():
+                continue
+            started += 1
+            self.on_outcome(job, self._guarded(job, partial(run_delta, job)))
+        return started
+
     def seconds_until_next(self) -> float:
-        next_due = min(self.due_ms(job) for job in self.jobs)
+        next_due = min(min(self.due_ms(job), self.delta_due_ms(job)) for job in self.jobs)
         limit = WATCH_WAIT_SECONDS if self.watchers else MAX_WAIT_SECONDS
         return max(0.0, min(limit, (next_due - self.store.clock()) / 1000))
 
@@ -148,6 +179,7 @@ class Scheduler:
         while not stop.is_set():
             self.run_pending(stop)
             self.run_changed(stop)
+            self.run_delta_due(stop)
             if stop.is_set():
                 return
             stop.wait(self.seconds_until_next())

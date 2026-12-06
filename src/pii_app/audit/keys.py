@@ -172,6 +172,12 @@ class KeyRing:
         message = "\x00".join((NORMALIZATION_VERSION, entity, normalized)).encode("utf-8")
         return hmac.new(self._keys[key_id], message, hashlib.sha256).hexdigest()
 
+    def mac(self, purpose: str, text: str) -> str:
+        """gap T117 S9c: a keyed digest of text for one purpose under the active key (a folder's
+        name in a change checkpoint), never the text."""
+        message = "\x00".join(("mac:v1", purpose, text)).encode("utf-8")
+        return hmac.new(self._keys[self.active], message, hashlib.sha256).hexdigest()
+
     def fingerprint(self, entity: str, value: str) -> Fingerprint:
         """Fingerprint a raw detected value under the active key and every
         retired key. The value is normalized first and is not retained."""

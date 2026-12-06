@@ -233,7 +233,11 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     file streamed with read's checks (gap T116)
   - sharepoint.py: Microsoft Graph, client credentials; Retry-After on 429/503; the
     download redirect is followed without the token; a large file streamed (gap T116); needs
-    internet (no air gap)
+    internet (no air gap); with job `changes: delta` (opt-in, changes_every_minutes; gap T117
+    S9c) changes runs from Graph's drive delta between full runs: the checkpoint (delta link,
+    folder ids with keyed name digests, never names; change_checkpoints, migration 0043) taken
+    by a full run, deletes marked removed at once (assets.removed_run_id), an expired link waits
+    for the next full run; `privacy-scan run --changes` runs one
   - onedrive.py (gap T60): one user's OneDrive for Business, sharepoint.py's reading with the
     drive at /users/{user}/drive (Files.Read.All); error codes onedrive_*
   - spserver.py (gap T64): SharePoint Server (on-premises) through its REST API, NTLM with a
@@ -409,6 +413,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - API: uvicorn pii_app.api:app --host 127.0.0.1 --no-access-log
 - Worker: python -m pii_app.worker
 - Scheduled jobs: privacy-scan run --job job.yaml | privacy-scan serve --job a.yaml --job b.yaml
+- One changes run from a job's change feed (gap T117 S9c; job `changes: delta`, SharePoint and OneDrive):
+  privacy-scan run --job job.yaml --changes
 - One run shared by many workers (gap T114; PostgreSQL and PII_LEDGER_KEY_FILE): privacy-scan run --job a.yaml --ledger,
   then python -m pii_app.worker --role all on each machine (jobs/ledger.py)
 - Inventory report: privacy-scan report --job job.yaml [--format html|jsonl|summary] [--out file]

@@ -237,7 +237,20 @@ assets = sa.Table(
     sa.Column("asset_metadata", sa.JSON, nullable=False),
     sa.Column("last_scanned_run_id", sa.String(36), nullable=True),
     sa.Column("last_seen_run_id", sa.String(36), nullable=False),
+    # gap T117 S9c (migration 0043): the changes run whose change feed reported the asset deleted
+    # or moved out of the scanned folder; it no longer counts as listed. Cleared when it is
+    # recorded again.
+    sa.Column("removed_run_id", sa.String(36), nullable=True),
     sa.UniqueConstraint("source_id", "locator", name="uq_assets_source_locator"),
+)
+
+# gap T117 S9c (migration 0043): a source's change checkpoint (store.change_checkpoint)
+change_checkpoints = sa.Table(
+    "change_checkpoints", metadata,
+    sa.Column("source_id", sa.String(36), sa.ForeignKey("sources.id"), primary_key=True),
+    sa.Column("state", sa.JSON, nullable=False),
+    sa.Column("run_id", sa.String(36), nullable=False),
+    sa.Column("updated_ms", sa.BigInteger, nullable=False),
 )
 
 findings = sa.Table(
@@ -1400,6 +1413,54 @@ class Store:
                      .where(leases.c.generation == lease.generation)
                      .values(holder_run_id=None, heartbeat_ms=None))
 
+    # --- gap T117 S9c: change feeds -----------------------------------------------
+    def change_checkpoint(self, source_id: str) -> dict[str, Any] | None:
+        """The source's change checkpoint (a connector's state for reading changes), or None."""
+        with self._read() as conn:
+            state = conn.execute(sa.select(change_checkpoints.c.state)
+                                 .where(change_checkpoints.c.source_id == source_id)).scalar()
+        return dict(state) if state is not None else None
+
+    def save_change_checkpoint(self, lease: Lease, state: dict[str, Any]) -> None:
+        """The run's new checkpoint, fenced on its lease: a replaced run moves nothing."""
+        with self.engine.begin() as conn:
+            self._fence(conn, lease)
+            values = {"state": state, "run_id": lease.run_id, "updated_ms": self.clock()}
+            moved = conn.execute(change_checkpoints.update()
+                                 .where(change_checkpoints.c.source_id == lease.source_id)
+                                 .values(**values)).rowcount
+            if not moved:
+                conn.execute(change_checkpoints.insert().values(source_id=lease.source_id, **values))
+
+    def drop_change_checkpoint(self, lease: Lease) -> None:
+        """No more changes from this checkpoint (it expired): changes runs wait for a full run."""
+        with self.engine.begin() as conn:
+            self._fence(conn, lease)
+            conn.execute(change_checkpoints.delete()
+                         .where(change_checkpoints.c.source_id == lease.source_id))
+
+    def asset_metadata_of(self, source_id: str) -> list[tuple[str, str, dict[str, Any]]]:
+        """(asset id, masked locator, metadata) of the source's assets still counted as listed,
+        for matching a change feed's ids to assets."""
+        with self._read() as conn:
+            rows = conn.execute(sa.select(assets.c.id, assets.c.locator, assets.c.asset_metadata)
+                                .where(assets.c.source_id == source_id)
+                                .where(assets.c.removed_run_id.is_(None))).all()
+        return [(str(r.id), str(r.locator), dict(r.asset_metadata or {})) for r in rows]
+
+    def remove_assets(self, lease: Lease, asset_ids: list[str]) -> int:
+        """Assets a change feed reported deleted or moved out of the scanned folder: no longer
+        listed from this run on (the user's choice: gone at once). Their findings stay as the
+        last read found them, reported asset_not_listed."""
+        if not asset_ids:
+            return 0
+        with self.engine.begin() as conn:
+            self._fence(conn, lease)
+            return int(conn.execute(
+                assets.update().where(assets.c.source_id == lease.source_id)
+                .where(assets.c.id.in_(asset_ids)).where(assets.c.removed_run_id.is_(None))
+                .values(removed_run_id=lease.run_id)).rowcount)
+
     def run_credential(self, identity: str) -> Any:
         """gap T117 S9b: a ledger run's shared credential row as it is now (no lock), or None."""
         self.require_ledger()
@@ -1747,7 +1808,7 @@ class Store:
         values = dict(
             asset_digest=asset.asset_digest, scan_config_hash=asset.scan_config_hash,
             coverage=asset.coverage, tier=asset.tier, asset_metadata=asset.metadata,
-            last_seen_run_id=lease.run_id,
+            last_seen_run_id=lease.run_id, removed_run_id=None,
         )
         if scanned:
             values["last_scanned_run_id"] = lease.run_id
@@ -1930,6 +1991,14 @@ class Store:
                 .where(sa.or_(runs.c.kind.is_(None), runs.c.kind != "changes"))
             ).scalar_one()
 
+    def last_changes_started_ms(self, source_id: str) -> int | None:
+        """gap T117 S9c: start time of the source's latest changes run (any status)."""
+        with self._read() as conn:
+            return conn.execute(
+                sa.select(sa.func.max(runs.c.started_ms)).where(runs.c.source_id == source_id)
+                .where(sa.or_(runs.c.kind == "changes", runs.c.status.in_(CHANGES_STATUSES)))
+            ).scalar_one()
+
     def asset_entities(self, asset_id: str) -> set[str]:
         """Entities the asset's latest read found (not ones a later full read no
         longer found, which stay in the table as not_detected)."""
@@ -2004,8 +2073,8 @@ class Store:
 
     def unlisted_asset_ids(self, source_id: str) -> set[str]:
         """Assets the source did not list in its latest run that listed assets
-        (completed or partial). A failed run lists nothing, so an unreachable
-        source never makes its assets look gone."""
+        (completed or partial), and those a change feed reported gone since (gap T117 S9c).
+        A failed run lists nothing, so an unreachable source never makes its assets look gone."""
         listing = ("completed", "partial")
         seen = runs.alias("seen")
         with self._read() as conn:
@@ -2013,9 +2082,12 @@ class Store:
                 sa.select(sa.func.max(runs.c.started_ms))
                 .where(runs.c.source_id == source_id).where(runs.c.status.in_(listing))
             ).scalar_one()
+            removed: set[str] = set(conn.execute(  # gap T117 S9c: a change feed said it is gone
+                sa.select(assets.c.id).where(assets.c.source_id == source_id)
+                .where(assets.c.removed_run_id.is_not(None))).scalars())
             if latest is None:
-                return set()
-            return set(conn.execute(
+                return removed
+            return removed | set(conn.execute(
                 sa.select(assets.c.id)
                 .join(seen, seen.c.id == assets.c.last_seen_run_id)
                 .where(assets.c.source_id == source_id)
@@ -2055,6 +2127,7 @@ class Store:
                 .where(assets.c.source_id.in_(ids))
                 .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
                 .where(sa.or_(latest_listing.is_(None), seen.c.started_ms >= latest_listing))
+                .where(assets.c.removed_run_id.is_(None))
                 .where(~sa.exists().where(suppressions.c.finding_id == findings.c.id))
                 .group_by(assets.c.source_id, findings.c.entity,
                           findings.c.internal_label)).all()
@@ -2069,6 +2142,7 @@ class Store:
                 .where(assets.c.source_id.in_(ids))
                 .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
                 .where(sa.or_(latest_listing.is_(None), seen.c.started_ms >= latest_listing))
+                .where(assets.c.removed_run_id.is_(None))
                 .where(~sa.exists().where(suppressions.c.finding_id == findings.c.id))
                 .group_by(assets.c.source_id, first_ms)).all()
             latest: dict[str, dict[str, Any] | None] = {}
@@ -2131,6 +2205,7 @@ class Store:
                 .where(sources.c.kind != "upload")
                 .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
                 .where(sa.or_(latest_listing.is_(None), seen.c.started_ms >= latest_listing))
+                .where(assets.c.removed_run_id.is_(None))
                 .order_by(first.c.started_ms.desc(), assets.c.locator, findings.c.structural_path,
                           findings.c.entity)).all()
         return [dict(r._mapping) for r in rows]
@@ -2139,14 +2214,16 @@ class Store:
     @staticmethod
     def _listed_now() -> Any:
         """Assets the source's latest listing still names (as source_findings): seen in or
-        after its latest completed or partial run, or every asset before any such run."""
+        after its latest completed or partial run, or every asset before any such run; never one
+        a change feed reported gone since (gap T117 S9c)."""
         listed, seen = runs.alias("inv_listed"), runs.alias("inv_seen")
         latest_listing = (sa.select(sa.func.max(listed.c.started_ms))
                           .where(listed.c.source_id == assets.c.source_id)
                           .where(listed.c.status.in_(("completed", "partial"))).scalar_subquery())
         seen_ms = (sa.select(seen.c.started_ms).where(seen.c.id == assets.c.last_seen_run_id)
                    .scalar_subquery())
-        return sa.or_(latest_listing.is_(None), seen_ms >= latest_listing)
+        return sa.and_(sa.or_(latest_listing.is_(None), seen_ms >= latest_listing),
+                       assets.c.removed_run_id.is_(None))  # gap T117 S9c
 
     def inventory_finding_counts(self, source_id: str | None = None,
                                  by_asset: bool = False) -> list[dict[str, Any]]:

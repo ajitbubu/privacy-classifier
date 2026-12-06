@@ -23,7 +23,7 @@ refreshed one at a time under the store's lock (jobs/credentials.py, gap T117 S9
 A worker reads a run only with the detection settings the run started with (scan_config_hash),
 so every object of a run is read alike; another's claim fails with ledger_config_mismatch.
 Not in ledger runs yet (refused, ledger_unsupported): alerts, retention rules, transforms, change
-watches and copybooks. Saved sources (web UI) keep running in the upload worker.
+watches, change feeds (changes: delta) and copybooks. Saved sources (web UI) keep running in the upload worker.
 """
 
 import logging
@@ -68,6 +68,7 @@ def check_ledger_job(job: Job) -> None:
     fields = [name for name, value in (
         ("alerts", job.alerts), ("retention_rules_ref", job.retention_rules_ref),
         ("transform", job.transform), ("watch", job.watch),
+        ("changes", job.changes == "delta"),  # gap T117 S9c: plain runs only
         ("source.copybooks", getattr(job.source, "copybooks", None))) if value]
     if fields:
         raise JobConfigError("ledger_unsupported", fields)

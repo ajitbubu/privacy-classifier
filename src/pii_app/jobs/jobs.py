@@ -25,6 +25,7 @@ import time
 from collections import Counter, deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self, cast
 
@@ -720,6 +721,9 @@ class TransformConfig(_Strict):
         return self
 
 
+DELTA_KINDS = ("sharepoint", "onedrive")  # gap T117 S9c: sources with a change feed
+
+
 class Job(_Strict):
     version: Literal[1]
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
@@ -746,11 +750,20 @@ class Job(_Strict):
     # the store; none by default (the user's choice: no built-in limits). Providers' own
     # Retry-After is honoured without it.
     requests_per_minute: int | None = Field(default=None, ge=1)
+    # gap T117 S9c: changes runs from the provider's change feed (Graph delta), every
+    # changes_every_minutes between the full runs, which stay the reconciliation; off unless the
+    # job asks (the user's choice). A full run takes the first checkpoint.
+    changes: Literal["none", "delta"] = "none"
+    changes_every_minutes: int | None = Field(default=None, ge=5, le=10080)
 
     @model_validator(mode="after")
     def _watch_needs_folder(self) -> Self:
         if self.watch and self.source.kind != "fs":
             raise ValueError("watch is only for folder sources")
+        if self.changes == "delta" and self.source.kind not in DELTA_KINDS:
+            raise ValueError("changes: delta is only for " + ", ".join(DELTA_KINDS))
+        if self.changes == "delta" and self.changes_every_minutes is None:
+            raise ValueError("changes: delta needs changes_every_minutes")
         if self.transform is not None and self.source.kind != "sql":
             raise ValueError("transform is only for SQL sources")
         return self
@@ -1148,13 +1161,33 @@ def run_job(
     only: set[str] | None = None,
     started_by: str | None = None,
     options: ScanOptions | None = None,
+    delta: bool = False,
 ) -> RunOutcome:
     """One run of a job (_run_job), its requests under the source's provider budget (gap T117):
-    a provider's long Retry-After defers the objects it touches, never sleeps."""
+    a provider's long Retry-After defers the objects it touches, never sleeps. delta: a changes
+    run from the source's change feed (gap T117 S9c)."""
     with using_budget(source_budget(job, store)):
         return _run_job(job, store=store, pipeline=pipeline, keyring=keyring, settings=settings,
                         config=config, connector=connector, only=only, started_by=started_by,
-                        options=options)
+                        options=options, delta=delta)
+
+
+def _gone(store: Store, source_id: str, changes: Any, handled: set[str]) -> list[str]:
+    """gap T117 S9c: the assets a change feed's changes leave without a place: an item deleted,
+    moved out or no longer selected; a file under a folder deleted, moved or renamed (its files
+    were listed again under their new paths); a file read this run under another path (moved or
+    renamed). Never one this run read or tried."""
+    root = changes.state.get("root")
+    moved = {ref.metadata.get("item_id") for ref in changes.refs}
+    gone = []
+    for asset_id, locator, metadata in store.asset_metadata_of(source_id):
+        if locator in handled:
+            continue
+        item = metadata.get("item_id")
+        if (root in changes.stale_folders or item in changes.gone_items or item in moved
+                or set(metadata.get("folder_ids") or ()) & changes.stale_folders):
+            gone.append(asset_id)
+    return gone
 
 
 def _run_job(
@@ -1169,11 +1202,20 @@ def _run_job(
     only: set[str] | None = None,
     started_by: str | None = None,
     options: ScanOptions | None = None,
+    delta: bool = False,
 ) -> RunOutcome:
     """One run of a job. With `only` (source-relative paths from a change
     watch), a changes run: just those files are read. It lists nothing else,
     so no other asset is touched or taken to be gone, and it ends as "changes"
-    or "changes_partial" (store.CHANGES_STATUSES), never as a full run."""
+    or "changes_partial" (store.CHANGES_STATUSES), never as a full run.
+
+    gap T117 S9c: with delta, a changes run from the source's change feed: the files changed
+    since the checkpoint are read, those the feed reports gone are marked removed (the user's
+    choice: gone at once), and the checkpoint moves on. A job with changes: delta has each full
+    run take a checkpoint before it lists and keep it when it ends completed or partial. An
+    expired checkpoint is dropped: changes runs wait for the next full run."""
+    if delta and (only is not None or job.changes != "delta"):
+        raise JobConfigError("job_changes_off", ["changes"])
     rules = None
     if job.retention_rules_ref:
         from ..policy.retention_policy import RetentionConfigError, load_rules
@@ -1187,6 +1229,10 @@ def _run_job(
     chosen = set(options.objects) if options is not None and options.objects else None
     looked_for = set(options.data_types) if options is not None and options.data_types else None
     connector = connector or build_connector(job, keyring)
+    feed = job.changes == "delta" and only is None
+    if feed:  # gap T117 S9c: folder names kept as keyed digests in the checkpoint
+        connector.name_digest = partial(keyring.mac, "change-folder")
+        connector.digest_key_id = keyring.active
     sinks = [build_sink(alert) for alert in job.alerts]
     include_paths = any(alert.include_paths for alert in job.alerts)
     claim_ttl_ms = int(config.claim_ttl_seconds * 1000)
@@ -1194,6 +1240,9 @@ def _run_job(
     source_id = store.ensure_source(job.name, job.source.kind)
     if sinks:
         drain(store, source_id, job.name, sinks, claim_ttl_ms)
+    checkpoint = store.change_checkpoint(source_id) if delta else None
+    if delta and checkpoint is None:  # no full run has taken one yet
+        return RunOutcome("", "changes_waiting", {}, EXIT_OK)
 
     config_hash = scan_config_hash(pipeline, settings)
     if getattr(connector, "layouts", None):  # a changed copybook re-reads the files
@@ -1202,7 +1251,7 @@ def _run_job(
         ).hexdigest()
     versions = run_versions(pipeline, keyring, config_hash)
     completed_before = store.count_runs(source_id, ("completed", "partial"))
-    full_rescan = (only is None
+    full_rescan = (only is None and not delta
                    and completed_before % job.full_rescan_every == job.full_rescan_every - 1)
     if options is not None and options.full_read and only is None:
         full_rescan = True  # web W113: "only what changed" switched off for this scan
@@ -1211,7 +1260,7 @@ def _run_job(
     run_id, lease = store.start_run(
         source_id, job.model_dump(mode="json"), versions,
         stale_after_ms=int(config.stale_after_seconds * 1000),
-        kind=None if only is None else "changes", started_by=started_by,
+        kind=None if only is None and not delta else "changes", started_by=started_by,
     )
     if lease is None:
         log.info("run skipped: source locked", extra={"run_id": run_id})
@@ -1231,13 +1280,23 @@ def _run_job(
     drifted: list[dict[str, Any]] = []
     new_tables: list[str] = []
     over_retention = 0
+    handled: set[str] = set()  # masked locators this run read or tried
 
     try:
         # gap T113: the listing a page at a time, each page read before the next is asked for
+        changes = link = None
         try:
-            listing = _Listing(connector if only is None else connector.refs_for(sorted(only)))
+            if delta:  # gap T117 S9c
+                changes = connector.changes(checkpoint)
+                listing = _Listing(changes.refs)
+            else:
+                if feed:  # taken before the listing: a change made while it lists is not missed
+                    link = connector.change_checkpoint()
+                listing = _Listing(connector if only is None else connector.refs_for(sorted(only)))
             listing.fill()
         except SourceError as exc:
+            if delta and exc.code.endswith("_changes_expired"):
+                store.drop_change_checkpoint(lease)
             store.finish_run(lease, "failed", {"error": exc.code}, error_code=exc.code,
                              events=[("run_failed", {"run_id": run_id, "error": exc.code})]
                              if sinks else None)
@@ -1282,6 +1341,7 @@ def _run_job(
                     log.info("run ended early", extra={"run_id": run_id, "status": status})
                     return _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, status, early)
             locator = mask_locator(ref.locator, keyring.fingerprint)
+            handled.add(locator)
             try:
                 outcome = _scan_asset(
                     store, lease, connector, pipeline, keyring, settings, ref, locator,
@@ -1331,8 +1391,15 @@ def _run_job(
             summary["retention"] = {"assets_exceeding": over_retention}
         if drifted or new_tables:
             summary["schema_drift"] = {"tables_changed": len(drifted), "new_tables": len(new_tables)}
-        if only is None:
+        if changes is not None:  # gap T117 S9c
+            removed = store.remove_assets(lease, _gone(store, source_id, changes, handled))
+            store.save_change_checkpoint(lease, changes.state)
+            status = "changes_partial" if failures else "changes"
+            summary["changes"] = {"read": len(changes.refs), "removed": removed}
+        elif only is None:
             status = "partial" if failures else "completed"
+            if link is not None:
+                store.save_change_checkpoint(lease, connector.checkpoint_state(link))
             if status == "completed" and job.transform is not None and job.transform.after_each_run:
                 summary["transform"] = _transform_after_run(job, pipeline, settings)
         else:

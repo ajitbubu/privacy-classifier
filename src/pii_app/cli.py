@@ -98,6 +98,8 @@ def ops_main(argv: list[str]) -> None:
     # gap T114: queue the run in the task ledger (PostgreSQL) for `python -m pii_app.worker
     # --role all` workers instead of reading it here; prints the run and returns at once
     run.add_argument("--ledger", action="store_true")
+    # gap T117 S9c: one changes run from the job's change feed (changes: delta) now
+    run.add_argument("--changes", action="store_true")
     serve = sub.add_parser("serve", help="run jobs continuously on their interval_minutes")
     serve.add_argument("--job", action="append", required=True)
     report = sub.add_parser("report", help="write the inventory report for a job's source")
@@ -352,6 +354,8 @@ def ops_main(argv: list[str]) -> None:
 
             if args.ledger:  # gap T114
                 outcome = _ledger_start(store, job)
+            elif args.changes:  # gap T117 S9c
+                outcome = _job_runner(store)(job, delta=True)
             else:
                 outcome = _job_runner(store)(job)
             _print_outcome(job, outcome)
@@ -585,9 +589,9 @@ def _job_runner(store: Any) -> Callable[..., Any]:
     pipeline = _pipeline()
     keyring = load_keyring(os.getenv("PII_HMAC_KEYRING"))
     config = jobs.RunnerConfig.from_env()
-    return lambda job, only=None, started_by=None: jobs.run_job(
+    return lambda job, only=None, started_by=None, delta=False: jobs.run_job(
         job, store=store, pipeline=pipeline, keyring=keyring, settings=settings, config=config,
-        only=only, started_by=started_by)
+        only=only, started_by=started_by, delta=delta)
 
 
 def _ledger_start(store: Any, job: Any) -> Any:
@@ -669,7 +673,8 @@ def _serve(job_paths: list[str], store_url: str) -> None:
             signal.signal(signum, stop_handler(stop))
         watchers = _start_watchers(watchers)
         scheduler = Scheduler(loaded, store, runner, on_outcome=_print_outcome,
-                              watchers=watchers, run_changes=runner)
+                              watchers=watchers, run_changes=runner,
+                              run_delta=lambda job: runner(job, delta=True))  # gap T117 S9c
         scheduler.serve(stop)
     finally:
         for watcher in watchers.values():
