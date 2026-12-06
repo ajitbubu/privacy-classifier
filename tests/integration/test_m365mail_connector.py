@@ -46,6 +46,12 @@ class Graph:
         self.listed, self.queries, self.read = [], [], []
         self.bad_secret = self.forbid = self.foreign_next = False
         self.grants: list[str] = []  # web W44: the token grant each request used
+        # gap T117 S9c: folders and their delta feeds
+        self.folder_of: dict[str, str] = {"m3": "archive"}  # message -> folder (else inbox)
+        self.folder_changes: dict[str, list] = {}  # mailbox -> folder feed items after t=f1
+        self.message_changes: dict[tuple, list] = {}  # (mailbox, folder) -> items after t=m1
+        self.feeds_gone = False  # every feed link expired (410)
+        self.feed_calls: list[str] = []
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -79,12 +85,44 @@ class Graph:
                 if box not in outer.boxes:
                     return self._send(404, {"error": {"code": "ErrorInvalidUser"}})
                 messages = outer.boxes[box]
+                query = parse_qs(parts.query)
+                base = f"http://127.0.0.1:{outer.port}/v1.0/users/{quote(box)}/mailFolders"
+                if segments[4:] == ["mailFolders", "delta"]:  # gap T117 S9c: the folder feed
+                    outer.feed_calls.append("folders")
+                    token = query.get("t", [""])[0]
+                    if token and outer.feeds_gone:
+                        return self._send(410, {"error": {"code": "SyncStateNotFound"}})
+                    value = ([{"id": "inbox"}, {"id": "archive"}] if not token
+                             else outer.folder_changes.get(box, []))
+                    return self._send(200, {"value": value,
+                                            "@odata.deltaLink": f"{base}/delta?t=f1"})
+                if len(segments) == 8 and segments[4] == "mailFolders" and segments[6:] == [
+                        "messages", "delta"]:
+                    folder, token = segments[5], query.get("t", [""])[0]
+                    outer.feed_calls.append(f"messages:{folder}")
+                    if token and outer.feeds_gone:
+                        return self._send(410, {"error": {"code": "SyncStateNotFound"}})
+                    if token:
+                        value = outer.message_changes.get((box, folder), [])
+                        return self._send(200, {"value": value, "@odata.deltaLink":
+                                                f"{base}/{folder}/messages/delta?t=m1"})
+                    ids = sorted(i for i in messages if outer.folder_of.get(i, "inbox") == folder)
+                    start = int(query.get("skip", ["0"])[0])
+                    value = [{"id": i, "changeKey": f"ck-{i}",
+                              "lastModifiedDateTime": "2026-11-01T00:00:00Z",
+                              "receivedDateTime": "2026-11-01T09:00:00Z"}
+                             for i in ids[start:start + 2]]
+                    answer = {"value": value}
+                    if start + 2 < len(ids):
+                        answer["@odata.nextLink"] = f"{base}/{folder}/messages/delta?skip={start + 2}"
+                    else:
+                        answer["@odata.deltaLink"] = f"{base}/{folder}/messages/delta?t=m1"
+                    return self._send(200, answer)
                 if len(segments) == 7 and segments[6] == "$value":
                     outer.read.append((box, segments[5]))
                     if segments[5] not in messages:
                         return self._send(404, {})
                     return self._send(200, messages[segments[5]], "message/rfc822")
-                query = parse_qs(parts.query)
                 outer.listed.append(box)
                 outer.queries.append(query)
                 ids = sorted(messages)
@@ -215,3 +253,70 @@ def test_a_signed_in_mailbox_reads_with_its_refresh_token(graph, tmp_path):
     with pytest.raises(SourceError) as error:
         list(connector(graph, refresh_token_secret=str(token)).list_assets())
     assert error.value.code == "m365mail_auth_failed"
+
+
+# gap T117 S9c: with changes: delta, mail is listed through Graph's delta feeds (folders', then
+# each folder's messages'); a changes run reads what is new or changed and marks gone what the
+# feed removed, a deleted folder's messages too; mailboxes are never kept in the checkpoint.
+@pytest.fixture
+def mail_run(graph, tmp_path):
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    job = Job.model_validate({"version": 1, "name": "hr-mail", "changes": "delta",
+                              "changes_every_minutes": 30, "full_rescan_every": 1000,
+                              "source": {"kind": "m365mail", **source(graph)}})
+    kwargs = dict(store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                  settings=SETTINGS, config=CONFIG)
+    yield store, (lambda **more: run_job(job, **kwargs, **more))
+    store.close()
+
+
+def mail_held(store):
+    source_id = store.ensure_source("hr-mail", "m365mail")
+    gone = store.unlisted_asset_ids(source_id)
+    rows = store.asset_metadata_of(source_id)
+    with store.engine.connect() as conn:
+        every = conn.execute(store_mod.assets.select().where(
+            store_mod.assets.c.source_id == source_id)).all()
+    assert len(rows) == len(every) - len(gone)
+    return {r.asset_metadata["message_id"]: r.id not in gone for r in every}
+
+
+def test_mail_changes_read_new_messages_and_mark_removed_ones_gone(mail_run, graph):
+    store, run = mail_run
+    assert run().status == "completed"
+    assert set(graph.feed_calls) == {"folders", "messages:inbox", "messages:archive"}
+    assert graph.listed == []  # the plain /messages listing is not used
+    assert mail_held(store) == {"m1": True, "m2": True, "m3": True}
+    state = store.change_checkpoint(store.ensure_source("hr-mail", "m365mail"))
+    assert "contoso" not in json.dumps(state) and "hr%40" not in json.dumps(state)
+    graph.boxes["hr@contoso.example"]["m4"] = _mime(4)
+    graph.message_changes[("hr@contoso.example", "inbox")] = [
+        {"id": "m2", "@removed": {"reason": "deleted"}},
+        {"id": "m4", "changeKey": "ck-m4", "lastModifiedDateTime": "2026-12-01T00:00:00Z",
+         "receivedDateTime": "2026-12-01T09:00:00Z"}]
+    changes = run(delta=True)
+    assert changes.status == "changes" and changes.summary["changes"] == {"read": 1, "removed": 1}
+    assert changes.summary["new_findings"] > 0
+    assert mail_held(store) == {"m1": True, "m2": False, "m3": True, "m4": True}
+
+
+def test_a_deleted_mail_folder_takes_its_messages_with_it(mail_run, graph):
+    store, run = mail_run
+    run()
+    graph.folder_changes["hr@contoso.example"] = [{"id": "archive", "@removed": {"reason": "deleted"}}]
+    assert run(delta=True).summary["changes"] == {"read": 0, "removed": 1}
+    assert mail_held(store) == {"m1": True, "m2": True, "m3": False}
+
+
+def test_expired_mail_feeds_wait_for_a_full_run(mail_run, graph):
+    store, run = mail_run
+    run()
+    graph.feeds_gone = True
+    expired = run(delta=True)
+    assert (expired.status, expired.summary["error"]) == ("failed", "m365mail_changes_expired")
+    assert store.change_checkpoint(store.ensure_source("hr-mail", "m365mail")) is None
+    assert all(mail_held(store).values())

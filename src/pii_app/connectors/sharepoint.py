@@ -135,13 +135,15 @@ class SharePointConnector:
             raise SourceError(f"{self.code}_auth_failed") from None
         return self._token
 
-    def _authorized(self, url: str, accept: str | None = None) -> bytes:
+    def _authorized(self, url: str, accept: str | None = None, prefer: str | None = None) -> bytes:
         """GET with the bearer token; on 401 (a token revoked or expired early),
         once more with a new token."""
         for attempt in range(2):
             headers = {"Authorization": f"Bearer {self._token_value()}"}
             if accept:
                 headers["Accept"] = accept
+            if prefer:
+                headers["Prefer"] = prefer
             try:
                 return self._send(urllib.request.Request(url, headers=headers))
             except _Status as exc:
@@ -150,9 +152,10 @@ class SharePointConnector:
                 self._token = None
         raise _Status(401)  # not reached: the second 401 is raised above
 
-    def _get_json(self, url: str) -> dict[str, Any]:
+    def _get_json(self, url: str, prefer: str | None = None) -> dict[str, Any]:
         try:
-            return cast(dict[str, Any], json.loads(self._authorized(url, "application/json")))
+            return cast(dict[str, Any], json.loads(self._authorized(url, "application/json",
+                                                                    prefer)))
         except ValueError:
             raise _Status(1) from None  # not JSON (or cut at the size cap)
 

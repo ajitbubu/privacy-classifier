@@ -69,7 +69,26 @@ In the web UI: Sources, Microsoft 365 Mail, Set up.
   `file_size_limit`, never cut short.
 - **Locators** are the mailbox and the message's ID, masked before they are stored. Subjects
   and senders are never locators.
-- **Throttling** (429/503) waits for Retry-After, up to 5 tries per request.
+- **Throttling** (429/503) waits for Retry-After, up to 5 tries per request; a wait past 60 s
+  is never slept: the message is recorded throttled and read next run (gap T117).
+
+### Changes between full runs (gap T117 S9c)
+
+Off unless the job asks. With
+
+```yaml
+changes: delta
+changes_every_minutes: 60
+```
+
+every run lists mail through Graph's delta feeds (the mailbox's folders, then each folder's
+messages), and `serve` reads only what changed every 60 minutes between the full runs
+(`interval_minutes`, still the reconciliation); `privacy-scan run --job job.yaml --changes` runs
+one now. The first full run takes the starting point. A message deleted or moved out of a folder
+is marked gone at that changes run (a moved message comes back under its new folder with a new
+ID); a deleted folder's messages are gone with it. The starting point keeps folder IDs and
+Graph's links with the mailbox replaced by a placeholder: never addresses. If Graph says it is
+too old (`m365mail_changes_expired`), changes wait for the next full run.
 
 ## Errors
 
@@ -83,6 +102,7 @@ In the web UI: Sources, Microsoft 365 Mail, Set up.
 | `m365mail_mailbox_missing` | A listed address is not a mailbox in the tenant | Check the address |
 | `m365mail_throttled` | Graph stayed busy after 5 tries | Run less often, or set `since_days` |
 | `m365mail_list_failed` | Graph answered the listing with another error, or a next link left Graph | Run again; if it persists, check Microsoft's service status |
+| `m365mail_changes_expired` | A changes run's starting point is too old for Graph, or the HMAC key changed | Nothing: changes wait for the next full run |
 | `permission_denied`, `asset_vanished` | One message: no longer readable, or deleted since it was listed | Nothing, if on purpose |
 | `file_size_limit` | One message over the extraction limit | Expected for very large attachments |
 
@@ -92,5 +112,5 @@ Errors never carry the secret, the token, addresses or subjects.
 
 - Only the listed mailboxes. Shared mailboxes are listed like any other, by their address.
 - Archive mailboxes, calendar items and Teams chats are not read.
-- No change watch: `watch: true` does not apply.
+- No change watch: `watch: true` does not apply (`changes: delta` above reads Graph's feed instead).
 - A job file signs in with the app's client credentials only.

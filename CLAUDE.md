@@ -237,7 +237,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     S9c) changes runs from Graph's drive delta between full runs: the checkpoint (delta link,
     folder ids with keyed name digests, never names; change_checkpoints, migration 0043) taken
     by a full run, deletes marked removed at once (assets.removed_run_id), an expired link waits
-    for the next full run; `privacy-scan run --changes` runs one
+    for the next full run (M365 mail too, gap T117 S9c2); `privacy-scan run --changes` runs one
   - onedrive.py (gap T60): one user's OneDrive for Business, sharepoint.py's reading with the
     drive at /users/{user}/drive (Files.Read.All); error codes onedrive_*
   - spserver.py (gap T64): SharePoint Server (on-premises) through its REST API, NTLM with a
@@ -246,7 +246,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     codes spserver_*
   - m365mail.py (gap T63): the listed mailboxes only, via Graph Mail.Read (an application
     access policy narrows the app); each message whole as MIME, scanned as an .eml (bodies and
-    attachments by type); change key skips; error codes m365mail_*
+    attachments by type); change key skips; error codes m365mail_*; with `changes: delta` listed
+    through Graph's folder and message delta feeds, changes runs between full runs (gap T117 S9c2;
+    checkpoint links with the mailbox as a placeholder, a deleted folder's messages gone)
   - salesforce.py (gap T54): records through the REST API, Connected App client credentials;
     one asset per object read as a table (sql.rows_result); sampled = newest by
     LastModifiedDate + oldest by CreatedDate (SOQL has no random order); the token only to
