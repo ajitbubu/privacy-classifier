@@ -284,7 +284,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   - firebase.py (gap T101): one project's Firestore (each collection id read as a collection group,
     subcollection ids found under the first documents; JSON lines as MongoDB, references and bytes
     left out), Authentication users (accounts:batchGet; password hashes and salts never kept),
-    Storage files (md5 change token; <project>.firebasestorage.app then .appspot.com) and Realtime
+    Storage files (md5 change token; <project>.firebasestorage.app then .appspot.com; a large one streamed,
+    only the generation listed, gap T136) and Realtime
     Database top-level keys; a service account's JWT (gdrive.signed_assertion) with the chosen
     parts' scopes, viewer roles; a part not set up counted; not yet run on a real project
   - odata.py (gap T102, T103): the OData v2 JSON reader both SAP connectors share: the service
