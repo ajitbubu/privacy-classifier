@@ -379,7 +379,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   more tasks, then pauses the run (Resume goes on as the same run) or cancels the rest (gap T118);
   a ledger run's alerts are enqueued as it ends and sent by the worker that ended it (gap T122);
   its retention rules judge every object against the date the run started (gap T123); a copy after
-  each run is one more task, done under the run's lease before it ends (gap T124)
+  each run is one more task, done under the run's lease before it ends (gap T124); copybooks' layouts
+  are in the run's settings hash, checked by each worker (gap T125)
 - store/migrations/: Alembic schema versions
 
 ### Other

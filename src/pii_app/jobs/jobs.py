@@ -1110,6 +1110,16 @@ def scan_config_hash(pipeline: Pipeline, settings: Settings) -> str:
     return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
 
 
+def with_layouts(config_hash: str, connector: Any) -> str:
+    """A changed copybook re-reads the files: its layouts are part of what reading them means
+    (run_job; a ledger run's start and each of its workers, gap T125)."""
+    if not getattr(connector, "layouts", None):
+        return config_hash
+    return hashlib.sha256(
+        (config_hash + "".join(layout.fingerprint for layout in connector.layouts)).encode()
+    ).hexdigest()
+
+
 def run_versions(pipeline: Pipeline, keyring: KeyRing, config_hash: str) -> dict[str, Any]:
     """What a run records it read with (run_job; a ledger run too, gap T114)."""
     return {
@@ -1274,11 +1284,7 @@ def _run_job(
     if delta and checkpoint is None:  # no full run has taken one yet
         return RunOutcome("", "changes_waiting", {}, EXIT_OK)
 
-    config_hash = scan_config_hash(pipeline, settings)
-    if getattr(connector, "layouts", None):  # a changed copybook re-reads the files
-        config_hash = hashlib.sha256(
-            (config_hash + "".join(layout.fingerprint for layout in connector.layouts)).encode()
-        ).hexdigest()
+    config_hash = with_layouts(scan_config_hash(pipeline, settings), connector)
     versions = run_versions(pipeline, keyring, config_hash)
     completed_before = store.count_runs(source_id, ("completed", "partial"))
     full_rescan = (only is None and not delta

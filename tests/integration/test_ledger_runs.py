@@ -786,3 +786,72 @@ def task_kinds(store, run_id, status):
 def Lease_of(store, run_id):  # noqa: N802
     row = run_row(store, run_id)
     return store_mod.Lease(row.source_id, row.id, int(row.lease_generation))
+
+
+# gap T125: copybooks in ledger runs. The run's settings hash holds its copybooks' layouts, as
+# run_job's does, so a changed copybook re-reads the files; a worker whose own copybooks differ
+# from those the run started with reads nothing.
+@pytest.fixture
+def mainframe(tmp_path):
+    from test_mainframe import COPYBOOK, record
+
+    root = tmp_path / "mf"
+    root.mkdir()
+    (root / "CUSTMAST.dat").write_bytes(record(1, "asha@example.com", -12345)
+                                         + record(2, "ravi@example.com", 500))
+    copybook = tmp_path / "CUSTREC.cpy"
+    copybook.write_text(COPYBOOK)
+    return root, copybook
+
+
+def mf_job(name, mainframe):
+    root, copybook = mainframe
+    return Job.model_validate({"version": 1, "name": name, "full_rescan_every": 1000, "source": {
+        "kind": "fs", "root": str(root),
+        "copybooks": [{"include": "CUST*.dat", "copybook": str(copybook)}]}})
+
+
+def test_a_ledger_run_decodes_records_as_a_run_does(store, mainframe):
+    direct = run_job(mf_job("direct", mainframe), store=store, pipeline=Pipeline(),
+                     keyring=KEYRING, settings=SETTINGS, config=CONFIG)
+    queued = start(store, mf_job("queued", mainframe))
+    drain(worker(store, "w1"), worker(store, "w2"))
+    run = run_row(store, queued.run_id)
+    assert run.status == "completed" and run.summary["assets"] == direct.summary["assets"]
+    assert found(store, "queued") == found(store, "direct") and found(store, "queued")[1]
+    assert run.versions["scan_config_hash"] == latest(store, "direct").versions["scan_config_hash"]
+
+
+def test_a_changed_copybook_rereads_in_a_ledger_run(store, mainframe):
+    from test_mainframe import COPYBOOK
+
+    start(store, mf_job("queued", mainframe))
+    drain(worker(store))
+    store.clock.now += 60_000
+    start(store, mf_job("queued", mainframe))
+    drain(worker(store))
+    assert latest(store, "queued").summary["assets"] == {"skipped_unchanged": 1}
+    mainframe[1].write_text(COPYBOOK + "      * reviewed\n")
+    store.clock.now += 60_000
+    start(store, mf_job("queued", mainframe))
+    drain(worker(store))
+    assert latest(store, "queued").summary["assets"] == {"scanned": 1}
+
+
+def test_a_worker_with_another_copybook_reads_nothing(store, mainframe):
+    from test_mainframe import COPYBOOK
+
+    queued = start(store, mf_job("queued", mainframe))
+    mainframe[1].write_text(COPYBOOK + "      * edited on this machine\n")
+    drain(worker(store))
+    assert store.task_counts(queued.run_id)["done"] == 0
+    with store.engine.connect() as conn:
+        code = conn.execute(sa.select(store_mod.tasks.c.error_code)
+                            .where(store_mod.tasks.c.run_id == queued.run_id)).scalar()
+    assert code == "ledger_config_mismatch"
+
+
+def test_a_bad_copybook_stops_a_ledger_run_before_it_starts(store, mainframe):
+    mainframe[1].write_text("000100 01  BROKEN.\n000200     05  X PIC Q(3).\n")
+    with pytest.raises(JobConfigError):
+        start(store, mf_job("queued", mainframe))

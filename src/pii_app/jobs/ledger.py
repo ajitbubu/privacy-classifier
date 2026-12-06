@@ -25,15 +25,18 @@ asked for, the claims in hand end at their object, and then the run is paused (t
 goes on as the same run) or stopped (the rest cancelled, what was read counted); store.py
 finish_ledger_runs and control_run.
 
-A worker reads a run only with the detection settings the run started with (scan_config_hash),
-so every object of a run is read alike; another's claim fails with ledger_config_mismatch.
+A worker reads a run only with the detection settings the run started with (scan_config_hash,
+with any copybooks' layouts), so every object of a run is read alike; another's claim fails with
+ledger_config_mismatch.
 Alerts (gap T122): each object's commit keeps its new findings by data type and tier and any
 schema drift; the run's last transaction enqueues the events run_job would (compose_events), and
 the worker that ended it delivers them. Retention rules (gap T123): every worker judges the run's
 objects against the date the run started, recorded with its versions. A transformed copy after
 each run (gap T124): a run that would end completed queues one more task, the copy, done fenced
 under the run's lease like any task; the run ends after it, the copy's counts in its summary.
-Not in ledger runs yet (refused, ledger_unsupported): change watches, change feeds and copybooks. Saved sources (web UI) keep running in the upload worker.
+Copybooks (gap T125): the run's settings hash holds its copybooks' layouts, as run_job's does; a
+worker whose own copybooks differ reads nothing (ledger_config_mismatch). Not in ledger runs yet
+(refused, ledger_unsupported): change watches and change feeds. Saved sources (web UI) keep running in the upload worker.
 """
 
 import logging
@@ -67,6 +70,7 @@ from .jobs import (
     run_versions,
     scan_config_hash,
     source_budget,
+    with_layouts,
 )
 from .tasks import LedgerError, object_key, seal_ref, unseal_ref
 
@@ -83,7 +87,7 @@ def check_ledger_job(job: Job) -> None:
     fields = [name for name, value in (
         ("watch", job.watch),
         ("changes", job.changes == "delta"),  # gap T117 S9c: plain runs only
-        ("source.copybooks", getattr(job.source, "copybooks", None))) if value]
+        ) if value]
     if fields:
         raise JobConfigError("ledger_unsupported", fields)
 
@@ -102,6 +106,8 @@ def start_ledger_run(job: Job, *, store: Store, pipeline: Pipeline, keyring: Key
     completed_before = store.count_runs(source_id, ("completed", "partial"))
     full_rescan = completed_before % job.full_rescan_every == job.full_rescan_every - 1
     config_hash = scan_config_hash(pipeline, settings)
+    if getattr(job.source, "copybooks", None):  # gap T125: a bad copybook stops it here
+        config_hash = with_layouts(config_hash, build_connector(job, keyring))
     versions = {**run_versions(pipeline, keyring, config_hash),
                 # gap T123: the run's date for retention, the same for every worker
                 "ledger": {"full_rescan": full_rescan, "first_run": completed_before == 0,
@@ -332,7 +338,8 @@ class LedgerWorker:
             except (JobConfigError, SourceError) as exc:
                 self._failed(claim, exc.code)
                 return
-            if context.config_hash != self.config_hash:
+            # gap T125: with this worker's own copybooks, as the run started with them
+            if context.config_hash != with_layouts(self.config_hash, context.connector):
                 self._failed(claim, "ledger_config_mismatch")
                 return
             context.budget.deferred_until = None
