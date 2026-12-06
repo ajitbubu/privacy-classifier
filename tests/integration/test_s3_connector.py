@@ -169,3 +169,61 @@ def test_missing_extra_is_a_source_failure_not_a_crash(monkeypatch):
     with pytest.raises(SourceError) as error:
         list(S3Connector("hr-docs").list_assets())
     assert error.value.code == "s3_extra_missing"
+
+
+# --- gap T116: objects past one read's limit, streamed through the encrypted spool ------------
+
+
+def test_an_object_past_the_limit_is_streamed_through_the_spool_and_read_in_parts(
+        env, tmp_path, monkeypatch):
+    import tempfile
+
+    from pii_app.extract import core
+    from pii_app.jobs import files
+
+    monkeypatch.setattr(core, "MAX_BYTES", 4_000)
+    monkeypatch.setattr(core, "MAX_CHARS", 1_000)
+    monkeypatch.setattr(files, "PART_CHARS", 3_000)
+    spools = tmp_path / "spools"
+    spools.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(spools))
+    env["s3"].put_object(Bucket="hr-docs", Key="exports/big.csv", Body=(
+        "name,email\n" + "".join(f"Person {n},person{n}@example.com\n" for n in range(400))
+    ).encode())
+    outcome = run(env, job(prefix="exports/"))
+    assert outcome.status == "completed" and outcome.summary["failures"] == {}
+    source_id = env["store"].ensure_source("hr", "s3")
+    asset = next(a for a in env["store"].assets_for_source(source_id)
+                 if a.locator.endswith("big.csv"))
+    meta = asset.asset_metadata
+    assert asset.coverage == "full" and meta["read_streamed"] and meta["snapshot"] is True
+    assert meta["read_in_parts"] > 3
+    emails = {f.value_digest for f in env["store"].findings_for_source(source_id)
+              if f.asset_id == asset.id and f.entity == "EMAIL"}
+    assert len(emails) == 400 and list(spools.iterdir()) == []  # the spool is gone
+
+
+def test_a_stream_reads_only_the_version_listed(s3):
+    connector = S3Connector("hr-docs", "exports/")
+    ref = next(r for r in connector.list_assets() if r.locator == "staff.csv")
+    assert b"".join(connector.stream(ref)) == b"name,email\nAsha,asha@example.com\n"
+    s3.put_object(Bucket="hr-docs", Key="exports/staff.csv",
+                  Body=b"name,email\nRavi,ravi@example.com\n")
+    with pytest.raises(AssetReadError) as error:  # replaced since listing: never mixed
+        b"".join(connector.stream(ref))
+    assert error.value.code == "asset_changed"
+    s3.delete_object(Bucket="hr-docs", Key="exports/staff.csv")
+    with pytest.raises(AssetReadError) as error:
+        b"".join(connector.stream(ref))
+    assert error.value.code in ("asset_vanished", "asset_changed")
+
+
+def test_a_read_takes_only_the_version_listed(s3):  # gap T120: versioned_object
+    connector = S3Connector("hr-docs", "exports/")
+    ref = next(r for r in connector.list_assets() if r.locator == "staff.csv")
+    assert connector.read(ref) == b"name,email\nAsha,asha@example.com\n"
+    s3.put_object(Bucket="hr-docs", Key="exports/staff.csv",
+                  Body=b"name,email\nRavi,ravi@example.com\n")
+    with pytest.raises(AssetReadError) as error:  # replaced since listing: read next run
+        connector.read(ref)
+    assert error.value.code == "asset_changed"

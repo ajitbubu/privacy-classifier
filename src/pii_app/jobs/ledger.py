@@ -1,0 +1,430 @@
+"""Ledger runs (gap T114; the scale plan's S4b): one run's work shared by many workers through the
+task ledger (store table tasks, PostgreSQL only).
+
+  privacy-scan run --job a.yaml --ledger
+      the run starts as run_job's does (the source's lease, its versions) and holds one
+      discovery task; the command returns at once ("queued")
+  python -m pii_app.worker --role all          (any number, on any machine with the job's secrets)
+      loop: stale claims swept back (or dead after 3 attempts)
+            runs with no task left open finished: completed, partial, or failed when the
+              discovery failed
+            claim a task (SKIP LOCKED) and do it, beating its heartbeat meanwhile:
+              discover: the listing a page at a time into read tasks (raw references sealed
+                        under PII_LEDGER_KEY_FILE, one task per object)
+              read:     _scan_asset, as run_job reads an object, its writes and the task done in
+                        one transaction fenced on the claim and the run's lease
+
+A provider that asks to be left alone past what is slept (gap T117, connectors/budget.py): the
+task waits in the ledger until then (defer_task), holding no worker, up to MAX_DEFERRALS times;
+then the object is recorded throttled as in a plain run. The run's budget is every worker's.
+While a run's tasks wait so, each live worker's loop renews its lease (gap T127), so no new run
+takes the source meanwhile; a run whose workers all stopped still goes stale.
+A rotating OAuth credential (Outreach) is the run's too: its workers share one access token,
+refreshed one at a time under the store's lock (jobs/credentials.py, gap T117 S9b).
+
+A reviewer's Pause or Stop reaches the run's tasks (gap T118): no task is given out once one is
+asked for, the claims in hand end at their object, and then the run is paused (tasks kept, Resume
+goes on as the same run) or stopped (the rest cancelled, what was read counted); store.py
+finish_ledger_runs and control_run.
+
+A worker reads a run only with the detection settings the run started with (scan_config_hash,
+with any copybooks' layouts), so every object of a run is read alike; another's claim fails with
+ledger_config_mismatch.
+Alerts (gap T122): each object's commit keeps its new findings by data type and tier and any
+schema drift; the run's last transaction enqueues the events run_job would (compose_events), and
+the worker that ended it delivers them. Retention rules (gap T123): every worker judges the run's
+objects against the date the run started, recorded with its versions. Bulk discovery stays read
+only (gap T128, infra R29): a job whose transform runs after each run is refused
+(ledger_unsupported); `privacy-scan transform --job` writes the copy when someone asks for it.
+Copybooks (gap T125): the run's settings hash holds its copybooks' layouts, as run_job's does; a
+worker whose own copybooks differ reads nothing (ledger_config_mismatch). Change feeds (gap T126):
+a job with changes: delta has its discovery take the change checkpoint before it lists and keep
+it with the task; the run keeps it as the source's when it ends completed or partial, and the
+changes runs between full runs stay plain runs (`run --changes`). Watches (gap T129): `serve
+--ledger` queues each due full run here and keeps the watch's changes runs in its own process,
+waiting while a run holds the source. Saved sources (web UI) keep running in the upload worker.
+"""
+
+import logging
+import threading
+import time
+import uuid
+from dataclasses import dataclass
+from functools import partial
+from typing import Any
+
+from ..audit.keys import KeyRing, LedgerKey
+from ..connectors.base import SourceError, discovery, mask_locator
+from ..connectors.budget import Budget
+from ..connectors.budget import using as using_budget
+from ..connectors.tokens import using as using_tokens
+from ..pipeline import Pipeline
+from ..settings import Settings
+from ..store.store import AssetRecord, LeaseLost, Store, TaskClaim, new_by_label
+from .alerts import build_sink, drain
+from .credentials import SharedTokens
+from .jobs import (
+    EXIT_OK,
+    Job,
+    JobConfigError,
+    RunnerConfig,
+    RunOutcome,
+    _scan_asset,
+    _schema_drift,
+    baseline_manifest,
+    build_connector,
+    run_versions,
+    scan_config_hash,
+    source_budget,
+    with_layouts,
+)
+from .tasks import LedgerError, object_key, seal_ref, unseal_ref
+
+log = logging.getLogger(__name__)
+
+_UNREAD = object()  # gap T122: the asset's earlier state not asked for yet
+DISCOVER_KEY = "discover"  # a run's discovery task (an object key is 64 hex characters)
+PROGRESS_SECONDS = 5.0
+MAX_DEFERRALS = 12  # gap T117: then the object is recorded throttled, never waited on forever
+
+
+def check_ledger_job(job: Job) -> None:
+    """What a ledger run does not do is refused by field, never dropped."""
+    fields = [name for name, value in (
+        # gap T128 (infra R29): bulk discovery stays read only, no copy written after it
+        ("transform.after_each_run", job.transform is not None and job.transform.after_each_run),
+        ) if value]
+    if fields:
+        raise JobConfigError("ledger_unsupported", fields)
+
+
+def start_ledger_run(job: Job, *, store: Store, pipeline: Pipeline, keyring: KeyRing,
+                     settings: Settings, config: RunnerConfig,
+                     ledger_key: LedgerKey | None, started_by: str | None = None) -> RunOutcome:
+    """The run, queued as one discovery task for the ledger's workers. started_by: who asked
+    for it in the web UI (a Scan Now that `serve --ledger` queued; gap T129), who may control it."""
+    store.require_ledger()
+    if ledger_key is None:
+        raise JobConfigError("ledger_key_not_configured")
+    check_ledger_job(job)
+    if job.retention_rules_ref:  # gap T123: unreadable rules stop the run before it starts
+        _rules(job)
+    source_id = store.ensure_source(job.name, job.source.kind)
+    completed_before = store.count_runs(source_id, ("completed", "partial"))
+    full_rescan = completed_before % job.full_rescan_every == job.full_rescan_every - 1
+    config_hash = scan_config_hash(pipeline, settings)
+    if getattr(job.source, "copybooks", None):  # gap T125: a bad copybook stops it here
+        config_hash = with_layouts(config_hash, build_connector(job, keyring))
+    versions = {**run_versions(pipeline, keyring, config_hash),
+                # gap T123: the run's date for retention, the same for every worker
+                "ledger": {"full_rescan": full_rescan, "first_run": completed_before == 0,
+                           "now_ms": store.clock(), "retention": bool(job.retention_rules_ref)},
+                "baseline": baseline_manifest(job, keyring, config_hash, store.clock())}  # gap T120
+    run_id, lease = store.start_run(source_id, job.model_dump(mode="json"), versions,
+                                    stale_after_ms=int(config.stale_after_seconds * 1000),
+                                    started_by=started_by)
+    if lease is None:
+        return RunOutcome(run_id, "skipped_locked", {}, EXIT_OK)
+    store.add_tasks(lease, [{"id": str(uuid.uuid4()), "kind": "discover",
+                             "object_key": DISCOVER_KEY}])
+    if job.alerts:  # gap T122: what earlier runs left pending goes first, as run_job sends it
+        drain(store, source_id, job.name, [build_sink(a) for a in job.alerts],
+              int(config.claim_ttl_seconds * 1000))
+    return RunOutcome(run_id, "queued", {}, EXIT_OK)
+
+
+def _rules(job: Job) -> Any:
+    """gap T123: the job's retention rules, as run_job loads them (a broken file is its code)."""
+    from ..policy.retention_policy import RetentionConfigError, load_rules
+
+    try:
+        return load_rules(str(job.retention_rules_ref))
+    except RetentionConfigError as exc:
+        raise JobConfigError(exc.code, exc.fields) from None
+
+
+def compose_events(snapshot: dict[str, Any], versions: dict[str, Any] | None, run_id: str,
+                   status: str, summary: dict[str, Any],
+                   found: list[Any]) -> list[tuple[str, dict[str, Any]]]:
+    """gap T122: a ledger run's alert events from its tasks' outcomes, as run_job composes
+    them: new findings by data type and tier with the objects' ids (masked locators only for a
+    destination with include_paths), the failures of a partial run, and schema drift (tables
+    changed; new tables once the source has had a run). Nothing when the job has no alerts."""
+    job = Job.model_validate(snapshot)
+    if not job.alerts:
+        return []
+    by_entity: dict[str, int] = {}
+    by_tier: dict[str, int] = {}
+    asset_ids, locators, drifted, new_tables = [], [], [], []
+    first_run = bool((versions or {}).get("ledger", {}).get("first_run", False))
+    for task in found:
+        outcome = task.outcome or {}
+        if task.kind != "read" or task.status != "done" or "asset_id" not in outcome:
+            continue
+        for label, count in outcome.get("new_by", {}).items():
+            entity, tier = label.split("|", 1)
+            by_entity[entity] = by_entity.get(entity, 0) + count
+            by_tier[tier] = by_tier.get(tier, 0) + count
+        if outcome.get("new_by"):
+            asset_ids.append(outcome["asset_id"])
+            locators.append(task.locator)
+        if outcome.get("drift"):
+            drifted.append({"asset_id": outcome["asset_id"], **outcome["drift"]})
+        if outcome.get("first_seen") and not first_run:
+            new_tables.append(outcome["asset_id"])
+    events: list[tuple[str, dict[str, Any]]] = []
+    if by_entity:
+        payload: dict[str, Any] = {"run_id": run_id, "new_findings": sum(by_entity.values()),
+                                   "by_entity": by_entity, "by_tier": by_tier,
+                                   "asset_ids": asset_ids[:200]}
+        if any(alert.include_paths for alert in job.alerts):
+            payload["locators"] = locators[:200]
+        events.append(("new_findings", payload))
+    if status == "partial" and summary.get("failures"):
+        events.append(("run_partial", {"run_id": run_id, "failures": summary["failures"]}))
+    if drifted or new_tables:  # gap C4: masked column names, no values
+        events.append(("schema_drift", {"run_id": run_id, "tables": drifted[:200],
+                                        "new_table_asset_ids": new_tables[:200]}))
+    return events
+
+
+@dataclass
+class _RunContext:
+    connector: Any
+    config_hash: str
+    full_rescan: bool
+    budget: Budget  # gap T117: the provider budget every worker of the run shares
+    rules: Any = None  # gap T123: the job's retention rules and the run's date
+    now_ms: int = 0
+    feed: bool = False  # gap T126: the discovery takes the change checkpoint
+
+
+class _Deferral(Exception):
+    """gap T117: the task's provider asked to be left alone until until_ms."""
+
+    def __init__(self, until_ms: int):
+        self.until_ms = until_ms
+
+
+class _TaskStore:
+    """The store as _scan_asset sees it in a ledger run: its one record_asset is the task's
+    commit (with what became of the object), every read is the store's own."""
+
+    def __init__(self, store: Store, claim: TaskClaim, budget: Budget | None = None):
+        self._store, self._claim, self._budget = store, claim, budget
+        self._found = self._new = 0  # gap T115: what the earlier parts of a table wrote
+        self._new_by: dict[str, int] = {}
+        self._before: Any = _UNREAD  # gap T122: the asset as it was before this run read it
+
+    def _drift(self, lease: Any, asset: AssetRecord) -> dict[str, Any]:
+        """gap T122: a table's schema drift and whether it is new, against the asset as it was
+        before the run's first part was written (as _scan_asset tells run_job)."""
+        if "column_names" not in asset.metadata or asset.coverage.startswith("failed:"):
+            return {}
+        if self._before is _UNREAD:
+            self._before = self._store.asset_state(lease.source_id, asset.locator)
+        return {"drift": _schema_drift(self._before, asset.metadata),
+                "first_seen": self._before is None}
+
+    def record_asset(self, lease: Any, asset: AssetRecord, stored: list[Any] | None,
+                     events: Any = None, looked_for: set[str] | None = None) -> dict[str, Any]:
+        if asset.coverage.startswith("reading:"):  # gap T115: a part, not the last
+            if self._before is _UNREAD and "column_names" in asset.metadata:
+                self._before = self._store.asset_state(lease.source_id, asset.locator)
+            result = self._store.commit_task(self._claim, asset, stored, events, looked_for,
+                                             done=False)
+            self._found += len(stored or [])
+            self._new += len(result["new_keys"])
+            for label, n in new_by_label(stored, result["new_keys"]).items():
+                self._new_by[label] = self._new_by.get(label, 0) + n
+            return result
+        failed = asset.coverage.startswith("failed:")
+        until = self._budget.deferred_until if self._budget is not None else None
+        if asset.coverage == "failed:throttled" and until is not None \
+                and self._claim.deferrals < MAX_DEFERRALS:
+            raise _Deferral(until)  # gap T117: not a failure yet: the task waits in the ledger
+        outcome: dict[str, Any] = (
+            {"result": "failed", "failure": asset.coverage.split(":", 1)[1]} if failed
+            else {"result": "skipped_unchanged"} if stored is None
+            else {"result": "scanned", "found": self._found + len(stored)})
+        if any(item.get("status") == "exceeds" for item in asset.metadata.get("retention", [])):
+            outcome["exceeds_retention"] = True  # gap T123: counted in the run's summary
+        return self._store.commit_task(self._claim, asset, stored, events, looked_for,
+                                       outcome={**outcome, "new": self._new,
+                                                "new_by": self._new_by,
+                                                **self._drift(lease, asset)})
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._store, name)
+
+
+class _Beat(threading.Thread):
+    """The claim's heartbeat while its task is done; a lost claim is noted, never raised here."""
+
+    def __init__(self, store: Store, claim: TaskClaim, interval: float):
+        super().__init__(daemon=True)
+        self.store, self.claim, self.interval = store, claim, interval
+        self.stop = threading.Event()
+
+    def run(self) -> None:
+        while not self.stop.wait(self.interval):
+            try:
+                self.store.heartbeat_task(self.claim)
+            except LeaseLost:
+                return
+
+
+class LedgerWorker:
+    def __init__(self, store: Store, pipeline: Pipeline, keyring: KeyRing, settings: Settings,
+                 ledger_key: LedgerKey, *, name: str, config: RunnerConfig,
+                 max_attempts: int = 3):
+        store.require_ledger()
+        self.store, self.pipeline, self.keyring, self.settings = store, pipeline, keyring, settings
+        self.key, self.name, self.config, self.max_attempts = ledger_key, name, config, max_attempts
+        self.config_hash = scan_config_hash(pipeline, settings)
+        self._contexts: dict[str, _RunContext] = {}
+        self._progress_at = 0.0
+
+    def step(self) -> bool:
+        """One pass: sweep, finish what is done, do one task. False when there was nothing."""
+        stale_ms = int(self.config.stale_after_seconds * 1000)
+        swept = self.store.sweep_tasks(stale_ms, self.max_attempts)
+        self.store.keep_waiting_runs(int(self.config.heartbeat_seconds * 1000))  # gap T127
+        finished = self.store.finish_ledger_runs(compose_events)
+        for run_id in finished:
+            self._close(run_id)
+            self._deliver(run_id)
+        claims = self.store.claim_tasks(self.name, limit=1)
+        for claim in claims:
+            self._do(claim)
+        if time.monotonic() - self._progress_at >= PROGRESS_SECONDS or claims:
+            self._progress_at = time.monotonic()
+            for run_id in list(self._contexts):
+                self.store.ledger_progress(run_id)
+        return bool(claims or finished or any(swept.values()))
+
+    def serve(self, stop: threading.Event, idle_seconds: float = 2.0) -> None:
+        while not stop.is_set():
+            if not self.step():
+                stop.wait(idle_seconds)
+
+    def _close(self, run_id: str) -> None:
+        context = self._contexts.pop(run_id, None)
+        if context is not None and hasattr(context.connector, "close"):
+            context.connector.close()
+
+    def _deliver(self, run_id: str) -> None:
+        """gap T122: the alert events a run this worker ended left in the outbox, sent to its
+        job's destinations (at least once; what fails stays pending for the next run)."""
+        snapshot, _versions = self.store.run_job_state(run_id)
+        job = Job.model_validate(snapshot)
+        source_id = self.store.source_id(job.name) if job.alerts else None
+        if source_id is not None:
+            drain(self.store, source_id, job.name, [build_sink(a) for a in job.alerts],
+                  int(self.config.claim_ttl_seconds * 1000))
+
+    def _context(self, claim: TaskClaim) -> _RunContext:
+        if claim.run_id not in self._contexts:
+            snapshot, versions = self.store.run_job_state(claim.run_id)
+            job = Job.model_validate(snapshot)
+            ledger_versions = versions.get("ledger", {})
+            rules = _rules(job) if job.retention_rules_ref else None
+            now_ms = int(ledger_versions.get("now_ms", 0))
+            connector = build_connector(job, self.keyring)
+            if rules and hasattr(connector, "retention_rules"):  # gap T123, as run_job
+                connector.retention_rules, connector.now_ms = rules, now_ms
+            feed = job.changes == "delta"
+            if feed:  # gap T126: folder names kept as keyed digests in the checkpoint, as run_job
+                connector.name_digest = partial(self.keyring.mac, "change-folder")
+                connector.digest_key_id = self.keyring.active
+            self._contexts[claim.run_id] = _RunContext(
+                connector, str(versions["scan_config_hash"]),
+                bool(ledger_versions.get("full_rescan", False)),
+                source_budget(job, self.store), rules, now_ms, feed)
+        return self._contexts[claim.run_id]
+
+    def _do(self, claim: TaskClaim) -> None:
+        beat = _Beat(self.store, claim, self.config.heartbeat_seconds)
+        beat.start()
+        try:
+            try:
+                context = self._context(claim)
+            except (JobConfigError, SourceError) as exc:
+                self._failed(claim, exc.code)
+                return
+            # gap T125: with this worker's own copybooks, as the run started with them
+            if context.config_hash != with_layouts(self.config_hash, context.connector):
+                self._failed(claim, "ledger_config_mismatch")
+                return
+            context.budget.deferred_until = None
+            with using_budget(context.budget), \
+                    using_tokens(SharedTokens(self.store, self.key, claim.run_id)):
+                if claim.kind == "discover":
+                    self._discover(claim, context)
+                else:
+                    self._read(claim, context)
+        except LeaseLost:  # replaced, or the run lost its source: it writes nothing more
+            log.info("task given up: claim lost", extra={"task_id": claim.task_id})
+        finally:
+            beat.stop.set()
+            beat.join(timeout=5)
+
+    def _failed(self, claim: TaskClaim, code: str) -> None:
+        if claim.kind == "discover":
+            self.store.fail_ledger_run(claim, code)
+        else:
+            self.store.fail_task(claim, code)
+
+    def _discover(self, claim: TaskClaim, context: _RunContext) -> None:
+        pages, cursor, link = discovery(context.connector), None, None
+        try:
+            if context.feed:  # gap T126: taken before the listing, so no change made meanwhile
+                link = context.connector.change_checkpoint()  # is missed (as run_job)
+            while True:
+                page = pages.discover(cursor)
+                items = []
+                for ref in page.items:
+                    task_id = str(uuid.uuid4())
+                    items.append({
+                        "id": task_id, "kind": "read",
+                        "object_key": object_key(self.key, claim.run_id, ref.locator),
+                        "locator": mask_locator(ref.locator, self.keyring.fingerprint),
+                        "ref_sealed": seal_ref(self.key, claim.run_id, task_id, ref)})
+                self.store.add_tasks(claim.lease, items)
+                cursor = page.cursor
+                if cursor is None:
+                    break
+        except (SourceError, LedgerError) as exc:
+            until = context.budget.deferred_until
+            if exc.code.endswith("_throttled") and until is not None \
+                    and claim.deferrals < MAX_DEFERRALS:  # gap T117: listed again at that time
+                self.store.defer_task(claim, exc.code, until)
+                return
+            self.store.fail_ledger_run(claim, exc.code)
+            self._deliver(claim.run_id)
+            return
+        # gap T126: the checkpoint and the folder map this listing built (ids and keyed digests),
+        # kept by the run when it ends completed or partial
+        self.store.finish_task(claim, outcome=None if link is None else {
+            "checkpoint": context.connector.checkpoint_state(link)})
+        self.store.ledger_progress(claim.run_id)
+
+    def _read(self, claim: TaskClaim, context: _RunContext) -> None:
+        if claim.ref_sealed is None:
+            self.store.fail_task(claim, "ledger_ref_missing")
+            return
+        try:
+            ref = unseal_ref(self.key, claim.run_id, claim.task_id, claim.ref_sealed)
+        except LedgerError as exc:
+            self.store.fail_task(claim, exc.code)
+            return
+        locator = mask_locator(ref.locator, self.keyring.fingerprint)
+        try:
+            _scan_asset(_TaskStore(self.store, claim, context.budget),  # type: ignore[arg-type]
+                        claim.lease, context.connector, self.pipeline, self.keyring,
+                        self.settings, ref, locator, context.config_hash, context.full_rescan,
+                        context.rules, context.now_ms)
+        except _Deferral as deferral:
+            self.store.defer_task(claim, "throttled", deferral.until_ms)
+        except SourceError as exc:  # the source went away: this object later, or another worker
+            self.store.fail_task(claim, exc.code, retry_after_ms=60_000)

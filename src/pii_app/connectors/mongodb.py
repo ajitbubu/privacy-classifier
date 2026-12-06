@@ -7,9 +7,13 @@ to scan, and nothing more. Reads prefer a secondary when there is one.
 One asset per collection (`database.collection`); the system databases (admin, local,
 config), `system.*` collections and views are never listed.
 
-- Modes, as for SQL tables: sampled (MongoDB's $sample), full (every document, refused when
-  the documents would be over the extraction limit) and metadata_only (field paths only,
-  from a sample; no value is kept).
+- Modes, as for SQL tables: sampled (MongoDB's $sample), full (every document) and
+  metadata_only (field paths only, from a sample; no value is kept). A full read whose
+  documents would pass the extraction limit (MAX_BYTES) is read in `_id` ranges instead
+  (gap T115, CollectionParts): parts of at most PART_BYTES of JSON lines, in `_id` order,
+  each committed on its own; never a snapshot. MongoDB compares `_id` values only within one
+  type, so a collection whose `_id`s are of more than one type is refused as before
+  (collection_too_large), as is a single document over the limit.
 - Each document becomes one line of JSON and goes through the JSONL extraction
   (extract/structured.py): a finding's location is a field path pattern (`*/customer/email`),
   never a document's id. ObjectIds, dates, decimals and UUIDs become text; binary values are
@@ -23,6 +27,7 @@ config), `system.*` collections and views are never listed.
 import fnmatch
 import json
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
@@ -31,10 +36,13 @@ from uuid import UUID
 from ..extract.core import MAX_BYTES, extract_documents
 from ..extract.structured import key_name
 from ..schema import Document, ScanError
-from .base import AssetReadError, AssetRef, SourceError, read_secret
+from .base import AssetReadError, AssetRef, Part, Parts, SourceError, read_secret
 from .sql import name_candidates
 
 SYSTEM_DATABASES = {"admin", "local", "config"}
+# gap T115: bytes of JSON lines a part of a collection read in parts holds; a tenth of the
+# one-read cap (a 10 MiB part measured near 1 GB of a worker's memory, a 1 MiB part 108 MB)
+PART_BYTES = 1024 * 1024
 _SKIPPED = object()  # a binary value: left out of the document
 
 
@@ -168,8 +176,9 @@ class MongoConnector:
     def read(self, ref: AssetRef) -> bytes:
         raise AssetReadError("collections_are_read_as_documents")
 
-    def scan(self, ref: AssetRef) -> tuple[list[Document], str, dict[str, Any]]:
-        """(documents, coverage, extra metadata) for one collection."""
+    def scan(self, ref: AssetRef) -> tuple["list[Document] | CollectionParts", str, dict[str, Any]]:
+        """(documents, coverage, extra metadata) for one collection; for one read in parts
+        (gap T115), its CollectionParts instead of the documents."""
         collection = self._collection(ref)
         try:
             total = int(collection.estimated_document_count())
@@ -190,8 +199,12 @@ class MongoConnector:
             for document in cursor:
                 line = json.dumps(_plain(document, skipped), ensure_ascii=False)
                 size += len(line.encode()) + 1
-                if size > MAX_BYTES:  # refused, never cut short
-                    raise ScanError("collection_too_large")
+                if size > MAX_BYTES:  # never cut short
+                    if not whole or self.mode != "full":
+                        raise ScanError("collection_too_large")
+                    cursor.close()  # gap T115: read again in _id ranges, a part at a time
+                    return CollectionParts(self, collection, ref.filename, total,
+                                           id_bracket(collection)), "full", {}
                 lines.append(line)
         except (ScanError, SourceError):
             raise
@@ -209,6 +222,89 @@ class MongoConnector:
             coverage = "full"
         return documents, coverage, {"documents_total": total, "documents_read": read,
                                      "binary_fields_skipped": skipped[0]}
+
+
+def _bracket(value: Any) -> str:
+    """The type MongoDB compares an _id within: every number is one (gap T115)."""
+    name = type(value).__name__
+    numeric = isinstance(value, (int, float, Decimal)) and not isinstance(value, bool)
+    return "number" if numeric or name in ("Int64", "Decimal128") else name
+
+
+def id_bracket(collection: Any) -> str:
+    """The one type of a collection's _ids, read from its first and last in _id order (the order
+    sorts by type first, so the two ends share a type only if every _id does); a collection of
+    mixed _id types cannot be read in ranges and is refused, as one too large for one read."""
+    ends = [next(iter(collection.find({}, {"_id": 1}).sort("_id", order).limit(1)), None)
+            for order in (1, -1)]
+    brackets = {_bracket(end["_id"]) for end in ends if end is not None}
+    if len(brackets) != 1:
+        raise ScanError("collection_too_large")
+    return brackets.pop()
+
+
+@dataclass
+class CollectionParts(Parts):
+    """gap T115: a collection too large for one read, read in _id order a part at a time: each
+    part a new cursor after the last _id read, at most PART_BYTES of JSON lines."""
+    connector: "MongoConnector"
+    collection: Any
+    filename: str
+    total: int  # estimated_document_count
+    bracket: str
+    counted = ("documents_read", "binary_fields_skipped")
+    refused = "collection_too_large"
+
+    def __post_init__(self) -> None:
+        self.per_part = 0
+        self.skipped = 0
+
+    @property
+    def expected(self) -> int:
+        return max(1, -(-self.total // self.per_part)) if self.per_part else 1
+
+    def coverage(self) -> str:
+        return "partial:binary_fields_skipped" if self.skipped else "full"
+
+    def metadata(self) -> dict[str, Any]:
+        return {"documents_total": self.total}
+
+    def __iter__(self) -> Iterator[Part]:
+        last: Any = None
+        number = 0
+        while True:
+            number += 1
+            query = {} if last is None else {"_id": {"$gt": last}}
+            skipped, size, done = [0], 0, True
+            lines: list[str] = []
+            try:
+                cursor = self.collection.find(query, batch_size=500).sort("_id", 1)
+                for document in cursor:
+                    if _bracket(document["_id"]) != self.bracket:  # an _id of another type now
+                        raise ScanError("collection_too_large")
+                    line = json.dumps(_plain(document, skipped), ensure_ascii=False)
+                    if size + len(line.encode()) + 1 > min(PART_BYTES, MAX_BYTES):
+                        if not lines:  # one document past the limit: never cut short
+                            raise ScanError("collection_too_large")
+                        done = False
+                        break
+                    size += len(line.encode()) + 1
+                    lines.append(line)
+                    last = document["_id"]
+                cursor.close()
+            except (ScanError, SourceError):
+                raise
+            except Exception as exc:
+                raise _read_error(exc) from None
+            self.connector.stats["binary_fields_skipped"] += skipped[0]
+            self.skipped += skipped[0]
+            self.per_part = self.per_part or len(lines)
+            documents = list(extract_documents("\n".join(lines).encode(),
+                                               f"{self.filename}.jsonl", ocr=False)) if lines else []
+            yield Part(number, documents, {"documents_read": len(lines),
+                                           "binary_fields_skipped": skipped[0]}, done)
+            if done:
+                return
 
 
 def _source_code(exc: Exception) -> str:

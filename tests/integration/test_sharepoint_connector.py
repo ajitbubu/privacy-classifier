@@ -38,6 +38,12 @@ class Graph:
         self.grants: list[str] = []  # web W43c
         self.rotate_to: str | None = None  # web W43d: a new refresh token in the answer
         self.bad_json, self.no_modified = False, False
+        self.cut_download = False  # gap T116: a download that breaks off
+        self.throttle_content = False  # gap T117: every download asked to wait five minutes
+        # gap T117 S9c: delta answers by token: {"value": [...], "next": token} or "more": token
+        self.delta: dict[str, dict] = {}
+        self.delta_gone = False  # the delta link expired (410 resyncRequired)
+        self.items: dict[str, dict] = {}  # GET /items/{id} answers
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -71,7 +77,8 @@ class Graph:
                     outer.auth_seen_on_download.append(self.headers.get("Authorization"))
                     data = FILES[path.rsplit("/", 1)[1]][1]
                     self.send_response(200)
-                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("Content-Length",
+                                     str(len(data) + (1_000 if outer.cut_download else 0)))
                     self.end_headers()
                     return self.wfile.write(data)
                 if self.headers.get("Authorization") != f"Bearer {TOKEN}":
@@ -113,8 +120,31 @@ class Graph:
                         {"id": f, "name": FILES[f][0], "size": len(FILES[f][1]), "eTag": "e" + f,
                          "lastModifiedDateTime": "2026-11-01T10:00:00Z", "file": {}}
                         for f in ("f1", "f3", "f4")]})
+                if path == "/v1.0/drives/d1/root":  # gap T117 S9c
+                    return self._json(200, {"id": "root1", "root": {}, "folder": {}})
+                if path == "/v1.0/drives/d1/root/delta":
+                    token = parse_qs(urlsplit(self.path).query).get("token", [""])[0]
+                    link = f"{base}/drives/d1/root/delta?token="
+                    if token == "latest":
+                        return self._json(200, {"value": [], "@odata.deltaLink": link + "t0"})
+                    if outer.delta_gone:
+                        return self._json(410, {"error": {"code": "resyncRequired"}})
+                    answer = outer.delta.get(token, {"value": [], "next": token})
+                    body = {"value": answer["value"]}
+                    if "more" in answer:
+                        body["@odata.nextLink"] = link + answer["more"]
+                    else:
+                        body["@odata.deltaLink"] = link + answer["next"]
+                    return self._json(200, body)
+                if path.startswith("/v1.0/drives/d1/items/") and path.count("/") == 5:
+                    item = path.rsplit("/", 1)[1]
+                    if item in outer.items:
+                        return self._json(200, outer.items[item])
+                    return self._json(404, {})
                 if path.startswith("/v1.0/drives/d1/items/") and path.endswith("/content"):
                     item = path.split("/")[-2]
+                    if outer.throttle_content:
+                        return self._json(429, {}, {"Retry-After": "300"})
                     if item == "f4":
                         return self._json(403, {})
                     self.send_response(302)
@@ -199,6 +229,42 @@ def test_run_is_partial_on_a_denied_file_and_skips_by_etag(graph, tmp_path, monk
     store.close()
 
 
+class Clock:
+    def __init__(self):
+        self.now = 1_800_000_000_000
+
+    def __call__(self):
+        return self.now
+
+
+def test_a_long_retry_after_is_never_slept_and_the_next_run_reads_the_files(
+        graph, tmp_path, monkeypatch):
+    # gap T117: the provider's five minutes are kept for the tenant and app; the run records the
+    # files throttled without asking again for each, and a run after the time reads them
+    slept = []
+    monkeypatch.setattr("pii_app.connectors.sharepoint.time.sleep", slept.append)
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url, clock=Clock())
+    j = Job.model_validate({"version": 1, "name": "hr-site", "full_rescan_every": 1,
+                            "source": {"kind": "sharepoint", **source(graph)}})
+    kwargs = dict(store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                  settings=SETTINGS, config=CONFIG)
+    assert run_job(j, **kwargs).summary["failures"] == {"permission_denied": 1}
+    graph.throttle_content = True
+    downloads = len([c for c in graph.calls if c.endswith("/content")])
+    throttled = run_job(j, **kwargs)
+    asked = len([c for c in graph.calls if c.endswith("/content")]) - downloads
+    assert throttled.status == "partial" and throttled.summary["failures"] == {"throttled": 3}
+    assert asked == 1 and [s for s in slept if s > 60] == []
+    graph.throttle_content = False
+    store.clock.now += 301_000
+    assert run_job(j, **kwargs).summary["failures"] == {"permission_denied": 1}
+    store.close()
+
+
 def test_plain_http_endpoints_are_refused_except_localhost(tmp_path):
     path = tmp_path / "job.yaml"
     path.write_text("version: 1\nname: s\nsource: {kind: sharepoint, tenant_id: t, client_id: c, "
@@ -241,3 +307,239 @@ def test_unknown_modified_time_is_left_out(graph):
     graph.no_modified = True
     ref = next(r for r in no_wait(graph).list_assets() if r.locator == "notes.txt")
     assert "modified_ms" not in ref.metadata
+
+
+# --- gap T116: a file past one read's limit, streamed through the encrypted spool ------------
+
+
+def big_csv(count=400):
+    return ("name,email\n" + "".join(f"Person {n},person{n}@example.com\n"
+                                     for n in range(count))).encode()
+
+
+def small_limits(monkeypatch, tmp_path):
+    """One read's limit 4,000 bytes, parts of about 3,000 characters; the spools in a folder of
+    the test's own, so it can be seen empty after the run."""
+    import tempfile
+
+    from pii_app.extract import core
+    from pii_app.jobs import files
+
+    monkeypatch.setattr(core, "MAX_BYTES", 4_000)
+    monkeypatch.setattr(core, "MAX_CHARS", 1_000)
+    monkeypatch.setattr(files, "PART_CHARS", 3_000)
+    spools = tmp_path / "spools"
+    spools.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(spools))
+    return spools
+
+
+def run_streamed(tmp_path, job):
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    outcome = run_job(job, store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                      settings=Settings(provider="none", ocr=False),
+                      config=RunnerConfig(heartbeat_seconds=60, stale_after_seconds=120,
+                                          claim_ttl_seconds=300))
+    return outcome, store
+
+
+def streamed_asset(store, job, name):
+    """The asset, and how many distinct emails were found in it."""
+    source_id = store.ensure_source(job.name, job.source.kind)
+    asset = next(a for a in store.assets_for_source(source_id) if a.locator.endswith(name))
+    emails = {f.value_digest for f in store.findings_for_source(source_id)
+              if f.asset_id == asset.id and f.entity == "EMAIL"}
+    return asset, len(emails)
+
+
+def assert_read_in_parts(asset, emails, spools):
+    meta = asset.asset_metadata
+    assert asset.coverage == "full" and meta["read_streamed"] and meta["snapshot"] is True
+    assert meta["read_in_parts"] > 3 and emails == 400
+    assert list(spools.iterdir()) == []  # the spool is gone
+
+
+def test_a_file_past_the_limit_is_streamed_through_the_spool_and_read_in_parts(
+        graph, tmp_path, monkeypatch):
+    spools = small_limits(monkeypatch, tmp_path)
+    monkeypatch.setitem(FILES, "f1", ("staff.csv", big_csv()))
+    j = Job.model_validate({"version": 1, "name": "hr-site", "source": {
+        "kind": "sharepoint", **source(graph), "include": ["Payroll/staff.csv"]}})
+    outcome, store = run_streamed(tmp_path, j)
+    assert outcome.status == "completed" and outcome.summary["failures"] == {}
+    assert_read_in_parts(*streamed_asset(store, j, "staff.csv"), spools)
+    assert graph.auth_seen_on_download and set(graph.auth_seen_on_download) == {None}
+    store.close()
+
+
+def test_a_download_that_breaks_off_fails_the_file_never_reads_it_short(
+        graph, tmp_path, monkeypatch):
+    spools = small_limits(monkeypatch, tmp_path)
+    monkeypatch.setitem(FILES, "f1", ("staff.csv", big_csv()))
+    graph.cut_download = True
+    j = Job.model_validate({"version": 1, "name": "hr-site", "source": {
+        "kind": "sharepoint", **source(graph), "include": ["Payroll/staff.csv"]}})
+    outcome, store = run_streamed(tmp_path, j)
+    assert outcome.summary["failures"] == {"read_failed": 1}
+    asset, _ = streamed_asset(store, j, "staff.csv")
+    assert asset.coverage == "failed:read_failed" and list(spools.iterdir()) == []
+    store.close()
+
+
+# gap T117 S9c: changes runs from Graph's delta feed (opt-in per job, the user's choice): a full
+# run takes the checkpoint before it lists; a changes run reads what changed, marks what the feed
+# says is gone as removed at once (the user's choice), and moves the checkpoint on.
+def delta_job(**extra):
+    return Job.model_validate({"version": 1, "name": "hr-site", "changes": "delta",
+                               "changes_every_minutes": 60, "full_rescan_every": 1000,
+                               "source": {"kind": "sharepoint", **extra}})
+
+
+@pytest.fixture
+def delta_run(graph, tmp_path, monkeypatch):
+    monkeypatch.setattr("pii_app.connectors.sharepoint.time.sleep", lambda s: None)
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url, clock=Clock())
+    job = delta_job(**source(graph))
+    kwargs = dict(store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                  settings=SETTINGS, config=CONFIG)
+
+    def run(**more):
+        store.clock.now += 1_000
+        return run_job(job, **kwargs, **more)
+
+    yield store, run
+    store.close()
+
+
+def held(store):
+    """Each asset's locator -> whether it still counts as listed."""
+    source_id = store.ensure_source("hr-site", "sharepoint")
+    gone = store.unlisted_asset_ids(source_id)
+    with store.engine.connect() as conn:
+        rows = conn.execute(store_mod.assets.select().where(
+            store_mod.assets.c.source_id == source_id)).all()
+    return {r.locator: r.id not in gone for r in rows}
+
+
+def file_item(item_id, name, parent, etag):
+    return {"id": item_id, "name": name, "file": {}, "eTag": etag, "size": 40,
+            "lastModifiedDateTime": "2026-12-01T10:00:00Z", "parentReference": {"id": parent}}
+
+
+def test_a_changes_run_reads_what_changed_and_marks_what_is_gone(delta_run, graph, monkeypatch):
+    store, run = delta_run
+    first = run()
+    assert first.status == "partial"  # secret.txt is refused (403), as before
+    source_id = store.ensure_source("hr-site", "sharepoint")
+    state = store.change_checkpoint(source_id)
+    assert state["delta"].endswith("token=t0") and state["root"] == "root1"
+    assert list(state["folders"]) == ["dirA"] and "Payroll" not in json.dumps(state)
+    full_started = store.last_run_started_ms(source_id)
+    monkeypatch.setitem(FILES, "f2", ("notes.txt", b"call 555-123-4567 or write to new@example.com"))
+    graph.delta = {  # two pages: the delta link comes with the last
+        "t0": {"value": [file_item("f2", "notes.txt", "root1", "e2b"),
+                         {"id": "root1", "root": {}, "folder": {}}], "more": "t0b"},
+        "t0b": {"value": [{"id": "f1", "deleted": {}},
+                          file_item("f4", "secret.txt", "elsewhere", "ef4")], "next": "t1"}}
+    listed = len([c for c in graph.calls if c.endswith("/children")])
+    changes = run(delta=True)
+    assert changes.status == "changes" and changes.summary["changes"] == {"read": 1, "removed": 2}
+    assert len([c for c in graph.calls if c.endswith("/children")]) == listed  # no listing
+    assert held(store) == {"notes.txt": True, "Payroll/staff.csv": False,
+                           "Payroll/secret.txt": False}
+    assert store.change_checkpoint(source_id)["delta"].endswith("token=t1")
+    assert store.last_run_started_ms(source_id) == full_started  # the full run is not pushed back
+    assert run(delta=True).summary["changes"] == {"read": 0, "removed": 0}  # nothing new at t1
+    run()  # the next full run lists them again: no longer removed
+    assert held(store) == {"notes.txt": True, "Payroll/staff.csv": True,
+                           "Payroll/secret.txt": True}
+
+
+def test_a_delta_jobs_full_run_is_its_baseline_and_a_changes_run_is_not(delta_run, graph):
+    store, run = delta_run  # gap T120 (infra R2, R23)
+    run()
+    run(delta=True)
+    changes, full = store.runs_for_source(store.ensure_source("hr-site", "sharepoint"), 5)
+    assert full.versions["baseline"]["consistency"] == "baseline_plus_changes"
+    assert full.versions["baseline"]["cutoff_ms"] == full.started_ms
+    assert "baseline" not in changes.versions
+
+
+def test_a_renamed_folder_is_listed_again_and_its_old_paths_are_gone(delta_run, graph):
+    store, run = delta_run
+    run()
+    graph.items["dirA"] = {"id": "dirA", "name": "Pay 2026", "folder": {},
+                           "parentReference": {"id": "root1", "path": "/drives/d1/root:"}}
+    graph.delta = {"t0": {"value": [{"id": "dirA", "name": "Pay 2026", "folder": {},
+                                     "parentReference": {"id": "root1"}}], "next": "t1"}}
+    changes = run(delta=True)
+    assert changes.status == "changes_partial"  # secret.txt is still refused
+    assert held(store) == {"notes.txt": True, "Payroll/staff.csv": False,
+                           "Payroll/secret.txt": False, "Pay 2026/staff.csv": True,
+                           "Pay 2026/secret.txt": True}
+
+
+def test_a_deleted_folder_takes_its_files_with_it(delta_run, graph):
+    store, run = delta_run
+    run()
+    graph.delta = {"t0": {"value": [{"id": "dirA", "deleted": {}, "folder": {}}], "next": "t1"}}
+    assert run(delta=True).summary["changes"] == {"read": 0, "removed": 2}
+    assert held(store) == {"notes.txt": True, "Payroll/staff.csv": False,
+                           "Payroll/secret.txt": False}
+    source_id = store.ensure_source("hr-site", "sharepoint")
+    assert store.change_checkpoint(source_id)["folders"] == {}
+
+
+def test_an_expired_delta_link_fails_the_changes_run_and_waits_for_a_full_run(delta_run, graph):
+    store, run = delta_run
+    assert run(delta=True).status == "changes_waiting"  # no full run has taken a checkpoint
+    run()
+    graph.delta_gone = True
+    expired = run(delta=True)
+    assert (expired.status, expired.summary["error"]) == ("failed", "sharepoint_changes_expired")
+    source_id = store.ensure_source("hr-site", "sharepoint")
+    assert store.change_checkpoint(source_id) is None
+    assert run(delta=True).status == "changes_waiting"
+    graph.delta_gone = False
+    run()
+    assert store.change_checkpoint(source_id) is not None
+    assert all(held(store).values())  # an expired feed never makes anything look gone
+
+
+def test_change_feeds_are_opt_in_and_scheduled_between_full_runs(delta_run, graph):
+    from pii_app.jobs.scheduler import NEVER_MS, Scheduler
+
+    store, run = delta_run
+    job = delta_job(**source(graph)).model_copy(update={"interval_minutes": 10080})
+    scheduler = Scheduler([job], store, lambda j, **k: run(), run_delta=lambda j: run(delta=True))
+    assert scheduler.delta_due_ms(job) == NEVER_MS  # before a full run took a checkpoint
+    run()
+    source_id = store.ensure_source("hr-site", "sharepoint")
+    assert scheduler.delta_due_ms(job) == store.last_run_started_ms(source_id) + 3_600_000
+    store.clock.now += 3_600_000
+    assert scheduler.run_delta_due() == 1 and scheduler.run_delta_due() == 0
+    assert scheduler.due_ms(job) == store.last_run_started_ms(source_id) + 10080 * 60_000
+    off = Job.model_validate({"version": 1, "name": "hr-site", "interval_minutes": 60,
+                              "source": {"kind": "sharepoint", **source(graph)}})
+    assert Scheduler([off], store, lambda j, **k: None,
+                     run_delta=lambda j: None).delta_due_ms(off) == NEVER_MS
+    with pytest.raises(ValueError):  # a feed only where the source has one
+        Job.model_validate({"version": 1, "name": "x", "changes": "delta",
+                            "changes_every_minutes": 60, "source": {"kind": "fs", "root": "/x"}})
+    with pytest.raises(ValueError):  # and how often
+        Job.model_validate({"version": 1, "name": "x", "changes": "delta",
+                            "source": {"kind": "sharepoint", **source(graph)}})
+
+
+def test_a_ledger_run_accepts_a_change_feed(graph):
+    from pii_app.jobs.ledger import check_ledger_job
+
+    check_ledger_job(delta_job(**source(graph)))  # gap T126 (test_ledger_runs.py runs it)

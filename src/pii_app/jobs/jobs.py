@@ -22,9 +22,10 @@ import os
 import re
 import threading
 import time
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self, cast
 
@@ -33,8 +34,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from ..audit.keys import KeyRing
 from ..audit.normalize import NORMALIZATION_VERSION
-from ..connectors.base import AssetReadError, AssetRef, SourceError, mask_locator
+from ..connectors.base import AssetReadError, AssetRef, Parts, SourceError, discovery, mask_locator
+from ..connectors.budget import Budget
+from ..connectors.budget import using as using_budget
 from ..connectors.fs import FsConnector
+from ..connectors.sql import TableParts
 from ..detectors.merge import MERGE_VERSION
 from ..extract.core import EXTRACTION_VERSION, extract_documents
 from ..extract.properties import READERS as CREATED_READERS
@@ -48,6 +52,7 @@ from ..settings import Settings
 from ..store.store import AssetRecord, LeaseLost, Store
 from .alerts import build_sink, drain
 from .diff import complete_read
+from .files import FileParts, streams
 
 log = logging.getLogger(__name__)
 
@@ -716,6 +721,12 @@ class TransformConfig(_Strict):
         return self
 
 
+# gap T130 (infra R29): the sources a job may move to distributed mode with `ledger: true`, the first
+# rollout (the user's choice: file shares and S3, the most data, their ledger runs tested)
+LEDGER_KINDS = ("fs", "s3")
+DELTA_KINDS = ("sharepoint", "onedrive", "m365mail", "gdrive")  # gap T117 S9c: sources with a change feed
+
+
 class Job(_Strict):
     version: Literal[1]
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
@@ -735,11 +746,33 @@ class Job(_Strict):
     schedule_hint: str | None = None
     retention_rules_ref: str | None = None
     transform: TransformConfig | None = None  # gap T27a
+    # gap T112: how often the data changes and how costly it is to read (store.DATA_CLASSES):
+    # the order `serve` reads due sources in; archive is read only when asked (Scan Now, run)
+    data_class: Literal["hot", "warm", "cold", "archive"] = "warm"
+    # gap T117: a SaaS source's requests per minute, shared by every worker reading it through
+    # the store; none by default (the user's choice: no built-in limits). Providers' own
+    # Retry-After is honoured without it.
+    requests_per_minute: int | None = Field(default=None, ge=1)
+    # gap T117 S9c: changes runs from the provider's change feed (Graph delta), every
+    # changes_every_minutes between the full runs, which stay the reconciliation; off unless the
+    # job asks (the user's choice). A full run takes the first checkpoint.
+    changes: Literal["none", "delta"] = "none"
+    changes_every_minutes: int | None = Field(default=None, ge=5, le=10080)
+    # gap T130 (infra R29): distributed mode, chosen per job: `run` and `serve` queue this job's
+    # full runs in the task ledger for the workers (PostgreSQL and PII_LEDGER_KEY_FILE); its
+    # changes runs stay plain. Off by default: every other job runs as before.
+    ledger: bool = False
 
     @model_validator(mode="after")
     def _watch_needs_folder(self) -> Self:
         if self.watch and self.source.kind != "fs":
             raise ValueError("watch is only for folder sources")
+        if self.changes == "delta" and self.source.kind not in DELTA_KINDS:
+            raise ValueError("changes: delta is only for " + ", ".join(DELTA_KINDS))
+        if self.changes == "delta" and self.changes_every_minutes is None:
+            raise ValueError("changes: delta needs changes_every_minutes")
+        if self.ledger and self.source.kind not in LEDGER_KINDS:  # gap T130
+            raise ValueError("ledger: true is only for " + ", ".join(LEDGER_KINDS))
         if self.transform is not None and self.source.kind != "sql":
             raise ValueError("transform is only for SQL sources")
         return self
@@ -1086,6 +1119,52 @@ def scan_config_hash(pipeline: Pipeline, settings: Settings) -> str:
     return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
 
 
+def with_layouts(config_hash: str, connector: Any) -> str:
+    """A changed copybook re-reads the files: its layouts are part of what reading them means
+    (run_job; a ledger run's start and each of its workers, gap T125)."""
+    if not getattr(connector, "layouts", None):
+        return config_hash
+    return hashlib.sha256(
+        (config_hash + "".join(layout.fingerprint for layout in connector.layouts)).encode()
+    ).hexdigest()
+
+
+def run_versions(pipeline: Pipeline, keyring: KeyRing, config_hash: str) -> dict[str, Any]:
+    """What a run records it read with (run_job; a ledger run too, gap T114)."""
+    return {
+        "policy_version": POLICY_VERSION,
+        "model_reference": pipeline.model_reference,
+        "normalization_version": NORMALIZATION_VERSION,
+        "key_id": keyring.active,
+        "scan_config_hash": config_hash,
+    }
+
+
+# gap T120 (infra R2, R23): how far a full read of each kind is one consistent baseline.
+# versioned_object: each object read is the version listed (S3: one GET If-Match its ETag);
+# baseline_plus_changes: a full run plus the change feed from a checkpoint taken before it lists
+# (job `changes: delta`); best_effort: no snapshot, an object changed while the run reads may be
+# read in either state, and the next run reads it again. None of the kinds is a snapshot yet.
+VERSIONED_KINDS = ("s3",)
+
+
+def consistency_of(job: "Job") -> str:
+    if job.changes == "delta":
+        return "baseline_plus_changes"
+    return "versioned_object" if job.source.kind in VERSIONED_KINDS else "best_effort"
+
+
+def baseline_manifest(job: "Job", keyring: KeyRing, config_hash: str,
+                      cutoff_ms: int) -> dict[str, Any]:
+    """gap T120 (infra R2): what a full run's baseline is: its source scope (a keyed digest of
+    the source settings, never names or paths), the detection settings it reads with, its
+    cutoff (when it started, before it listed) and its consistency method. Recorded with the
+    run's versions; a ledger run's workers read with the job as the run recorded it."""
+    scope = json.dumps(job.source.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    return {"scope": keyring.mac("baseline-scope", scope), "key_id": keyring.active,
+            "config": config_hash, "cutoff_ms": cutoff_ms, "consistency": consistency_of(job)}
+
+
 def tier_for(labels: Iterable[str]) -> str:
     labels = set(labels)
     for tier in TIER_ORDER[:-1]:
@@ -1101,6 +1180,19 @@ def safe_code(value: str) -> str:
     return value if _SAFE_CODE.match(value or "") else "unexpected_error"
 
 
+GRAPH_KINDS = ("sharepoint", "onedrive", "m365mail")
+
+
+def source_budget(job: Job, store: Store) -> Budget:
+    """gap T117: the provider budget a job's requests share with every worker. Microsoft Graph
+    throttles a tenant's app, so its sources (SharePoint, OneDrive, mail) share one per tenant and
+    app; any other source has its own."""
+    source: Any = job.source
+    scope = (f"graph:{source.tenant_id}:{source.client_id}" if source.kind in GRAPH_KINDS
+             else f"source:{job.name}")
+    return Budget(store, scope, job.requests_per_minute)
+
+
 def run_job(
     job: Job,
     *,
@@ -1113,11 +1205,66 @@ def run_job(
     only: set[str] | None = None,
     started_by: str | None = None,
     options: ScanOptions | None = None,
+    delta: bool = False,
+) -> RunOutcome:
+    """One run of a job (_run_job), its requests under the source's provider budget (gap T117):
+    a provider's long Retry-After defers the objects it touches, never sleeps. delta: a changes
+    run from the source's change feed (gap T117 S9c)."""
+    with using_budget(source_budget(job, store)):
+        return _run_job(job, store=store, pipeline=pipeline, keyring=keyring, settings=settings,
+                        config=config, connector=connector, only=only, started_by=started_by,
+                        options=options, delta=delta)
+
+
+def _feed_id(metadata: dict[str, Any]) -> Any:
+    """The id a change feed names an object by: a Graph item's, a message's or a Drive file's."""
+    return metadata.get("item_id") or metadata.get("message_id") or metadata.get("file_id")
+
+
+def _gone(store: Store, source_id: str, changes: Any, handled: set[str]) -> list[str]:
+    """gap T117 S9c: the assets a change feed's changes leave without a place: an item deleted,
+    moved out or no longer selected; a file under a folder deleted, moved or renamed (its files
+    were listed again under their new paths); a file read this run under another path (moved or
+    renamed). Never one this run read or tried."""
+    root = changes.state.get("root")
+    moved = {_feed_id(ref.metadata) for ref in changes.refs}
+    gone = []
+    for asset_id, locator, metadata in store.asset_metadata_of(source_id):
+        if locator in handled:
+            continue
+        item = _feed_id(metadata)
+        if (root in changes.stale_folders or item in changes.gone_items or item in moved
+                or set(metadata.get("folder_ids") or ()) & changes.stale_folders):
+            gone.append(asset_id)
+    return gone
+
+
+def _run_job(
+    job: Job,
+    *,
+    store: Store,
+    pipeline: Pipeline,
+    keyring: KeyRing,
+    settings: Settings,
+    config: RunnerConfig,
+    connector: Any = None,
+    only: set[str] | None = None,
+    started_by: str | None = None,
+    options: ScanOptions | None = None,
+    delta: bool = False,
 ) -> RunOutcome:
     """One run of a job. With `only` (source-relative paths from a change
     watch), a changes run: just those files are read. It lists nothing else,
     so no other asset is touched or taken to be gone, and it ends as "changes"
-    or "changes_partial" (store.CHANGES_STATUSES), never as a full run."""
+    or "changes_partial" (store.CHANGES_STATUSES), never as a full run.
+
+    gap T117 S9c: with delta, a changes run from the source's change feed: the files changed
+    since the checkpoint are read, those the feed reports gone are marked removed (the user's
+    choice: gone at once), and the checkpoint moves on. A job with changes: delta has each full
+    run take a checkpoint before it lists and keep it when it ends completed or partial. An
+    expired checkpoint is dropped: changes runs wait for the next full run."""
+    if delta and (only is not None or job.changes != "delta"):
+        raise JobConfigError("job_changes_off", ["changes"])
     rules = None
     if job.retention_rules_ref:
         from ..policy.retention_policy import RetentionConfigError, load_rules
@@ -1131,6 +1278,10 @@ def run_job(
     chosen = set(options.objects) if options is not None and options.objects else None
     looked_for = set(options.data_types) if options is not None and options.data_types else None
     connector = connector or build_connector(job, keyring)
+    feed = job.changes == "delta" and only is None
+    if feed:  # gap T117 S9c: folder names kept as keyed digests in the checkpoint
+        connector.name_digest = partial(keyring.mac, "change-folder")
+        connector.digest_key_id = keyring.active
     sinks = [build_sink(alert) for alert in job.alerts]
     include_paths = any(alert.include_paths for alert in job.alerts)
     claim_ttl_ms = int(config.claim_ttl_seconds * 1000)
@@ -1138,30 +1289,25 @@ def run_job(
     source_id = store.ensure_source(job.name, job.source.kind)
     if sinks:
         drain(store, source_id, job.name, sinks, claim_ttl_ms)
+    checkpoint = store.change_checkpoint(source_id) if delta else None
+    if delta and checkpoint is None:  # no full run has taken one yet
+        return RunOutcome("", "changes_waiting", {}, EXIT_OK)
 
-    config_hash = scan_config_hash(pipeline, settings)
-    if getattr(connector, "layouts", None):  # a changed copybook re-reads the files
-        config_hash = hashlib.sha256(
-            (config_hash + "".join(layout.fingerprint for layout in connector.layouts)).encode()
-        ).hexdigest()
-    versions = {
-        "policy_version": POLICY_VERSION,
-        "model_reference": pipeline.model_reference,
-        "normalization_version": NORMALIZATION_VERSION,
-        "key_id": keyring.active,
-        "scan_config_hash": config_hash,
-    }
+    config_hash = with_layouts(scan_config_hash(pipeline, settings), connector)
+    versions = run_versions(pipeline, keyring, config_hash)
     completed_before = store.count_runs(source_id, ("completed", "partial"))
-    full_rescan = (only is None
+    full_rescan = (only is None and not delta
                    and completed_before % job.full_rescan_every == job.full_rescan_every - 1)
     if options is not None and options.full_read and only is None:
         full_rescan = True  # web W113: "only what changed" switched off for this scan
     chosen_options = options.model_dump(exclude_defaults=True) if options is not None else None
 
+    if only is None and not delta:  # gap T120: a full run is a baseline
+        versions["baseline"] = baseline_manifest(job, keyring, config_hash, store.clock())
     run_id, lease = store.start_run(
         source_id, job.model_dump(mode="json"), versions,
         stale_after_ms=int(config.stale_after_seconds * 1000),
-        kind=None if only is None else "changes", started_by=started_by,
+        kind=None if only is None and not delta else "changes", started_by=started_by,
     )
     if lease is None:
         log.info("run skipped: source locked", extra={"run_id": run_id})
@@ -1181,23 +1327,48 @@ def run_job(
     drifted: list[dict[str, Any]] = []
     new_tables: list[str] = []
     over_retention = 0
+    handled: set[str] = set()  # masked locators this run read or tried
 
     try:
+        # gap T113: the listing a page at a time, each page read before the next is asked for
+        changes = link = None
         try:
-            refs = (list(connector.list_assets()) if only is None
-                    else connector.refs_for(sorted(only)))
+            if delta:  # gap T117 S9c
+                changes = connector.changes(checkpoint)
+                listing = _Listing(changes.refs)
+            else:
+                if feed:  # taken before the listing: a change made while it lists is not missed
+                    link = connector.change_checkpoint()
+                listing = _Listing(connector if only is None else connector.refs_for(sorted(only)))
+            listing.fill()
         except SourceError as exc:
+            if delta and exc.code.endswith("_changes_expired"):
+                store.drop_change_checkpoint(lease)
             store.finish_run(lease, "failed", {"error": exc.code}, error_code=exc.code,
                              events=[("run_failed", {"run_id": run_id, "error": exc.code})]
                              if sinks else None)
             return _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, "failed",
                            {"error": exc.code})
 
-        # web W41: progress as the run goes, and a Pause or Stop read between files
-        found = 0
-        store.run_progress(lease, len(refs), 0, 0)
+        # web W41: progress as the run goes, and a Pause or Stop read between files; the total
+        # is known once the listing has ended (gap T113), until then "listing"
+        found = done = 0
+        store.run_progress(lease, listing.total, 0, 0)
         checked = 0.0
-        for done, ref in enumerate(refs):
+        while True:
+            try:
+                next_ref = listing.next()
+            except SourceError as exc:  # the listing failed part way (gap T113): as below
+                summary_lost: dict[str, Any] = {"error": exc.code, "assets": dict(counts),
+                                                "failures": dict(failures)}
+                store.finish_run(lease, "failed", summary_lost, error_code=exc.code,
+                                 events=[("run_failed", {"run_id": run_id, "error": exc.code})]
+                                 if sinks else None)
+                return _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, "failed",
+                               summary_lost)
+            if next_ref is None:
+                break
+            ref = next_ref
             if heartbeat.lost.is_set():
                 raise LeaseLost()
             if time.monotonic() - checked >= CONTROL_CHECK_SECONDS:
@@ -1217,6 +1388,7 @@ def run_job(
                     log.info("run ended early", extra={"run_id": run_id, "status": status})
                     return _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, status, early)
             locator = mask_locator(ref.locator, keyring.fingerprint)
+            handled.add(locator)
             try:
                 outcome = _scan_asset(
                     store, lease, connector, pipeline, keyring, settings, ref, locator,
@@ -1236,13 +1408,14 @@ def run_job(
                                summary)
             counts[outcome["result"]] += 1
             found += outcome.get("found", 0)
-            store.run_progress(lease, len(refs), done + 1, found)
+            done += 1
+            store.run_progress(lease, listing.total, done, found)
             if outcome.get("failure"):
                 failures[outcome["failure"]] += 1
-            for item in outcome.get("new", []):
-                new_by_entity[item.entity] += 1
-                new_by_tier[item.internal_label] += 1
-            if outcome.get("new"):
+            for (entity, label), count in _new_counts(outcome).items():
+                new_by_entity[entity] += count
+                new_by_tier[label] += count
+            if outcome.get("new") or outcome.get("new_counts"):
                 new_asset_ids.append(outcome["asset_id"])
                 new_locators.append(locator)
             if outcome.get("drift"):
@@ -1265,8 +1438,15 @@ def run_job(
             summary["retention"] = {"assets_exceeding": over_retention}
         if drifted or new_tables:
             summary["schema_drift"] = {"tables_changed": len(drifted), "new_tables": len(new_tables)}
-        if only is None:
+        if changes is not None:  # gap T117 S9c
+            removed = store.remove_assets(lease, _gone(store, source_id, changes, handled))
+            store.save_change_checkpoint(lease, changes.state)
+            status = "changes_partial" if failures else "changes"
+            summary["changes"] = {"read": len(changes.refs), "removed": removed}
+        elif only is None:
             status = "partial" if failures else "completed"
+            if link is not None:
+                store.save_change_checkpoint(lease, connector.checkpoint_state(link))
             if status == "completed" and job.transform is not None and job.transform.after_each_run:
                 summary["transform"] = _transform_after_run(job, pipeline, settings)
         else:
@@ -1305,6 +1485,36 @@ def run_job(
 
 
 CONTROL_CHECK_SECONDS = 1.0  # how often a run reads a Pause or Stop (web W41)
+
+
+class _Listing:
+    """gap T113: a run's listing, a page at a time: from the connector's discover pages
+    (connectors.base.discovery), or a changes run's given refs. `total` is how many objects were
+    listed, once the listing has ended; None while it goes on."""
+
+    def __init__(self, source: Any):
+        self._pages = None if isinstance(source, list) else discovery(source)
+        self._buffer: deque[AssetRef] = deque(source if isinstance(source, list) else ())
+        self._cursor: str | None = None
+        self._ended = self._pages is None
+        self._listed = len(self._buffer)
+
+    @property
+    def total(self) -> int | None:
+        return self._listed if self._ended else None
+
+    def fill(self) -> None:
+        """Take the next page when the last is used up (SourceError when the listing fails)."""
+        while not self._buffer and not self._ended:
+            assert self._pages is not None
+            page = self._pages.discover(self._cursor)
+            self._buffer.extend(page.items)
+            self._listed += len(page.items)
+            self._cursor, self._ended = page.cursor, page.cursor is None
+
+    def next(self) -> AssetRef | None:
+        self.fill()
+        return self._buffer.popleft() if self._buffer else None
 
 
 def _ending(store: Store, run_id: str, config: RunnerConfig) -> tuple[str, str] | None:
@@ -1416,6 +1626,8 @@ def asset_documents(connector: Any, ref: AssetRef, settings: Settings,
         return cast(tuple[Any, str | None, dict[str, Any]], connector.scan(ref))
     if "copybook" in ref.metadata:  # mainframe records, read a record at a time (mainframe.py)
         return connector.layouts[ref.metadata["copybook"]].stream(connector.open(ref)), None, {}
+    if streams(connector, ref):  # gap T116: past one read's limit, read and committed in parts
+        return FileParts(connector, ref, settings, pipeline.ocr_engine), None, {}
     data = connector.read(ref)
     documents = extract_documents(
         data, ref.filename, ocr=settings.ocr,
@@ -1425,6 +1637,102 @@ def asset_documents(connector: Any, ref: AssetRef, settings: Settings,
     # The doc_created retention clock: the date the file records, kept with the asset.
     return documents, None, {"created_ms": created_ms(data, ref.filename)} \
         if _records_created(ref.filename) else {}
+
+
+def _scan_parts(store: Store, lease: Any, parts: Parts, pipeline: Pipeline,
+                keyring: KeyRing, ref: AssetRef, locator: str, config_hash: str, previous: Any,
+                rules: Any, now_ms: int, looked_for: set[str] | None) -> dict[str, Any]:
+    """gap T115: an object too large for one read (a table, a collection; gap T116: a file),
+    read and committed a part at a time. A table's column labels come from a sample of it; while parts remain the
+    object's coverage is reading:k/n (never complete, so what earlier reads found stays
+    unverified, never not detected), and the last part writes the whole object's coverage, which
+    retires what no part saw again. The tier, column entities and retention row counts are
+    those of every part together."""
+    def mask(name: str) -> str:
+        return mask_locator(name, keyring.fingerprint)
+
+    labels: dict[str, list[str]] | None = None
+    if isinstance(parts, TableParts):
+        sample, sampled = parts.sample()
+        labels = pipeline.table_labels(sample, keyring.fingerprint, sampled["column_profile"])
+        del sample, sampled
+    narrowed = looked_for is not None and previous is not None
+    held = previous is not None and not previous.coverage.startswith("failed")
+    internal: set[str] = set()
+    entities: set[str] = set()
+    columns: dict[str, set[str]] = {}
+    retention: dict[str, dict[str, int]] = {}
+    counts = dict.fromkeys(parts.counted, 0)
+    found = 0
+    new: Counter[tuple[str, str]] = Counter()  # counts, never the findings: memory stays a part's
+    recorded_hash = config_hash if looked_for is None else hashlib.sha256(
+        f"{config_hash}:some_types".encode()).hexdigest()
+    for part in parts:
+        if labels is not None:
+            stored = pipeline.scan_table_part(part.documents, keyring.fingerprint, labels)
+        else:
+            stored = [item for document in part.documents
+                      for item in pipeline.scan_document_split(document, keyring.fingerprint)]
+        if looked_for is not None:
+            stored = [item for item in stored if item.entity in looked_for]
+        found += len(stored)
+        internal |= {item.internal_label for item in stored}
+        entities |= {item.entity for item in stored}
+        base = {**ref.metadata, **parts.metadata()}
+        for column, kept in _column_entities(stored, base, mask).items():
+            columns.setdefault(column, set()).update(kept)
+        for rule, counts in part.extra.pop("retention_rows", {}).items():
+            summed = retention.setdefault(rule, {})
+            for name, count in counts.items():
+                summed[name] = summed.get(name, 0) + count
+        for name in parts.counted:
+            counts[name] += part.extra[name]
+        partial = not part.last or narrowed
+        tier = tier_for(internal)
+        if partial and previous is not None and previous.tier in TIER_ORDER \
+                and TIER_ORDER.index(previous.tier) < TIER_ORDER.index(tier):
+            tier = previous.tier  # as a sample: earlier findings stay until the read is whole
+        column_entities = {column: sorted(kept) for column, kept in columns.items()}
+        if partial and held and "column_names" in base:
+            for column, kept in previous.asset_metadata.get("column_entities", {}).items():
+                if column in base["column_names"]:
+                    column_entities[column] = sorted(set(column_entities.get(column, []))
+                                                     | set(kept))
+        metadata: dict[str, Any] = {**base, **part.extra, **counts,
+                                    "read_in_parts": part.number, "snapshot": parts.snapshot}
+        if labels is not None:  # a table (gap T46)
+            metadata.update(column_labels=labels, column_entities=column_entities)
+        if retention:
+            metadata["retention_rows"] = retention
+        kept_entities = entities | (_held_entities(store, previous)
+                                    if rules and partial and previous is not None else set())
+        metadata = _with_retention(metadata, rules, kept_entities, now_ms, not partial)
+        coverage = parts.coverage() if part.last \
+            else f"reading:{part.number}/{max(parts.expected, part.number)}"
+        result = store.record_asset(lease, AssetRecord(
+            locator=locator, asset_digest=ref.digest, scan_config_hash=recorded_hash,
+            coverage=coverage, tier=tier, metadata=metadata,
+        ), stored, looked_for=looked_for)
+        seen: set[tuple[Any, ...]] = set()  # a value is new in one part only (record_asset)
+        for item in stored:
+            key = (item.structural_path, item.entity,
+                   item.fingerprint.digest if item.fingerprint is not None else "")
+            if key in result["new_keys"] and key not in seen:
+                seen.add(key)
+                new[(item.entity, item.internal_label)] += 1
+        del stored, seen
+    table = labels is not None
+    return {"result": "scanned", "asset_id": result["asset_id"], "new_counts": new,
+            "drift": _schema_drift(previous, metadata) if table else None, "found": found,
+            "first_seen": previous is None and table, "retention": metadata.get("retention", [])}
+
+
+def _new_counts(outcome: dict[str, Any]) -> Counter[tuple[str, str]]:
+    """New findings by (entity, internal label): an object read in parts (gap T115) reports
+    counts, every other its new findings."""
+    if "new_counts" in outcome:
+        return cast(Counter[tuple[str, str]], outcome["new_counts"])
+    return Counter((item.entity, item.internal_label) for item in outcome.get("new", []))
 
 
 def _records_created(filename: str) -> bool:
@@ -1483,6 +1791,9 @@ def _scan_asset(store: Store, lease: Any, connector: Any, pipeline: Pipeline, ke
     try:
         stored: list[Any] = []
         documents, scanned, extra = asset_documents(connector, ref, settings, pipeline)
+        if isinstance(documents, Parts):  # gap T115: too large for one read
+            return _scan_parts(store, lease, documents, pipeline, keyring, ref, locator,
+                               config_hash, previous, rules, now_ms, looked_for)
         if scanned is not None:
             coverage = scanned
         profile = extra.pop("column_profile", None)
@@ -1500,6 +1811,8 @@ def _scan_asset(store: Store, lease: Any, connector: Any, pipeline: Pipeline, ke
                     raise ScanError("asset_finding_limit")
     except (AssetReadError, ScanError) as exc:
         code = safe_code(exc.code)
+        # gap T115: a table read in parts may have written some: what they hold stays
+        previous = store.asset_state(lease.source_id, locator)
         store.record_asset(lease, AssetRecord(
             locator=locator, asset_digest=ref.digest, scan_config_hash=config_hash,
             coverage=f"failed:{code}",

@@ -28,13 +28,14 @@ external call (webhook): claim, send and ack are separate short transactions.
 Times are integer milliseconds since the epoch (UTC) on both engines.
 """
 
+import contextlib
 import hashlib
 import json
 import logging
 import re
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -50,6 +51,16 @@ from ..schema import Fingerprint, StoredFinding
 
 # gap T33: provenance of a finding kept by default because it needs review.
 NEEDS_REVIEW = "default:needs_review"
+
+
+IN_CHUNK = 400  # web W135: ids per IN (...), well under SQLite's bound on parameters
+# gap T119 (infra R22): rows per INSERT or UPDATE of one object's findings; the statements
+# share the object's one transaction, so it is still written whole or not at all
+FINDINGS_BATCH = 1000
+
+
+def _chunks(ids: list[str]) -> list[list[str]]:
+    return [ids[i:i + IN_CHUNK] for i in range(0, len(ids), IN_CHUNK)]
 
 
 def kept_because() -> Any:
@@ -83,12 +94,30 @@ def _stamped(before: dict[str, Any] | None, schedule: dict[str, Any] | None,
     return {**plain, "set_ms": now}
 
 
+# gap T112: a source's data class (scale plan §3): how often its data changes and how costly it
+# is to read, kept apart from the risk tier. Sources due at once are read hot first, then warm,
+# then cold; within a class, those whose earlier reads found the higher risk tier first; then the
+# most overdue. An archive source is never due on its own: it is read only when someone asks.
+DATA_CLASSES = ("hot", "warm", "cold", "archive")
+DEFAULT_DATA_CLASS = "warm"
+RISK_ORDER = ("RESTRICTED", "CONFIDENTIAL", "NAME_BASED_CANDIDATE", "UNDETERMINED")  # jobs.TIER_ORDER
+
+
+def admission_key(data_class: str | None, tier: str | None, due_ms: int,
+                  name: str) -> tuple[int, int, int, str]:
+    """gap T112: the order due sources are read in (lowest first). A source never read has no
+    tier and comes after those that have one."""
+    chosen = data_class or DEFAULT_DATA_CLASS
+    return (DATA_CLASSES.index(chosen) if chosen in DATA_CLASSES else 1,
+            RISK_ORDER.index(tier) if tier in RISK_ORDER else len(RISK_ORDER), due_ms, name)
+
+
 def scheduled_due_ms(row: dict[str, Any], last_started_ms: int | None) -> int | None:
     """When a saved source is next due on its own (not asked for), or None. web W93: a schedule
     gives the next scan after its last scan or attempt (or after it was saved, before any): a
     past one is due now, so a scan missed while nothing ran happens once. Without one, the older
-    interval counts from the last scan (web W23). Switched off: never."""
-    if row["schedule_off_ms"] is not None:
+    interval counts from the last scan (web W23). Switched off, or an archive source: never."""
+    if row["schedule_off_ms"] is not None or row.get("data_class") == "archive":  # gap T112
         return None
     last = max(last_started_ms or 0, row["last_attempt_ms"] or 0)
     schedule = row.get("schedule")
@@ -108,6 +137,54 @@ def _worker_gone(lease: Any, run_id: str, now: int, stale_after_ms: int) -> bool
     """web W92: no live worker holds this run: the lease moved on, or its heartbeat is stale."""
     return (lease is None or lease.holder_run_id != run_id or lease.heartbeat_ms is None
             or now - lease.heartbeat_ms > stale_after_ms)
+
+
+def new_by_label(stored: list[StoredFinding] | None,
+                 new_keys: set[tuple[str, str, str]]) -> dict[str, int]:
+    """gap T122: an object's new findings by "entity|internal label", for a ledger run's alerts
+    (run_job counts the same from _scan_asset's new findings)."""
+    counts: dict[str, int] = {}
+    seen: set[tuple[str, str, str]] = set()
+    for item in stored or []:
+        key = (item.structural_path, item.entity,
+               item.fingerprint.digest if item.fingerprint is not None else "")
+        if key in new_keys and key not in seen:
+            seen.add(key)
+            label = f"{item.entity}|{item.internal_label}"
+            counts[label] = counts.get(label, 0) + 1
+    return counts
+
+
+def _ledger_summary(found: Any, versions: Any) -> dict[str, Any]:
+    """A ledger run's summary from its tasks, counted as run_job counts objects; tasks a Stop
+    cancelled are counted apart, never as failures (gap T118)."""
+    counts: dict[str, int] = {}
+    failures: dict[str, int] = {}
+    new = exceeding = 0
+    for task in found:
+        if task.kind != "read":
+            continue
+        if task.status == "cancelled":
+            counts["cancelled"] = counts.get("cancelled", 0) + 1
+            continue
+        if task.status != "done":  # failed or dead: the object was not read
+            code = task.error_code or "task_failed"
+            failures[code] = failures.get(code, 0) + 1
+            counts["failed"] = counts.get("failed", 0) + 1
+            continue
+        outcome = task.outcome or {"result": "scanned"}
+        counts[outcome["result"]] = counts.get(outcome["result"], 0) + 1
+        if outcome.get("failure"):
+            failures[outcome["failure"]] = failures.get(outcome["failure"], 0) + 1
+        new += int(outcome.get("new", 0))
+        exceeding += bool(outcome.get("exceeds_retention"))
+    ledger_versions = (versions or {}).get("ledger", {})
+    summary: dict[str, Any] = {"assets": counts, "failures": failures, "new_findings": new,
+                               "full_rescan": bool(ledger_versions.get("full_rescan", False)),
+                               "ledger": {"tasks": len(found)}}
+    if ledger_versions.get("retention"):  # gap T123: as run_job's summary says it
+        summary["retention"] = {"assets_exceeding": exceeding}
+    return summary
 
 
 leases = sa.Table(
@@ -143,6 +220,61 @@ runs = sa.Table(
     sa.Index("ix_runs_source_started", "source_id", "started_ms"),
 )
 
+# gap T114 (migration 0039): the task ledger, PostgreSQL only. A run's work as tasks that workers
+# claim (FOR UPDATE SKIP LOCKED), each claim a new generation; a commit is fenced on it and on the
+# run's source lease. ref_sealed is the raw object reference (jobs/tasks.py, PII_LEDGER_KEY_FILE);
+# object_key a keyed digest of its locator; locator the masked one, for display only.
+tasks = sa.Table(
+    "tasks", metadata,
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("run_id", sa.String(36), sa.ForeignKey("runs.id"), nullable=False),
+    sa.Column("kind", sa.String(20), nullable=False),  # discover | read
+    sa.Column("object_key", sa.String(64), nullable=False),
+    sa.Column("locator", sa.String(2000), nullable=True),
+    sa.Column("ref_sealed", sa.LargeBinary, nullable=True),
+    sa.Column("status", sa.String(20), nullable=False),  # ready claimed done failed dead cancelled
+    sa.Column("generation", sa.BigInteger, nullable=False),
+    sa.Column("claimed_by", sa.String(200), nullable=True),
+    sa.Column("heartbeat_ms", sa.BigInteger, nullable=True),
+    sa.Column("attempts", sa.Integer, nullable=False),
+    sa.Column("not_before_ms", sa.BigInteger, nullable=False),
+    sa.Column("error_code", sa.String(100), nullable=True),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+    sa.Column("finished_ms", sa.BigInteger, nullable=True),
+    # migration 0040: what became of a read task's object (result, failure, found, new), for the
+    # run's summary when its last task ends
+    sa.Column("outcome", sa.JSON, nullable=True),
+    # migration 0041 (gap T117): times the task waited for a throttled provider, apart from
+    # its attempts
+    sa.Column("deferrals", sa.Integer, nullable=False, server_default="0"),
+    sa.UniqueConstraint("run_id", "object_key", name="uq_tasks_run_object"),
+    sa.Index("ix_tasks_status_run", "status", "run_id", "not_before_ms"),
+)
+
+# gap T117 (migration 0041): a SaaS provider's budget, shared by every worker: until when the
+# provider and tenant asked to be left alone, and the requests of the current minute against a
+# source's optional limit. The scope is kept as a digest only.
+provider_budgets = sa.Table(
+    "provider_budgets", metadata,
+    sa.Column("scope", sa.String(64), primary_key=True),
+    sa.Column("blocked_until_ms", sa.BigInteger, nullable=False),
+    sa.Column("window_ms", sa.BigInteger, nullable=False),
+    sa.Column("window_count", sa.Integer, nullable=False),
+)
+
+# gap T117 S9b (migration 0042): a rotating OAuth credential shared by one ledger run's workers,
+# sealed under PII_LEDGER_KEY_FILE (jobs/credentials.py); removed when the run ends.
+run_credentials = sa.Table(
+    "run_credentials", metadata,
+    sa.Column("identity", sa.String(64), primary_key=True),
+    sa.Column("run_id", sa.String(36), nullable=False, index=True),
+    sa.Column("version", sa.Integer, nullable=False),
+    sa.Column("access_sealed", sa.LargeBinary, nullable=True),
+    sa.Column("access_expires_ms", sa.BigInteger, nullable=False),
+    sa.Column("refresh_sealed", sa.LargeBinary, nullable=True),
+    sa.Column("updated_ms", sa.BigInteger, nullable=False),
+)
+
 assets = sa.Table(
     "assets", metadata,
     sa.Column("id", sa.String(36), primary_key=True),
@@ -156,7 +288,31 @@ assets = sa.Table(
     sa.Column("asset_metadata", sa.JSON, nullable=False),
     sa.Column("last_scanned_run_id", sa.String(36), nullable=True),
     sa.Column("last_seen_run_id", sa.String(36), nullable=False),
+    # gap T117 S9c (migration 0043): the changes run whose change feed reported the asset deleted
+    # or moved out of the scanned folder; it no longer counts as listed. Cleared when it is
+    # recorded again.
+    sa.Column("removed_run_id", sa.String(36), nullable=True),
     sa.UniqueConstraint("source_id", "locator", name="uq_assets_source_locator"),
+)
+
+# gap T117 S9c (migration 0043): a source's change checkpoint (store.change_checkpoint)
+change_checkpoints = sa.Table(
+    "change_checkpoints", metadata,
+    sa.Column("source_id", sa.String(36), sa.ForeignKey("sources.id"), primary_key=True),
+    sa.Column("state", sa.JSON, nullable=False),
+    sa.Column("run_id", sa.String(36), nullable=False),
+    sa.Column("updated_ms", sa.BigInteger, nullable=False),
+)
+
+# gap T131 (migration 0044): a scheduled source's Overview figures, kept when a run of it ends and
+# when a reviewer's mark changes them (the user's choice: recomputed then, not per commit)
+source_summaries = sa.Table(
+    "source_summaries", metadata,
+    sa.Column("source_id", sa.String(36), sa.ForeignKey("sources.id"), primary_key=True),
+    sa.Column("assets_scanned", sa.Integer, nullable=False),
+    sa.Column("findings", sa.JSON, nullable=False),
+    sa.Column("first_seen", sa.JSON, nullable=False),
+    sa.Column("computed_ms", sa.BigInteger, nullable=False),
 )
 
 findings = sa.Table(
@@ -565,6 +721,8 @@ folder_sources = sa.Table(
     sa.Column("schedule", sa.JSON, nullable=True),
     # web W113 (migration 0035): choices for the requested scan only (jobs.ScanOptions)
     sa.Column("request_options", sa.JSON, nullable=True),
+    # gap T112 (migration 0038): hot, warm, cold or archive (DATA_CLASSES); NULL is warm
+    sa.Column("data_class", sa.String(10), nullable=True),
 )
 
 # web W23 (migration 0031): a source a job file defines, recorded by the scheduler that runs it
@@ -720,6 +878,30 @@ class Lease:
     source_id: str
     run_id: str
     generation: int
+
+
+class CredentialHold:
+    """gap T117 S9b: a locked run credential row and what the holder writes back."""
+
+    def __init__(self, row: Any):
+        self.row = row
+        self.new: tuple[bytes, int, bytes | None] | None = None
+
+
+@dataclass(frozen=True)
+class TaskClaim:
+    """gap T114: one claimed task: what a worker needs to read it and to commit under its fence."""
+    task_id: str
+    run_id: str
+    kind: str
+    generation: int
+    lease: Lease  # the run's source lease, checked (and renewed) by every commit
+    ref_sealed: bytes | None
+    locator: str | None
+    deferrals: int = 0  # gap T117: times it waited for a throttled provider
+
+
+TASK_STATUSES = ("ready", "claimed", "done", "failed", "dead", "cancelled")  # gap T118: cancelled by a Stop
 
 
 @dataclass(frozen=True)
@@ -1021,6 +1203,9 @@ class Store:
                     .where(runs.c.status == "running")
                     .values(status="abandoned", finished_ms=now, error_code="heartbeat_stale")
                 )
+                conn.execute(run_credentials.delete().where(  # gap T117 S9b
+                    run_credentials.c.run_id == current.holder_run_id))
+                self._keep_summaries(conn, [source_id])  # gap T131: what the abandoned run read
             conn.execute(runs.insert().values(
                 id=run_id, source_id=source_id, status="running",
                 lease_generation=generation, started_ms=now,
@@ -1060,6 +1245,7 @@ class Store:
                     error_code=error_code,
                 )
             )
+            self._keep_summaries(conn, [lease.source_id])  # gap T131: the run's end
             conn.execute(
                 leases.update()
                 .where(leases.c.source_id == lease.source_id)
@@ -1080,9 +1266,442 @@ class Store:
 
     # --- web W41: progress and controls on source runs ------------------------------
 
-    def run_progress(self, lease: Lease, total: int, done: int, found: int) -> None:
-        """How far a run has got: files listed, files read, findings those held. Fenced, so
-        a superseded run writes nothing."""
+    # --- gap T114: the task ledger (PostgreSQL only) -----------------------------------------
+
+    def require_ledger(self) -> None:
+        """The ledger needs FOR UPDATE SKIP LOCKED: refused on SQLite, never run there without it."""
+        if self.engine.dialect.name != "postgresql":
+            raise StoreError("ledger_needs_postgres")
+
+    def add_tasks(self, lease: Lease, items: list[dict[str, Any]]) -> int:
+        """New ready tasks for the lease's run, fenced on it. Each item: id, kind, object_key and
+        optionally locator (masked) and ref_sealed. A task whose object_key the run already has
+        is left out (a repeated listing adds nothing). Returns how many were added."""
+        self.require_ledger()
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        if not items:
+            return 0
+        now = self.clock()
+        with self.engine.begin() as conn:
+            self._fence(conn, lease)
+            rows = [{"id": item["id"], "run_id": lease.run_id, "kind": item["kind"],
+                     "object_key": item["object_key"], "locator": item.get("locator"),
+                     "ref_sealed": item.get("ref_sealed"), "status": "ready", "generation": 0,
+                     "attempts": 0, "not_before_ms": 0, "created_ms": now} for item in items]
+            added = conn.execute(pg_insert(tasks).values(rows).on_conflict_do_nothing(
+                constraint="uq_tasks_run_object").returning(tasks.c.id)).all()
+        return len(added)  # rowcount is -1 for a many-row insert on psycopg
+
+    def claim_tasks(self, worker: str, limit: int = 1,
+                    run_id: str | None = None) -> list[TaskClaim]:
+        """Ready tasks of running runs, claimed for this worker: each a new generation, its
+        attempts counted. Rows another worker is claiming are skipped, never waited for. A run
+        with a Pause or Stop asked for gives out no more tasks (gap T118)."""
+        self.require_ledger()
+        now = self.clock()
+        with self.engine.begin() as conn:
+            query = (sa.select(tasks.c.id, tasks.c.run_id, tasks.c.kind, tasks.c.generation,
+                               tasks.c.ref_sealed, tasks.c.locator, runs.c.source_id,
+                               runs.c.lease_generation, tasks.c.deferrals)
+                     .join(runs, runs.c.id == tasks.c.run_id)
+                     .where(tasks.c.status == "ready").where(tasks.c.not_before_ms <= now)
+                     .where(runs.c.status == "running").where(runs.c.control.is_(None))
+                     .order_by(tasks.c.created_ms, tasks.c.id).limit(limit)
+                     .with_for_update(of=tasks, skip_locked=True))
+            if run_id is not None:
+                query = query.where(tasks.c.run_id == run_id)
+            claimed = []
+            for row in conn.execute(query).all():
+                conn.execute(tasks.update().where(tasks.c.id == row.id).values(
+                    status="claimed", generation=row.generation + 1, claimed_by=worker,
+                    heartbeat_ms=now, attempts=tasks.c.attempts + 1))
+                claimed.append(TaskClaim(
+                    row.id, row.run_id, row.kind, int(row.generation) + 1,
+                    Lease(row.source_id, row.run_id, int(row.lease_generation)),
+                    row.ref_sealed, row.locator, int(row.deferrals)))
+        return claimed
+
+    def _fence_task(self, conn: sa.Connection, claim: TaskClaim) -> None:
+        """The claim is still this task's and its run still holds the source (both renewed);
+        else LeaseLost, and the transaction writes nothing."""
+        updated = conn.execute(
+            tasks.update().where(tasks.c.id == claim.task_id)
+            .where(tasks.c.generation == claim.generation).where(tasks.c.status == "claimed")
+            .values(heartbeat_ms=self.clock())).rowcount
+        if updated != 1:
+            raise LeaseLost()
+        self._fence(conn, claim.lease)
+
+    def heartbeat_task(self, claim: TaskClaim) -> None:
+        self.require_ledger()
+        with self.engine.begin() as conn:
+            self._fence_task(conn, claim)
+
+    def commit_task(self, claim: TaskClaim, asset: AssetRecord,
+                    stored: list[StoredFinding] | None,
+                    events: list[tuple[str, dict[str, Any]]] | None = None,
+                    looked_for: set[str] | None = None,
+                    outcome: dict[str, Any] | None = None, *, done: bool = True) -> dict[str, Any]:
+        """One read task's outcome and the task done, in one transaction fenced on the claim and
+        the run's lease (record_asset's writes): a replaced or duplicate worker writes nothing.
+        outcome (what became of the object) is kept with the task, with how many findings were
+        new (added to any "new" it already counts), for the run's summary. done=False: one part
+        of a table read in parts (gap T115), written under the claim; the task stays claimed."""
+        self.require_ledger()
+        with self.engine.begin() as conn:
+            self._fence_task(conn, claim)
+            result = self._record_asset(conn, claim.lease, asset, stored, events, looked_for)
+            if done:
+                kept = None
+                if outcome is not None:  # gap T122: with the new findings' labels, for alerts
+                    by_label = dict(outcome.get("new_by", {}))
+                    for label, n in new_by_label(stored, result["new_keys"]).items():
+                        by_label[label] = by_label.get(label, 0) + n
+                    kept = {**outcome, "new": outcome.get("new", 0) + len(result["new_keys"]),
+                            "new_by": by_label, "asset_id": result["asset_id"]}
+                conn.execute(tasks.update().where(tasks.c.id == claim.task_id).values(
+                    status="done", finished_ms=self.clock(), claimed_by=None, outcome=kept))
+        return result
+
+    def finish_task(self, claim: TaskClaim, outcome: dict[str, Any] | None = None) -> None:
+        """A task with nothing of its own to write (a discovery) done, fenced as a commit;
+        outcome: what it did, for the run's end (gap T126: the change checkpoint)."""
+        self.require_ledger()
+        with self.engine.begin() as conn:
+            self._fence_task(conn, claim)
+            conn.execute(tasks.update().where(tasks.c.id == claim.task_id).values(
+                status="done", finished_ms=self.clock(), claimed_by=None, outcome=outcome))
+
+    def fail_task(self, claim: TaskClaim, code: str, retry_after_ms: int | None = None) -> None:
+        """A task that could not be done: ready again after retry_after_ms (a throttled source),
+        or failed with its code (counted against the run, never as nothing found)."""
+        self.require_ledger()
+        now = self.clock()
+        with self.engine.begin() as conn:
+            self._fence_task(conn, claim)
+            values: dict[str, Any] = (
+                {"status": "ready", "not_before_ms": now + retry_after_ms, "claimed_by": None,
+                 "heartbeat_ms": None, "error_code": code}
+                if retry_after_ms is not None else
+                {"status": "failed", "finished_ms": now, "claimed_by": None, "error_code": code})
+            conn.execute(tasks.update().where(tasks.c.id == claim.task_id).values(**values))
+
+    def defer_task(self, claim: TaskClaim, code: str, until_ms: int) -> None:
+        """gap T117: a task whose provider asked to be left alone: ready again at until_ms, holding
+        no worker meanwhile. A deferral is not an attempt: it is counted apart."""
+        self.require_ledger()
+        with self.engine.begin() as conn:
+            self._fence_task(conn, claim)
+            conn.execute(tasks.update().where(tasks.c.id == claim.task_id).values(
+                status="ready", not_before_ms=until_ms, claimed_by=None, heartbeat_ms=None,
+                error_code=code, attempts=tasks.c.attempts - 1,
+                deferrals=tasks.c.deferrals + 1))
+
+    # --- provider budgets (gap T117) -----------------------------------------------------------
+    def _budget_row(self, conn: sa.Connection, scope: str) -> None:
+        insert: Any
+        if self.engine.dialect.name == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert
+        else:
+            from sqlalchemy.dialects.sqlite import insert
+        conn.execute(insert(provider_budgets).values(
+            scope=scope, blocked_until_ms=0, window_ms=0, window_count=0).on_conflict_do_nothing())
+
+    def scope_blocked_until(self, scope: str) -> int:
+        """Until when (epoch ms) a provider scope asked to be left alone; 0 if it did not."""
+        with self._read() as conn:
+            value = conn.execute(sa.select(provider_budgets.c.blocked_until_ms)
+                                 .where(provider_budgets.c.scope == scope)).scalar()
+        return int(value or 0)
+
+    def block_scope(self, scope: str, until_ms: int) -> None:
+        """A provider scope's Retry-After, for every worker; a later time already set stays."""
+        with self.engine.begin() as conn:
+            self._budget_row(conn, scope)
+            conn.execute(provider_budgets.update().where(provider_budgets.c.scope == scope)
+                         .where(provider_budgets.c.blocked_until_ms < until_ms)
+                         .values(blocked_until_ms=until_ms))
+
+    def take_request(self, scope: str, per_minute: int) -> int:
+        """One request of a scope's per-minute allowance, shared by every worker: 0 when taken,
+        else the ms until the next minute's allowance. Each step is one conditional UPDATE, so
+        two workers never both take the last request."""
+        now = self.clock()
+        window = now - now % 60_000
+        with self.engine.begin() as conn:
+            self._budget_row(conn, scope)
+            here = provider_budgets.c.scope == scope
+            if conn.execute(provider_budgets.update().where(here)
+                            .where(provider_budgets.c.window_ms < window)
+                            .values(window_ms=window, window_count=1)).rowcount:
+                return 0
+            if conn.execute(provider_budgets.update().where(here)
+                            .where(provider_budgets.c.window_ms == window)
+                            .where(provider_budgets.c.window_count < per_minute)
+                            .values(window_count=provider_budgets.c.window_count + 1)).rowcount:
+                return 0
+        return window + 60_000 - now
+
+    def keep_waiting_runs(self, older_than_ms: int) -> int:
+        """gap T127: the lease of a running ledger run with a task waiting on its provider (ready,
+        its time still to come) renewed, so a run whose every task waits holds its source as a run
+        being read does. Only a live worker's loop calls it: a run whose workers all stopped goes
+        stale as before. A lease beaten within older_than_ms is left alone. Returns how many."""
+        self.require_ledger()
+        now = self.clock()
+        waiting = (sa.exists().where(tasks.c.run_id == runs.c.id)
+                   .where(tasks.c.status == "ready").where(tasks.c.not_before_ms > now))
+        kept = 0
+        with self.engine.begin() as conn:
+            rows = conn.execute(
+                sa.select(runs.c.id, runs.c.source_id, runs.c.lease_generation)
+                .join(leases, leases.c.holder_run_id == runs.c.id)
+                .where(runs.c.status == "running").where(waiting)
+                .where(leases.c.heartbeat_ms < now - older_than_ms)).all()
+            for row in rows:
+                kept += conn.execute(
+                    leases.update().where(leases.c.source_id == row.source_id)
+                    .where(leases.c.holder_run_id == row.id)
+                    .where(leases.c.generation == row.lease_generation)
+                    .values(heartbeat_ms=now)).rowcount
+        return kept
+
+    def sweep_tasks(self, stale_after_ms: int, max_attempts: int = 3) -> dict[str, int]:
+        """Claims whose worker stopped beating: ready again for another, or dead (counted as
+        failed, code task_attempts_exhausted) after max_attempts. Returns the counts."""
+        self.require_ledger()
+        now = self.clock()
+        out = {"ready": 0, "dead": 0}
+        with self.engine.begin() as conn:
+            rows = conn.execute(
+                sa.select(tasks.c.id, tasks.c.attempts).where(tasks.c.status == "claimed")
+                .where(tasks.c.heartbeat_ms < now - stale_after_ms)
+                .with_for_update(skip_locked=True)).all()
+            for row in rows:
+                dead = row.attempts >= max_attempts
+                conn.execute(tasks.update().where(tasks.c.id == row.id).values(
+                    status="dead" if dead else "ready", claimed_by=None, heartbeat_ms=None,
+                    finished_ms=now if dead else None,
+                    error_code="task_attempts_exhausted" if dead else "task_worker_lost"))
+                out["dead" if dead else "ready"] += 1
+        return out
+
+    def fail_ledger_run(self, claim: TaskClaim, code: str) -> None:
+        """A discovery that failed (the source could not be listed): the task failed and the run
+        with it, as run_job fails a run whose listing fails. Objects already read keep their
+        results, the others their earlier state; nothing is taken to be gone."""
+        self.require_ledger()
+        now = self.clock()
+        with self.engine.begin() as conn:
+            self._fence_task(conn, claim)
+            conn.execute(tasks.update().where(tasks.c.id == claim.task_id).values(
+                status="failed", finished_ms=now, claimed_by=None, error_code=code))
+            self._close_ledger_run(conn, claim.lease, "failed", {"error": code}, code,
+                                   [("run_failed", {"run_id": claim.run_id, "error": code})])
+
+    def _close_ledger_run(self, conn: sa.Connection, lease: Lease, status: str,
+                          summary: dict[str, Any], error_code: str | None,
+                          events: list[tuple[str, dict[str, Any]]] | None = None) -> None:
+        conn.execute(runs.update().where(runs.c.id == lease.run_id).values(
+            status=status, finished_ms=self.clock(), summary=summary, error_code=error_code))
+        self._keep_summaries(conn, [lease.source_id])  # gap T131: the run's end
+        for kind, payload in events or []:  # gap T122: in the run's last transaction, as finish_run
+            self._enqueue(conn, lease.run_id, kind, payload)
+        conn.execute(run_credentials.delete().where(run_credentials.c.run_id == lease.run_id))
+        conn.execute(leases.update().where(leases.c.source_id == lease.source_id)
+                     .where(leases.c.generation == lease.generation)
+                     .values(holder_run_id=None, heartbeat_ms=None))
+
+    # --- gap T117 S9c: change feeds -----------------------------------------------
+    def change_checkpoint(self, source_id: str) -> dict[str, Any] | None:
+        """The source's change checkpoint (a connector's state for reading changes), or None."""
+        with self._read() as conn:
+            state = conn.execute(sa.select(change_checkpoints.c.state)
+                                 .where(change_checkpoints.c.source_id == source_id)).scalar()
+        return dict(state) if state is not None else None
+
+    def save_change_checkpoint(self, lease: Lease, state: dict[str, Any]) -> None:
+        """The run's new checkpoint, fenced on its lease: a replaced run moves nothing."""
+        with self.engine.begin() as conn:
+            self._fence(conn, lease)
+            self._keep_checkpoint(conn, lease, state)
+
+    def _keep_checkpoint(self, conn: Any, lease: Lease, state: dict[str, Any]) -> None:
+        values = {"state": state, "run_id": lease.run_id, "updated_ms": self.clock()}
+        moved = conn.execute(change_checkpoints.update()
+                             .where(change_checkpoints.c.source_id == lease.source_id)
+                             .values(**values)).rowcount
+        if not moved:
+            conn.execute(change_checkpoints.insert().values(source_id=lease.source_id, **values))
+
+    def drop_change_checkpoint(self, lease: Lease) -> None:
+        """No more changes from this checkpoint (it expired): changes runs wait for a full run."""
+        with self.engine.begin() as conn:
+            self._fence(conn, lease)
+            conn.execute(change_checkpoints.delete()
+                         .where(change_checkpoints.c.source_id == lease.source_id))
+
+    def asset_metadata_of(self, source_id: str) -> list[tuple[str, str, dict[str, Any]]]:
+        """(asset id, masked locator, metadata) of the source's assets still counted as listed,
+        for matching a change feed's ids to assets."""
+        with self._read() as conn:
+            rows = conn.execute(sa.select(assets.c.id, assets.c.locator, assets.c.asset_metadata)
+                                .where(assets.c.source_id == source_id)
+                                .where(assets.c.removed_run_id.is_(None))).all()
+        return [(str(r.id), str(r.locator), dict(r.asset_metadata or {})) for r in rows]
+
+    def remove_assets(self, lease: Lease, asset_ids: list[str]) -> int:
+        """Assets a change feed reported deleted or moved out of the scanned folder: no longer
+        listed from this run on (the user's choice: gone at once). Their findings stay as the
+        last read found them, reported asset_not_listed."""
+        if not asset_ids:
+            return 0
+        with self.engine.begin() as conn:
+            self._fence(conn, lease)
+            return int(conn.execute(
+                assets.update().where(assets.c.source_id == lease.source_id)
+                .where(assets.c.id.in_(asset_ids)).where(assets.c.removed_run_id.is_(None))
+                .values(removed_run_id=lease.run_id)).rowcount)
+
+    def run_credential(self, identity: str) -> Any:
+        """gap T117 S9b: a ledger run's shared credential row as it is now (no lock), or None."""
+        self.require_ledger()
+        with self._read() as conn:
+            return conn.execute(sa.select(run_credentials)
+                                .where(run_credentials.c.identity == identity)).one_or_none()
+
+    @contextlib.contextmanager
+    def locked_run_credential(self, identity: str, run_id: str) -> Iterator["CredentialHold"]:
+        """gap T117 S9b: the run's shared credential row, locked (FOR UPDATE) until the block
+        ends, so one worker at a time refreshes it; what the block puts in hold.new is written
+        as the next version when it ends. An error inside writes nothing."""
+        self.require_ledger()
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        with self.engine.begin() as conn:
+            conn.execute(pg_insert(run_credentials).values(
+                identity=identity, run_id=run_id, version=0, access_sealed=None,
+                access_expires_ms=0, refresh_sealed=None, updated_ms=self.clock())
+                .on_conflict_do_nothing())
+            row = conn.execute(sa.select(run_credentials)
+                               .where(run_credentials.c.identity == identity)
+                               .with_for_update()).one()
+            hold = CredentialHold(row)
+            yield hold
+            if hold.new is not None:
+                access, expires_ms, refresh = hold.new
+                conn.execute(run_credentials.update()
+                             .where(run_credentials.c.identity == identity).values(
+                                 version=row.version + 1, access_sealed=access,
+                                 access_expires_ms=expires_ms, refresh_sealed=refresh,
+                                 updated_ms=self.clock()))
+
+    def finish_ledger_runs(self, compose: Callable[..., list[tuple[str, dict[str, Any]]]]
+                           | None = None) -> list[str]:
+        """Running ledger runs with no task left ready or claimed, finished (each by one caller):
+        failed when the discovery failed or died; else partial when an object failed or a task
+        failed or died, completed otherwise. The summary counts objects as run_job's does.
+
+        gap T118 (infra R7): a run with a Pause or Stop asked for settles once no task of it is
+        claimed (the claims in hand end at their object; none is given out meanwhile). Pause:
+        the run is paused, its tasks stay in the ledger and its lease and shared credential are
+        kept for a Resume. Stop: its tasks not yet done are cancelled and the run ends stopped,
+        with the objects read so far counted; nothing unread is taken to be gone.
+
+        gap T122: compose(job_snapshot, versions, run_id, status, summary, tasks) gives a
+        completed or partial run's alert events, enqueued in the transaction that ends it; a run
+        whose discovery failed enqueues run_failed, as run_job does."""
+        self.require_ledger()
+        open_task = (sa.exists().where(tasks.c.run_id == runs.c.id)
+                     .where(tasks.c.status.in_(("ready", "claimed"))))
+        claimed_task = (sa.exists().where(tasks.c.run_id == runs.c.id)
+                        .where(tasks.c.status == "claimed"))
+        finished = []
+        with self.engine.begin() as conn:
+            rows = conn.execute(
+                sa.select(runs.c.id, runs.c.source_id, runs.c.lease_generation, runs.c.versions,
+                          runs.c.control, runs.c.job_snapshot)
+                .where(runs.c.status == "running")
+                .where(sa.exists().where(tasks.c.run_id == runs.c.id))
+                .where(sa.or_(~open_task, sa.and_(runs.c.control.isnot(None), ~claimed_task)))
+                .with_for_update(of=runs, skip_locked=True)).all()
+            for row in rows:
+                lease = Lease(row.source_id, row.id, int(row.lease_generation))
+                try:
+                    self._fence(conn, lease)
+                except LeaseLost:
+                    continue  # another run took the source; that run's start marked this one
+                if row.control == "pause":
+                    conn.execute(runs.update().where(runs.c.id == row.id)
+                                 .values(status="paused"))
+                    self._keep_summaries(conn, [row.source_id])  # gap T131: what it read
+                    finished.append(row.id)
+                    continue
+                if row.control == "stop":
+                    conn.execute(tasks.update().where(tasks.c.run_id == row.id)
+                                 .where(tasks.c.status == "ready")
+                                 .values(status="cancelled", finished_ms=self.clock(),
+                                         error_code="run_stopped"))
+                found = conn.execute(sa.select(tasks.c.kind, tasks.c.status, tasks.c.error_code,
+                                               tasks.c.outcome, tasks.c.locator)
+                                     .where(tasks.c.run_id == row.id)
+                                     .order_by(tasks.c.created_ms, tasks.c.id)).all()
+                discovery = [t for t in found if t.kind == "discover"]
+                if row.control != "stop" and any(t.status != "done" for t in discovery):
+                    code = next(t.error_code for t in discovery if t.status != "done")
+                    self._close_ledger_run(conn, lease, "failed", {"error": code}, code,
+                                           [("run_failed", {"run_id": row.id, "error": code})])
+                    finished.append(row.id)
+                    continue
+                summary = _ledger_summary(found, row.versions)
+                status = "stopped" if row.control == "stop" else \
+                    "partial" if summary["failures"] else "completed"
+                events = compose(row.job_snapshot, row.versions, row.id, status, summary, found) \
+                    if compose is not None and status != "stopped" else []
+                checkpoint = next((t.outcome["checkpoint"] for t in discovery
+                                   if t.outcome and "checkpoint" in t.outcome), None)
+                if checkpoint is not None and status != "stopped":  # gap T126, as run_job
+                    self._keep_checkpoint(conn, lease, checkpoint)
+                self._close_ledger_run(conn, lease, status, summary, None, events)
+                finished.append(row.id)
+        return finished
+
+    def ledger_progress(self, run_id: str) -> None:
+        """A ledger run's progress for the Scans page: objects listed (once its discovery is
+        done) and objects ended. Only while it runs."""
+        self.require_ledger()
+        with self.engine.begin() as conn:
+            found = {(str(r.kind), str(r.status)): int(r.n) for r in conn.execute(
+                sa.select(tasks.c.kind, tasks.c.status, sa.func.count().label("n"))
+                .where(tasks.c.run_id == run_id).group_by(tasks.c.kind, tasks.c.status)).all()}
+            listed = sum(n for (kind, _), n in found.items() if kind == "read")
+            ended = sum(n for (kind, status), n in found.items()
+                        if kind == "read" and status in ("done", "failed", "dead"))
+            discovered = found.get(("discover", "done"), 0) > 0
+            conn.execute(runs.update().where(runs.c.id == run_id)
+                         .where(runs.c.status == "running")
+                         .values(assets_total=listed if discovered else None, assets_done=ended))
+
+    def run_job_state(self, run_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        """The job and versions a run started with (a ledger worker reads it as they say)."""
+        with self._read() as conn:
+            row = conn.execute(sa.select(runs.c.job_snapshot, runs.c.versions)
+                               .where(runs.c.id == run_id)).one()
+        return dict(row.job_snapshot), dict(row.versions)
+
+    def task_counts(self, run_id: str) -> dict[str, int]:
+        """A run's tasks by status (every status, zero included)."""
+        self.require_ledger()
+        with self._read() as conn:
+            found: dict[str, int] = {str(row[0]): int(row[1]) for row in conn.execute(
+                sa.select(tasks.c.status, sa.func.count()).where(tasks.c.run_id == run_id)
+                .group_by(tasks.c.status)).all()}
+        return {status: int(found.get(status, 0)) for status in TASK_STATUSES}
+
+    def run_progress(self, lease: Lease, total: int | None, done: int, found: int) -> None:
+        """How far a run has got: files listed (None while the listing goes on, gap T113), files
+        read, findings those held. Fenced, so a superseded run writes nothing."""
         with self.engine.begin() as conn:
             self._fence(conn, lease)
             conn.execute(runs.update().where(runs.c.id == lease.run_id).values(
@@ -1111,7 +1730,8 @@ class Store:
         now = self.clock()
         with self.engine.begin() as conn:
             row = conn.execute(sa.select(runs.c.status, runs.c.control, runs.c.started_by,
-                                         runs.c.source_id, sources.c.name, runs.c.summary)
+                                         runs.c.source_id, sources.c.name, runs.c.summary,
+                                         runs.c.versions, runs.c.lease_generation)
                                .join(sources, runs.c.source_id == sources.c.id)
                                .where(runs.c.id == run_id)).one_or_none()
             if row is None:
@@ -1134,6 +1754,8 @@ class Store:
                                  .where(runs.c.status == "running")
                                  .values(status="stopped", control="stop", control_by=actor,
                                          control_ms=now, finished_ms=now))
+                    self._cancel_ledger_tasks(conn, run_id, row.source_id, now)
+                    self._keep_summaries(conn, [row.source_id])  # gap T131: the run's end
                     return "stopped"
             if row.status == "running" and action in ("pause", "stop"):
                 if row.control == "pause" and action == "stop":  # web W92: Stop overrides a pause
@@ -1151,7 +1773,23 @@ class Store:
             if row.status == "paused" and action == "stop":
                 conn.execute(runs.update().where(runs.c.id == run_id).where(runs.c.status == "paused")
                              .values(status="stopped", control="stop", control_by=actor, control_ms=now))
+                self._cancel_ledger_tasks(conn, run_id, row.source_id, now)
+                self._keep_summaries(conn, [row.source_id])  # gap T131: the run's end
                 return "stopped"
+            if row.status == "paused" and action == "resume" and "ledger" in (row.versions or {}):
+                # gap T118: a paused ledger run goes on as the same run, its tasks still queued,
+                # if it still holds its source (a later run may have taken the lease meanwhile)
+                held = conn.execute(leases.update()
+                                    .where(leases.c.source_id == row.source_id)
+                                    .where(leases.c.generation == row.lease_generation)
+                                    .where(leases.c.holder_run_id == run_id)
+                                    .values(heartbeat_ms=now)).rowcount
+                if held != 1:
+                    raise ValueError("run_not_resumable")
+                conn.execute(runs.update().where(runs.c.id == run_id).where(runs.c.status == "paused")
+                             .values(status="running", control=None, control_by=actor,
+                                     control_ms=now))
+                return "resumed"
             if row.status == "paused" and action == "resume":
                 kind = conn.execute(sa.select(folder_sources.c.kind)
                                     .where(folder_sources.c.name == row.name)).scalar()
@@ -1167,6 +1805,21 @@ class Store:
                                      control_ms=now))
                 return "resumed"
             raise ValueError("run_not_controllable")
+
+    @staticmethod
+    def _cancel_ledger_tasks(conn: sa.Connection, run_id: str, source_id: str, now: int) -> None:
+        """gap T118: a stopped ledger run's tasks not yet done cancelled, its shared credential
+        removed and its lease let go if it still holds it. Nothing for a run without tasks."""
+        cancelled = conn.execute(tasks.update().where(tasks.c.run_id == run_id)
+                                 .where(tasks.c.status.in_(("ready", "claimed")))
+                                 .values(status="cancelled", finished_ms=now, claimed_by=None,
+                                         error_code="run_stopped")).rowcount
+        if not cancelled:
+            return
+        conn.execute(run_credentials.delete().where(run_credentials.c.run_id == run_id))
+        conn.execute(leases.update().where(leases.c.source_id == source_id)
+                     .where(leases.c.holder_run_id == run_id)
+                     .values(holder_run_id=None, heartbeat_ms=None))
 
     def request_after_uploads(self, name: str, started_by: str | None,
                               options: dict[str, Any] | None = None) -> bool:
@@ -1265,33 +1918,40 @@ class Store:
         another type that the asset's last read held is carried forward, never taken as gone.
         Returns {"asset_id", "new_finding_ids", "new_keys"}; new_keys holds the
         (structural_path, entity, digest) of each newly inserted finding."""
-        now_run = lease.run_id
         with self.engine.begin() as conn:
             self._fence(conn, lease)
-            held_run = None
-            if stored is not None and looked_for is not None:
-                held_run = conn.execute(
-                    sa.select(assets.c.id, assets.c.last_scanned_run_id)
-                    .where(assets.c.source_id == lease.source_id)
-                    .where(assets.c.locator == asset.locator)).first()
-            asset_id = self._upsert_asset(conn, lease, asset, scanned=stored is not None)
-            if held_run is not None and held_run.last_scanned_run_id is not None:
-                conn.execute(findings.update()
-                             .where(findings.c.asset_id == held_run.id)
-                             .where(findings.c.last_seen_run_id == held_run.last_scanned_run_id)
-                             .where(findings.c.entity.notin_(sorted(looked_for or ())))
-                             .values(last_seen_run_id=now_run))
+            return self._record_asset(conn, lease, asset, stored, events, looked_for)
 
-            # The batched path, as uploads use it: one row per value with the highest score
-            # of its occurrences (gap T48), and validation refreshed on every read.
-            inserted: set[tuple[Any, ...]] = set()
-            ids = self._upsert_findings(conn, asset_id, list(stored or []), now_run, inserted)
-            new_ids = [ids[key] for key in sorted(inserted)]
-            new_keys = {(path, entity, digest) for path, entity, _version, digest in inserted}
+    def _record_asset(self, conn: sa.Connection, lease: Lease, asset: AssetRecord,
+                      stored: list[StoredFinding] | None,
+                      events: list[tuple[str, dict[str, Any]]] | None,
+                      looked_for: set[str] | None) -> dict[str, Any]:
+        """record_asset's writes, in the caller's fenced transaction (gap T114: a task commit)."""
+        now_run = lease.run_id
+        held_run = None
+        if stored is not None and looked_for is not None:
+            held_run = conn.execute(
+                sa.select(assets.c.id, assets.c.last_scanned_run_id)
+                .where(assets.c.source_id == lease.source_id)
+                .where(assets.c.locator == asset.locator)).first()
+        asset_id = self._upsert_asset(conn, lease, asset, scanned=stored is not None)
+        if held_run is not None and held_run.last_scanned_run_id is not None:
+            conn.execute(findings.update()
+                         .where(findings.c.asset_id == held_run.id)
+                         .where(findings.c.last_seen_run_id == held_run.last_scanned_run_id)
+                         .where(findings.c.entity.notin_(sorted(looked_for or ())))
+                         .values(last_seen_run_id=now_run))
 
-            for kind, payload in events or []:
-                self._enqueue(conn, now_run, kind, payload)
-            return {"asset_id": asset_id, "new_finding_ids": new_ids, "new_keys": new_keys}
+        # The batched path, as uploads use it: one row per value with the highest score
+        # of its occurrences (gap T48), and validation refreshed on every read.
+        inserted: set[tuple[Any, ...]] = set()
+        ids = self._upsert_findings(conn, asset_id, list(stored or []), now_run, inserted)
+        new_ids = [ids[key] for key in sorted(inserted)]
+        new_keys = {(path, entity, digest) for path, entity, _version, digest in inserted}
+
+        for kind, payload in events or []:
+            self._enqueue(conn, now_run, kind, payload)
+        return {"asset_id": asset_id, "new_finding_ids": new_ids, "new_keys": new_keys}
 
     def _upsert_asset(self, conn: sa.Connection, lease: Lease, asset: AssetRecord, scanned: bool) -> str:
         existing = conn.execute(
@@ -1301,7 +1961,7 @@ class Store:
         values = dict(
             asset_digest=asset.asset_digest, scan_config_hash=asset.scan_config_hash,
             coverage=asset.coverage, tier=asset.tier, asset_metadata=asset.metadata,
-            last_seen_run_id=lease.run_id,
+            last_seen_run_id=lease.run_id, removed_run_id=None,
         )
         if scanned:
             values["last_scanned_run_id"] = lease.run_id
@@ -1363,9 +2023,10 @@ class Store:
                          run_id: str,
                          inserted: set[tuple[Any, ...]] | None = None) -> dict[tuple[Any, ...], str]:
         """_upsert_finding for a whole batch: one row per distinct value (detectors
-        merged), existing rows read with one IN query per 500 digests, then one
-        bulk UPDATE and one bulk INSERT. A value only stored under a retired key
-        (rare: after key rotation) takes the per-item path. Returns finding ids
+        merged), existing rows read with one IN query per 500 digests, then bulk
+        UPDATEs and INSERTs of at most FINDINGS_BATCH rows each (gap T119). A value
+        only stored under a retired key (rare: after key rotation) takes the
+        per-item path. Returns finding ids
         by _finding_key; `inserted` collects the keys of rows created here.
         A row's validation is refreshed on every read: a settled outcome of any
         occurrence wins over "needs review", so a rule change (RESOLUTION_VERSION)
@@ -1390,13 +2051,21 @@ class Store:
             for row in conn.execute(
                 sa.select(findings.c.id, findings.c.structural_path, findings.c.entity,
                           findings.c.normalization_version, findings.c.value_digest,
-                          findings.c.detectors)
+                          findings.c.detectors, findings.c.last_seen_run_id,
+                          findings.c.score, findings.c.validation)
                 .where(findings.c.asset_id == asset_id)
                 .where(findings.c.value_digest.in_(digests[start:start + 500]))
             ).all():
                 key = (row.structural_path, row.entity, row.normalization_version,
                        row.value_digest)
                 existing[key] = (row.id, row.detectors)
+                if row.last_seen_run_id == run_id and key in distinct:
+                    # gap T115: seen in an earlier part of this read: one value, as one read
+                    # would hold it (the highest score, a settled validation over review)
+                    if row.score is not None:
+                        scores[key] = max(scores.get(key) or 0.0, row.score)
+                    if _settled(row.validation) and not _settled(validations[key]):
+                        validations[key] = row.validation
 
         ids, updates, inserts = {}, [], []
         for key, (item, detectors) in distinct.items():
@@ -1426,17 +2095,18 @@ class Store:
                     first_seen_run_id=run_id, last_seen_run_id=run_id, score=scores.get(key)))
                 if inserted is not None:
                     inserted.add(key)
-        if updates:
-            conn.execute(findings.update().where(findings.c.id == sa.bindparam("b_id"))
-                         .values(value_digest=sa.bindparam("value_digest"),
-                                 key_id=sa.bindparam("key_id"),
-                                 detectors=sa.bindparam("detectors"),
-                                 internal_label=sa.bindparam("internal_label"),
-                                 last_seen_run_id=sa.bindparam("last_seen_run_id"),
-                                 score=sa.bindparam("score"),
-                                 validation=sa.bindparam("validation")), updates)
-        if inserts:
-            conn.execute(findings.insert(), inserts)
+        refresh = (findings.update().where(findings.c.id == sa.bindparam("b_id"))
+                   .values(value_digest=sa.bindparam("value_digest"),
+                           key_id=sa.bindparam("key_id"),
+                           detectors=sa.bindparam("detectors"),
+                           internal_label=sa.bindparam("internal_label"),
+                           last_seen_run_id=sa.bindparam("last_seen_run_id"),
+                           score=sa.bindparam("score"),
+                           validation=sa.bindparam("validation")))
+        for start in range(0, len(updates), FINDINGS_BATCH):  # gap T119
+            conn.execute(refresh, updates[start:start + FINDINGS_BATCH])
+        for start in range(0, len(inserts), FINDINGS_BATCH):
+            conn.execute(findings.insert(), inserts[start:start + FINDINGS_BATCH])
         return ids
 
     def findings_for_source(self, source_id: str) -> list[Any]:
@@ -1474,6 +2144,23 @@ class Store:
                 .where(runs.c.status.notin_(CHANGES_STATUSES))
                 # Also a changes run that failed, was skipped or was superseded.
                 .where(sa.or_(runs.c.kind.is_(None), runs.c.kind != "changes"))
+            ).scalar_one()
+
+    def source_busy(self, source_id: str, stale_after_ms: int) -> bool:
+        """gap T129: a live run holds the source (its lease beaten within stale_after_ms): a plain
+        run of another process, or a ledger run its workers are reading."""
+        with self._read() as conn:
+            row = conn.execute(sa.select(leases.c.holder_run_id, leases.c.heartbeat_ms)
+                               .where(leases.c.source_id == source_id)).first()
+        return (row is not None and row.holder_run_id is not None and row.heartbeat_ms is not None
+                and self.clock() - row.heartbeat_ms <= stale_after_ms)
+
+    def last_changes_started_ms(self, source_id: str) -> int | None:
+        """gap T117 S9c: start time of the source's latest changes run (any status)."""
+        with self._read() as conn:
+            return conn.execute(
+                sa.select(sa.func.max(runs.c.started_ms)).where(runs.c.source_id == source_id)
+                .where(sa.or_(runs.c.kind == "changes", runs.c.status.in_(CHANGES_STATUSES)))
             ).scalar_one()
 
     def asset_entities(self, asset_id: str) -> set[str]:
@@ -1550,8 +2237,8 @@ class Store:
 
     def unlisted_asset_ids(self, source_id: str) -> set[str]:
         """Assets the source did not list in its latest run that listed assets
-        (completed or partial). A failed run lists nothing, so an unreachable
-        source never makes its assets look gone."""
+        (completed or partial), and those a change feed reported gone since (gap T117 S9c).
+        A failed run lists nothing, so an unreachable source never makes its assets look gone."""
         listing = ("completed", "partial")
         seen = runs.alias("seen")
         with self._read() as conn:
@@ -1559,9 +2246,12 @@ class Store:
                 sa.select(sa.func.max(runs.c.started_ms))
                 .where(runs.c.source_id == source_id).where(runs.c.status.in_(listing))
             ).scalar_one()
+            removed: set[str] = set(conn.execute(  # gap T117 S9c: a change feed said it is gone
+                sa.select(assets.c.id).where(assets.c.source_id == source_id)
+                .where(assets.c.removed_run_id.is_not(None))).scalars())
             if latest is None:
-                return set()
-            return set(conn.execute(
+                return removed
+            return removed | set(conn.execute(
                 sa.select(assets.c.id)
                 .join(seen, seen.c.id == assets.c.last_seen_run_id)
                 .where(assets.c.source_id == source_id)
@@ -1569,54 +2259,99 @@ class Store:
             ).scalars())
 
     # web W26 (PRD V4): the Overview's figures for scheduled sources
-    def scheduled_sources(self) -> list[dict[str, Any]]:
-        """Every source a scan job owns (not an upload's), with its latest run (status,
-        error code, times), how many assets it has read, and the values its latest read
-        found per data type and tier, without suppressed ones and without assets the
-        latest listing no longer names. Counts only: values per location (web K15).
-        web W129: first_seen, the same values by when the read that first found them ended."""
+    def _count_sources(self, conn: sa.Connection, ids: list[str]) -> dict[str, dict[str, Any]]:
+        """Each source's figures, counted from its findings: how many assets it has read, the
+        values its latest read found per data type and tier, without suppressed ones and without
+        assets the latest listing no longer names (web K15: values per location), and the same
+        values by when the read that first found them ended (web W129)."""
         listing = ("completed", "partial")
         seen = runs.alias("seen")
         listed = runs.alias("listed")
         latest_listing = (sa.select(sa.func.max(listed.c.started_ms))
                           .where(listed.c.source_id == assets.c.source_id)
                           .where(listed.c.status.in_(listing)).scalar_subquery())
+        scanned_rows: Any = conn.execute(
+            sa.select(assets.c.source_id, sa.func.count())
+            .where(assets.c.source_id.in_(ids))
+            .where(assets.c.last_scanned_run_id.is_not(None))
+            .group_by(assets.c.source_id)).all()
+        counts: Any = conn.execute(
+            sa.select(assets.c.source_id, findings.c.entity, findings.c.internal_label,
+                      sa.func.count())
+            .join(assets, findings.c.asset_id == assets.c.id)
+            .join(seen, seen.c.id == assets.c.last_seen_run_id)
+            .where(assets.c.source_id.in_(ids))
+            .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
+            .where(sa.or_(latest_listing.is_(None), seen.c.started_ms >= latest_listing))
+            .where(assets.c.removed_run_id.is_(None))
+            .where(~sa.exists().where(suppressions.c.finding_id == findings.c.id))
+            .group_by(assets.c.source_id, findings.c.entity,
+                      findings.c.internal_label)).all()
+        first = runs.alias("first")
+        first_ms = sa.func.coalesce(first.c.finished_ms, first.c.started_ms)
+        firsts: Any = conn.execute(
+            sa.select(assets.c.source_id, first_ms, sa.func.count())
+            .join(assets, findings.c.asset_id == assets.c.id)
+            .join(seen, seen.c.id == assets.c.last_seen_run_id)
+            .join(first, first.c.id == findings.c.first_seen_run_id)
+            .where(assets.c.source_id.in_(ids))
+            .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
+            .where(sa.or_(latest_listing.is_(None), seen.c.started_ms >= latest_listing))
+            .where(assets.c.removed_run_id.is_(None))
+            .where(~sa.exists().where(suppressions.c.finding_id == findings.c.id))
+            .group_by(assets.c.source_id, first_ms)).all()
+        out: dict[str, dict[str, Any]] = {
+            i: {"assets_scanned": 0, "findings": [], "first_seen": []} for i in ids}
+        for source_id, count in scanned_rows:
+            out[str(source_id)]["assets_scanned"] = int(count)
+        for source_id, entity, tier, count in sorted(counts, key=lambda r: (r[0], r[1], r[2])):
+            out[str(source_id)]["findings"].append(
+                {"entity": entity, "tier": tier, "count": int(count)})
+        for source_id, ms, count in sorted(firsts, key=lambda r: (r[0], r[1])):
+            out[str(source_id)]["first_seen"].append({"ms": int(ms), "count": int(count)})
+        return out
+
+    def _keep_summaries(self, conn: sa.Connection, ids: list[str]) -> dict[str, dict[str, Any]]:
+        """gap T131: the sources' figures counted now and kept, in the caller's transaction (a
+        run's end, a reviewer's mark), so readers take one row per source."""
+        ids = sorted(set(ids))
+        if not ids:
+            return {}
+        counted = self._count_sources(conn, ids)
+        now = self.clock()
+        conn.execute(source_summaries.delete().where(source_summaries.c.source_id.in_(ids)))
+        conn.execute(source_summaries.insert(), [
+            {"source_id": i, "computed_ms": now, **counted[i]} for i in ids])
+        return counted
+
+    def _keep_summaries_of_findings(self, conn: sa.Connection, finding_ids: list[Any]) -> None:
+        """gap T131: a reviewer's mark on findings changes their sources' figures."""
+        if not finding_ids:
+            return
+        found: Any = conn.execute(
+            sa.select(assets.c.source_id).distinct()
+            .join(findings, findings.c.asset_id == assets.c.id)
+            .join(sources, sources.c.id == assets.c.source_id)
+            .where(findings.c.id.in_(finding_ids)).where(sources.c.kind != "upload")).scalars()
+        self._keep_summaries(conn, [str(r) for r in found])
+
+    def scheduled_sources(self) -> list[dict[str, Any]]:
+        """Every source a scan job owns (not an upload's), with its latest run (status,
+        error code, times), how many assets it has read, and the values its latest read
+        found per data type and tier, without suppressed ones and without assets the
+        latest listing no longer names. Counts only: values per location (web K15).
+        web W129: first_seen, the same values by when the read that first found them ended.
+        gap T131: the figures are those kept when the source's latest run ended or a reviewer's
+        mark last changed them (figures_ms); a run in progress changes them only when it ends.
+        A source with none kept yet is counted once and kept."""
         with self._read() as conn:
             rows = conn.execute(sa.select(sources).where(sources.c.kind != "upload")
                                 .order_by(sources.c.name)).all()
             ids = [r.id for r in rows]
             if not ids:
                 return []
-            scanned_rows: Any = conn.execute(
-                sa.select(assets.c.source_id, sa.func.count())
-                .where(assets.c.source_id.in_(ids))
-                .where(assets.c.last_scanned_run_id.is_not(None))
-                .group_by(assets.c.source_id)).all()
-            scanned = {str(k): int(v) for k, v in scanned_rows}
-            counts: Any = conn.execute(
-                sa.select(assets.c.source_id, findings.c.entity, findings.c.internal_label,
-                          sa.func.count())
-                .join(assets, findings.c.asset_id == assets.c.id)
-                .join(seen, seen.c.id == assets.c.last_seen_run_id)
-                .where(assets.c.source_id.in_(ids))
-                .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
-                .where(sa.or_(latest_listing.is_(None), seen.c.started_ms >= latest_listing))
-                .where(~sa.exists().where(suppressions.c.finding_id == findings.c.id))
-                .group_by(assets.c.source_id, findings.c.entity,
-                          findings.c.internal_label)).all()
-            # web W129 (08a's "+N this week"): the same values by when their first read ended
-            first = runs.alias("first")
-            first_ms = sa.func.coalesce(first.c.finished_ms, first.c.started_ms)
-            firsts: Any = conn.execute(
-                sa.select(assets.c.source_id, first_ms, sa.func.count())
-                .join(assets, findings.c.asset_id == assets.c.id)
-                .join(seen, seen.c.id == assets.c.last_seen_run_id)
-                .join(first, first.c.id == findings.c.first_seen_run_id)
-                .where(assets.c.source_id.in_(ids))
-                .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
-                .where(sa.or_(latest_listing.is_(None), seen.c.started_ms >= latest_listing))
-                .where(~sa.exists().where(suppressions.c.finding_id == findings.c.id))
-                .group_by(assets.c.source_id, first_ms)).all()
+            kept = {r.source_id: r for r in conn.execute(
+                sa.select(source_summaries).where(source_summaries.c.source_id.in_(ids)))}
             latest: dict[str, dict[str, Any] | None] = {}
             for source_id in ids:
                 run = conn.execute(
@@ -1636,63 +2371,132 @@ class Store:
                     "started_ms": run.started_ms, "finished_ms": run.finished_ms,
                     "kind": run.kind,
                     "schedule": {key: job.get(key) for key in SCHEDULE_FIELDS}}
-        by_source: dict[str, list[dict[str, Any]]] = {}
-        for source_id, entity, tier, count in counts:
-            by_source.setdefault(source_id, []).append(
-                {"entity": entity, "tier": tier, "count": int(count)})
-        first_seen: dict[str, list[dict[str, int]]] = {}
-        for source_id, ms, count in firsts:
-            first_seen.setdefault(source_id, []).append({"ms": int(ms), "count": int(count)})
+        figures: dict[str, dict[str, Any]] = {
+            i: {"assets_scanned": r.assets_scanned, "findings": r.findings,
+                "first_seen": r.first_seen, "figures_ms": r.computed_ms} for i, r in kept.items()}
+        missing = [i for i in ids if i not in kept]
+        if missing:  # gap T131: a store from before migration 0044, or a source never ended
+            now = self.clock()
+            with self.engine.begin() as conn:
+                for i, counted in self._keep_summaries(conn, missing).items():
+                    figures[i] = {**counted, "figures_ms": now}
         return [{"id": r.id, "name": r.name, "kind": r.kind, "created_ms": r.created_ms,
-                 "latest_run": latest[r.id], "assets_scanned": scanned.get(r.id, 0),
-                 "findings": by_source.get(r.id, []),
-                 "first_seen": first_seen.get(r.id, [])} for r in rows]
+                 "latest_run": latest[r.id], **figures[r.id]} for r in rows]
 
     # web W25: the Findings page's rows for scheduled sources
-    def source_findings(self) -> list[dict[str, Any]]:
-        """Every finding of a scheduled source that its latest read found (assets the latest
-        listing no longer names left out), with the source, the masked locator, when it was
-        first seen and any reviewer's Not Sensitive mark. Identity and counts only."""
+    @staticmethod
+    def _source_findings_of(*columns: Any, text: str = "",
+                            names: dict[str, str] | None = None) -> Any:
+        """The findings source_findings lists, as a select of `columns`: every finding of a
+        scheduled source that its latest read found (assets the latest listing no longer names
+        left out). text: lower-case words a row's source name, masked locator and data type name
+        (names, entity -> name) must hold, as the Findings page's search (gap T121)."""
         listing = ("completed", "partial")
-        seen, listed, first = runs.alias("seen"), runs.alias("listed"), runs.alias("first")
+        seen, listed = runs.alias("seen"), runs.alias("listed")
         latest_listing = (sa.select(sa.func.max(listed.c.started_ms))
                           .where(listed.c.source_id == assets.c.source_id)
                           .where(listed.c.status.in_(listing)).scalar_subquery())
+        query = (sa.select(*columns)
+                 .join(assets, findings.c.asset_id == assets.c.id)
+                 .join(sources, sources.c.id == assets.c.source_id)
+                 .join(seen, seen.c.id == assets.c.last_seen_run_id)
+                 .outerjoin(suppressions, suppressions.c.finding_id == findings.c.id)
+                 .where(sources.c.kind != "upload")
+                 .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
+                 .where(sa.or_(latest_listing.is_(None), seen.c.started_ms >= latest_listing))
+                 .where(assets.c.removed_run_id.is_(None)))
+        if text:
+            type_name = sa.case({e: n.lower() for e, n in (names or {}).items()},
+                                value=findings.c.entity, else_=sa.func.lower(findings.c.entity)) \
+                if names else sa.func.lower(findings.c.entity)
+            haystack = sa.func.lower(sources.c.name) + " " + sa.func.lower(assets.c.locator) \
+                + " " + type_name
+            escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            query = query.where(haystack.like(f"%{escaped}%", escape="\\"))
+        return query
+
+    def source_findings(self, *, text: str = "", names: dict[str, str] | None = None,
+                        entities: list[str] | None = None, source_id: str | None = None,
+                        suppressed: bool | None = None, finding_id: str | None = None,
+                        offset: int = 0, limit: int | None = None,
+                        after: str | None = None) -> list[dict[str, Any]]:
+        """The scheduled sources' findings (_source_findings_of), with the source, the masked
+        locator, when each was first seen and any reviewer's Not Sensitive mark, newest first.
+        Identity and counts only. gap T121 (infra R36, T10): filtered and paged here, so a page
+        reads one page of rows however many findings there are. after (gap T132, infra T10):
+        a finding's id; only the rows after it in this order, whatever the filters, so a deep page
+        costs what the first does and a row marked or found meanwhile shifts no page. An id
+        that is no longer a finding raises LookupError."""
+        first = runs.alias("first")
+        query = (self._source_findings_of(
+            findings.c.id, findings.c.entity, findings.c.score, findings.c.structural_path,
+            findings.c.validation, findings.c.detectors, assets.c.locator, assets.c.coverage,
+            sources.c.id.label("source_id"), sources.c.name.label("source_name"),
+            sources.c.kind.label("source_kind"), first.c.started_ms.label("first_seen_ms"),
+            suppressions.c.actor.label("suppressed_by"),
+            suppressions.c.reason.label("suppressed_reason"),
+            suppressions.c.created_ms.label("suppressed_ms"), text=text, names=names)
+            .join(first, first.c.id == findings.c.first_seen_run_id))
+        if entities is not None:
+            query = query.where(findings.c.entity.in_(entities))
+        if source_id is not None:
+            query = query.where(sources.c.id == source_id)
+        if suppressed is not None:
+            query = query.where(suppressions.c.finding_id.isnot(None) if suppressed
+                                else suppressions.c.finding_id.is_(None))
+        if finding_id is not None:
+            query = query.where(findings.c.id == finding_id)
+        query = query.order_by(first.c.started_ms.desc(), assets.c.locator,
+                               findings.c.structural_path, findings.c.entity, findings.c.id)
+        if offset:
+            query = query.offset(offset)
+        if limit is not None:
+            query = query.limit(limit)
         with self._read() as conn:
-            rows = conn.execute(
-                sa.select(findings.c.id, findings.c.entity, findings.c.score,
-                          findings.c.structural_path, findings.c.validation,
-                          findings.c.detectors, assets.c.locator, assets.c.coverage,
-                          sources.c.id.label("source_id"), sources.c.name.label("source_name"),
-                          sources.c.kind.label("source_kind"),
-                          first.c.started_ms.label("first_seen_ms"),
-                          suppressions.c.actor.label("suppressed_by"),
-                          suppressions.c.reason.label("suppressed_reason"),
-                          suppressions.c.created_ms.label("suppressed_ms"))
-                .join(assets, findings.c.asset_id == assets.c.id)
-                .join(sources, sources.c.id == assets.c.source_id)
-                .join(seen, seen.c.id == assets.c.last_seen_run_id)
-                .join(first, first.c.id == findings.c.first_seen_run_id)
-                .outerjoin(suppressions, suppressions.c.finding_id == findings.c.id)
-                .where(sources.c.kind != "upload")
-                .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
-                .where(sa.or_(latest_listing.is_(None), seen.c.started_ms >= latest_listing))
-                .order_by(first.c.started_ms.desc(), assets.c.locator, findings.c.structural_path,
-                          findings.c.entity)).all()
-        return [dict(r._mapping) for r in rows]
+            if after is not None:  # gap T132: keyset, (newest first, then the rest ascending)
+                mark = conn.execute(
+                    sa.select(first.c.started_ms, assets.c.locator, findings.c.structural_path,
+                              findings.c.entity, findings.c.id)
+                    .join(assets, findings.c.asset_id == assets.c.id)
+                    .join(first, first.c.id == findings.c.first_seen_run_id)
+                    .where(findings.c.id == after)).first()
+                if mark is None:
+                    raise LookupError("after_not_found")
+                rest = sa.tuple_(assets.c.locator, findings.c.structural_path, findings.c.entity,
+                                 findings.c.id)
+                query = query.where(sa.or_(
+                    first.c.started_ms < mark[0],
+                    sa.and_(first.c.started_ms == mark[0],
+                            rest > sa.tuple_(*(sa.literal(v) for v in mark[1:])))))
+            return [dict(r._mapping) for r in conn.execute(query).all()]
+
+    def source_finding_groups(self, *, text: str = "",
+                              names: dict[str, str] | None = None) -> list[dict[str, Any]]:
+        """gap T121: the same findings counted in the database by data type, source and Not
+        Sensitive mark, so the Findings page's counts never load the rows."""
+        suppressed = suppressions.c.finding_id.isnot(None)
+        query = (self._source_findings_of(
+            findings.c.entity, sources.c.id.label("source_id"), sources.c.name.label("source_name"),
+            suppressed.label("suppressed"), sa.func.count().label("count"), text=text, names=names)
+            .group_by(findings.c.entity, sources.c.id, sources.c.name, suppressed))
+        with self._read() as conn:
+            return [{**dict(r._mapping), "suppressed": bool(r.suppressed)}
+                    for r in conn.execute(query).all()]
 
     # --- web W62: the Data Inventory's reads ----------------------------------------
     @staticmethod
     def _listed_now() -> Any:
         """Assets the source's latest listing still names (as source_findings): seen in or
-        after its latest completed or partial run, or every asset before any such run."""
+        after its latest completed or partial run, or every asset before any such run; never one
+        a change feed reported gone since (gap T117 S9c)."""
         listed, seen = runs.alias("inv_listed"), runs.alias("inv_seen")
         latest_listing = (sa.select(sa.func.max(listed.c.started_ms))
                           .where(listed.c.source_id == assets.c.source_id)
                           .where(listed.c.status.in_(("completed", "partial"))).scalar_subquery())
         seen_ms = (sa.select(seen.c.started_ms).where(seen.c.id == assets.c.last_seen_run_id)
                    .scalar_subquery())
-        return sa.or_(latest_listing.is_(None), seen_ms >= latest_listing)
+        return sa.and_(sa.or_(latest_listing.is_(None), seen_ms >= latest_listing),
+                       assets.c.removed_run_id.is_(None))  # gap T117 S9c
 
     def inventory_finding_counts(self, source_id: str | None = None,
                                  by_asset: bool = False) -> list[dict[str, Any]]:
@@ -1835,27 +2639,52 @@ class Store:
         """A scan's current occurrences with their file, shape, score and the decision the
         given approval made for each (None when it doesn't cover it), as outcome_counts
         counts them. Positions and shapes only; never a value."""
+        return self.upload_occurrences_of({scan_id: approval_id}).get(scan_id, [])
+
+    def upload_occurrences_of(self, approvals_by_scan: dict[str, str | None],
+                              limit: int | None = None) -> dict[str, list[dict[str, Any]]]:
+        """web W135: upload_occurrences for many scans, by scan id, each scan's in file order
+        then place. limit: at most that many rows in all, taken in the order the scans are
+        given (the Findings page's cap), the last scan's cut where the cap falls."""
         kept = kept_because()
-        item = (approval_items.c.occurrence_id == occurrences.c.id) & (
-            approval_items.c.approval_id == approval_id)
+        out: dict[str, list[dict[str, Any]]] = {}
+        left = limit
         with self._read() as conn:
-            rows = conn.execute(
-                sa.select(occurrences.c.id, occurrences.c.scan_file_id, occurrences.c.entity,
-                          occurrences.c.shape, occurrences.c.locus, occurrences.c.detectors,
-                          occurrences.c.validation, findings.c.score,
-                          scan_files.c.display_name.label("file_name"),
-                          scan_files.c.finished_ms.label("file_finished_ms"),
-                          approval_items.c.decision.label("approved_decision"),
-                          approval_items.c.style.label("approved_style"),
-                          kept.label("kept"))
-                .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
-                .join(findings, findings.c.id == occurrences.c.finding_id)
-                .outerjoin(approval_items, item)
-                .where(scan_files.c.scan_id == scan_id)
-                .where(occurrences.c.run_id == scan_files.c.run_id)
-                .order_by(scan_files.c.ordinal, occurrences.c.locus,
-                          occurrences.c.locus_start)).all()
-        return [dict(r._mapping) for r in rows]
+            for chunk in _chunks(list(approvals_by_scan)):
+                if left is not None and left <= 0:
+                    break
+                approved = [a for a in (approvals_by_scan[s] for s in chunk) if a]
+                rows = conn.execute(
+                    sa.select(scan_files.c.scan_id, occurrences.c.id, occurrences.c.scan_file_id,
+                              occurrences.c.entity, occurrences.c.shape, occurrences.c.locus,
+                              occurrences.c.detectors, occurrences.c.validation, findings.c.score,
+                              scan_files.c.display_name.label("file_name"),
+                              scan_files.c.finished_ms.label("file_finished_ms"),
+                              approval_items.c.decision.label("approved_decision"),
+                              approval_items.c.style.label("approved_style"),
+                              kept.label("kept"))
+                    .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
+                    .join(findings, findings.c.id == occurrences.c.finding_id)
+                    .outerjoin(approval_items, self._approved_item(approved))
+                    .where(scan_files.c.scan_id.in_(chunk))
+                    .where(occurrences.c.run_id == scan_files.c.run_id)
+                    .order_by(scan_files.c.ordinal, occurrences.c.locus,
+                              occurrences.c.locus_start)).all()
+                by_scan: dict[str, list[dict[str, Any]]] = {}
+                for r in rows:
+                    row = dict(r._mapping)
+                    by_scan.setdefault(row.pop("scan_id"), []).append(row)
+                for scan_id in chunk:  # the order given, so a cap cuts the oldest scans
+                    found = by_scan.get(scan_id)
+                    if not found:
+                        continue
+                    if left is not None:
+                        found = found[:left]
+                        left -= len(found)
+                    out[scan_id] = found
+                    if left is not None and left <= 0:
+                        break
+        return out
 
     def occurrence_decisions(self, scan_id: str, occurrence_id: str) -> list[dict[str, Any]]:
         """web W25: every decision set or cleared on one finding, oldest first (no values)."""
@@ -1996,6 +2825,41 @@ class Store:
                 interval_minutes=interval_minutes))
             self._source_event(conn, name, found.kind, "schedule_changed", None, actor)
         return True
+
+    def set_data_class(self, name: str, data_class: str, actor: str) -> bool:
+        """gap T112: a saved source's data class (DATA_CLASSES). False when there is no such
+        source."""
+        if data_class not in DATA_CLASSES:
+            raise ValueError("unknown data class")
+        with self.engine.begin() as conn:
+            kind = conn.execute(sa.select(folder_sources.c.kind)
+                                .where(folder_sources.c.name == name)).scalar()
+            if kind is None:
+                return False
+            conn.execute(folder_sources.update().where(folder_sources.c.name == name)
+                         .values(data_class=data_class))
+            self._source_event(conn, name, kind, "data_class_changed", data_class, actor)
+        return True
+
+    def source_tiers(self, names: list[str]) -> dict[str, str]:
+        """gap T112: the highest risk tier (RISK_ORDER) any object of each named source holds,
+        from its earlier reads. A source never read is left out."""
+        if not names:
+            return {}
+        with self._read() as conn:
+            rows = conn.execute(sa.select(sources.c.name, assets.c.tier).distinct()
+                                .join(assets, assets.c.source_id == sources.c.id)
+                                .where(sources.c.name.in_(names))).all()
+
+        def rank(tier: str) -> int:
+            return RISK_ORDER.index(tier) if tier in RISK_ORDER else len(RISK_ORDER)
+
+        best: dict[str, str] = {}
+        for row in rows:
+            name, tier = str(row.name), str(row.tier)
+            if name not in best or rank(tier) < rank(best[name]):
+                best[name] = tier
+        return best
 
     def cancel_source_request(self, name: str, actor: str) -> bool:
         """web W92: take a saved source out of the queue (its Scan Now or Resume request), before
@@ -2318,9 +3182,11 @@ class Store:
 
         requested = sorted((row for row in rows if row["requested_ms"] is not None),
                            key=lambda row: (row["requested_ms"], row["name"]))
-        due = sorted((row for row in rows if row["requested_ms"] is None
-                      and (when := due_ms(row)) is not None and when <= now),
-                     key=lambda row: (due_ms(row) or 0, row["name"]))
+        due = [row for row in rows if row["requested_ms"] is None
+               and (when := due_ms(row)) is not None and when <= now]
+        tiers = self.source_tiers([row["name"] for row in due]) if len(due) > 1 else {}
+        due.sort(key=lambda row: admission_key(row["data_class"], tiers.get(row["name"]),
+                                               due_ms(row) or 0, row["name"]))  # gap T112
         for row in [*requested, *due]:
             with self.engine.begin() as conn:
                 won = conn.execute(
@@ -2624,6 +3490,7 @@ class Store:
                 self._suppressible(conn, finding_id)
                 conn.execute(suppressions.insert().values(**values))
                 conn.execute(suppression_events.insert().values(action="suppress", **values))
+                self._keep_summaries_of_findings(conn, [finding_id])  # gap T131
                 return values
         except sa.exc.IntegrityError:  # already suppressed (the finding exists: checked above)
             with self._read() as conn:
@@ -2645,6 +3512,7 @@ class Store:
             conn.execute(suppression_events.insert().values(
                 finding_id=finding_id, action="lift", reason=None, actor=actor,
                 created_ms=self.clock()))
+            self._keep_summaries_of_findings(conn, [finding_id])  # gap T131
 
     # --- web W121: element reviews ------------------------------------------------
 
@@ -2712,6 +3580,7 @@ class Store:
                     source_id=source_id, object_key=object_key, structural_path=path,
                     entity=entity, decision=decision, reason=reason, actor=actor, created_ms=now))
                 self._source_event(conn, name, kind, "element_reviewed", decision, actor)
+                self._keep_summaries(conn, [source_id])  # gap T131: its marks change the figures
                 return row
         except sa.exc.IntegrityError:  # another reviewer's decision landed first
             raise StoreError("element_review_conflict") from None
@@ -4081,20 +4950,48 @@ class Store:
         """The scan's newest redaction run that isn't superseded, with its
         approval (who, when) and per-file status. None before any approval.
         Scan Results counts the approved items in SQL (outcome_counts)."""
+        return self.current_runs([scan_id]).get(scan_id)
+
+    # web W135: the per-scan reads below for many scans at once, a few queries in all
+    def current_runs(self, scan_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """current_run for each scan that has one, by scan id."""
+        newest: dict[str, Any] = {}
+        files: dict[str, dict[str, dict[str, Any]]] = {}
         with self._read() as conn:
-            run = conn.execute(
-                sa.select(redaction_runs, approvals.c.approved_by,
-                          approvals.c.created_ms.label("approved_ms"),
-                          approvals.c.style_options)  # web W13: the log's masked output
-                .join(approvals, approvals.c.id == redaction_runs.c.approval_id)
-                .where(redaction_runs.c.scan_id == scan_id)
-                .where(redaction_runs.c.state != "superseded")
-                .order_by(redaction_runs.c.created_ms.desc())).first()
-            if run is None:
-                return None
-            files = {r.scan_file_id: dict(r._mapping) for r in conn.execute(
-                sa.select(redaction_files).where(redaction_files.c.run_id == run.id)).all()}
-        return {**dict(run._mapping), "files": files}
+            for chunk in _chunks(scan_ids):
+                for run in conn.execute(
+                        sa.select(redaction_runs, approvals.c.approved_by,
+                                  approvals.c.created_ms.label("approved_ms"),
+                                  approvals.c.style_options)  # web W13: the log's masked output
+                        .join(approvals, approvals.c.id == redaction_runs.c.approval_id)
+                        .where(redaction_runs.c.scan_id.in_(chunk))
+                        .where(redaction_runs.c.state != "superseded")
+                        .order_by(redaction_runs.c.created_ms.desc())).all():
+                    newest.setdefault(run.scan_id, run)
+            for chunk in _chunks([run.id for run in newest.values()]):
+                for f in conn.execute(sa.select(redaction_files)
+                                      .where(redaction_files.c.run_id.in_(chunk))).all():
+                    files.setdefault(f.run_id, {})[f.scan_file_id] = dict(f._mapping)
+        return {scan_id: {**dict(run._mapping), "files": files.get(run.id, {})}
+                for scan_id, run in newest.items()}
+
+    def list_scan_files_of(self, scan_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+        """list_scan_files for many scans, by scan id (a scan with no file is absent)."""
+        out: dict[str, list[dict[str, Any]]] = {}
+        with self._read() as conn:
+            for chunk in _chunks(scan_ids):
+                for r in conn.execute(sa.select(scan_files).where(scan_files.c.scan_id.in_(chunk))
+                                      .order_by(scan_files.c.scan_id, scan_files.c.ordinal)).all():
+                    out.setdefault(r.scan_id, []).append(dict(r._mapping))
+        return out
+
+    @staticmethod
+    def _approved_item(approval_ids: list[str]) -> Any:
+        """The join to an occurrence's item in its scan's current approval. Each approval holds
+        items for its own scan's occurrences only, so one IN over the scans' current approvals
+        never gives an occurrence another scan's decision, nor two."""
+        return (approval_items.c.occurrence_id == occurrences.c.id) & (
+            approval_items.c.approval_id.in_(approval_ids))
 
     def outcome_counts(self, scan_id: str, approval_id: str | None) -> list[tuple[Any, ...]]:
         """Current findings grouped by (file, entity, approved decision, style
@@ -4102,39 +4999,56 @@ class Store:
         is the given approval's item for that finding or None when the approval
         doesn't cover it: (scan_file_id, entity, decision, style, kept, count), where kept
         says where a Keep came from (kept_because)."""
+        return self.outcome_counts_of({scan_id: approval_id}).get(scan_id, [])
+
+    def outcome_counts_of(self, approvals_by_scan: dict[str, str | None]
+                          ) -> dict[str, list[tuple[Any, ...]]]:
+        """outcome_counts for many scans, each with its approval (None: none), by scan id."""
         kept = kept_because()
-        item = (approval_items.c.occurrence_id == occurrences.c.id) & (
-            approval_items.c.approval_id == approval_id)
+        out: dict[str, list[tuple[Any, ...]]] = {}
         with self._read() as conn:
-            return [tuple(r) for r in conn.execute(
-                sa.select(occurrences.c.scan_file_id, occurrences.c.entity,
-                          approval_items.c.decision, approval_items.c.style,
-                          kept, sa.func.count())
-                .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
-                .outerjoin(approval_items, item)
-                .where(scan_files.c.scan_id == scan_id)
-                .where(occurrences.c.run_id == scan_files.c.run_id)
-                .group_by(occurrences.c.scan_file_id, occurrences.c.entity,
-                          approval_items.c.decision, approval_items.c.style,
-                          kept)).all()]
+            for chunk in _chunks(list(approvals_by_scan)):
+                approved = [a for a in (approvals_by_scan[s] for s in chunk) if a]
+                for r in conn.execute(
+                        sa.select(scan_files.c.scan_id, occurrences.c.scan_file_id,
+                                  occurrences.c.entity, approval_items.c.decision,
+                                  approval_items.c.style, kept, sa.func.count())
+                        .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
+                        .outerjoin(approval_items, self._approved_item(approved))
+                        .where(scan_files.c.scan_id.in_(chunk))
+                        .where(occurrences.c.run_id == scan_files.c.run_id)
+                        .group_by(scan_files.c.scan_id, occurrences.c.scan_file_id,
+                                  occurrences.c.entity, approval_items.c.decision,
+                                  approval_items.c.style, kept)).all():
+                    out.setdefault(r[0], []).append(tuple(r[1:]))
+        return out
 
     def outcome_values(self, scan_id: str, approval_id: str | None) -> list[tuple[Any, ...]]:
         """web W12 (PRD R2): the distinct values behind outcome_counts, each known only by
         its keyed digest: (scan_file_id, entity, key_id, value_digest, decision, kept),
         once per value, file and decision. Never a value."""
+        return self.outcome_values_of({scan_id: approval_id}).get(scan_id, [])
+
+    def outcome_values_of(self, approvals_by_scan: dict[str, str | None]
+                          ) -> dict[str, list[tuple[Any, ...]]]:
+        """outcome_values for many scans, each with its approval (None: none), by scan id."""
         kept = kept_because()
-        item = (approval_items.c.occurrence_id == occurrences.c.id) & (
-            approval_items.c.approval_id == approval_id)
+        out: dict[str, list[tuple[Any, ...]]] = {}
         with self._read() as conn:
-            return [tuple(r) for r in conn.execute(
-                sa.select(occurrences.c.scan_file_id, occurrences.c.entity, findings.c.key_id,
-                          findings.c.value_digest, approval_items.c.decision, kept)
-                .distinct()
-                .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
-                .join(findings, findings.c.id == occurrences.c.finding_id)
-                .outerjoin(approval_items, item)
-                .where(scan_files.c.scan_id == scan_id)
-                .where(occurrences.c.run_id == scan_files.c.run_id)).all()]
+            for chunk in _chunks(list(approvals_by_scan)):
+                approved = [a for a in (approvals_by_scan[s] for s in chunk) if a]
+                for r in conn.execute(
+                        sa.select(scan_files.c.scan_id, occurrences.c.scan_file_id,
+                                  occurrences.c.entity, findings.c.key_id,
+                                  findings.c.value_digest, approval_items.c.decision, kept)
+                        .distinct()
+                        .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
+                        .join(findings, findings.c.id == occurrences.c.finding_id)
+                        .outerjoin(approval_items, self._approved_item(approved))
+                        .where(scan_files.c.scan_id.in_(chunk))
+                        .where(occurrences.c.run_id == scan_files.c.run_id)).all():
+                    out.setdefault(r[0], []).append(tuple(r[1:]))
+        return out
 
     def redacted_values(self, scan_id: str, run_id: str, approval_id: str, *,
                         entity: str | None = None, scan_file_id: str | None = None,

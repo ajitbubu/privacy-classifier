@@ -443,11 +443,15 @@ export interface FindingsPage {
   sources: { id: string; name: string }[];
   packs: { id: string; label: string }[];
   total: number; offset: number; limit: number; rows: FindingRow[]; truncated: boolean;
+  /** gap T132: the row to ask after for the next page; null on a last page. */
+  next_after?: string | null;
 }
 
 export interface FindingQuery {
   scope: FindingScope; status: FindingTab; category?: string; pack?: string; source?: string;
   q?: string; offset?: number;
+  /** gap T132: a row's id: the page of rows after it (keyset). */
+  after?: string;
 }
 
 export interface FindingDetail extends FindingRow {

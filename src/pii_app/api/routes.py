@@ -81,6 +81,7 @@ from ..settings import Settings, load_settings
 from ..store.retention import delete_scan_files
 from ..store.storage import EncryptedStorage, StorageError, load_key
 from ..store.store import (
+    DEFAULT_DATA_CLASS,
     HOSTINGS,
     OWNER_MAX,
     RESIDENCY_MAX,
@@ -815,6 +816,13 @@ class ScanScheduleChange(_Scheduled):
     """web W93: Schedule on the Sources page: only the schedule changes."""
 
 
+class DataClassChange(BaseModel):
+    """gap T112: a saved source's data class (store.DATA_CLASSES)."""
+    model_config = ConfigDict(extra="forbid")
+
+    data_class: Literal["hot", "warm", "cold", "archive"]
+
+
 class SavedSourceTest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -847,6 +855,7 @@ def _saved_view(row: dict[str, Any], key: Any = None) -> dict[str, Any]:
     return {"name": row["name"], "kind": row["kind"], "settings": settings,
             "interval_minutes": row["interval_minutes"], "created_by": row["created_by"],
             "created_ms": row["created_ms"], "scan_requested": row["requested_ms"] is not None,
+            "data_class": row.get("data_class") or DEFAULT_DATA_CLASS,  # gap T112
             "credentials": {"set": row["credentials_set"], "set_by": row["credentials_set_by"],
                             "set_ms": row["credentials_set_ms"]}}
 
@@ -1189,6 +1198,19 @@ def set_saved_scan_schedule(name: str, body: ScanScheduleChange, actor: str = De
             "next_scan_ms": scheduled_due_ms(row, started)}
 
 
+# gap T112: a saved source's data class on its own (an admin's, as its schedule is); the reply
+# says when it is next scanned (never on its own for archive)
+@app.put("/v1/saved-sources/{name}/data-class", response_model=None)
+def set_saved_data_class(name: str, body: DataClassChange, actor: str = Depends(authenticate),
+                         up: Uploads = Depends(uploads)) -> Any:
+    if not up.store.set_data_class(name, body.data_class, actor):
+        raise _source_error("saved_source_not_found")
+    row = up.store.saved_source(name)
+    assert row is not None
+    return {"data_class": row["data_class"],
+            "next_scan_ms": scheduled_due_ms(row, up.store.latest_started_ms(name))}
+
+
 class ScheduleSwitch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     on: bool
@@ -1296,8 +1318,13 @@ def get_findings(scope: FindingScope = "uploads", status: FindingStatus = "needs
                  source: str | None = Query(default=None, max_length=64),
                  q: str = Query(default="", max_length=200),
                  offset: int = Query(default=0, ge=0), limit: int = Query(default=50, ge=1, le=200),
+                 after: str | None = Query(default=None, max_length=64),
                  up: Uploads = Depends(uploads)) -> Any:
-    return list_findings(up.store, scope, status, category, pack, source, q, offset, limit)
+    try:  # gap T132: after, a row's id: the page after it (keyset)
+        return list_findings(up.store, scope, status, category, pack, source, q, offset, limit,
+                             after)
+    except LookupError:
+        raise HTTPException(400, "after_not_found") from None
 
 
 @app.get("/v1/findings/export", dependencies=[Depends(authenticate)], response_model=None)

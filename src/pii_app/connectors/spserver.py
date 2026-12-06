@@ -28,12 +28,12 @@ from collections.abc import Callable, Iterator
 from datetime import datetime
 from typing import Any
 
-from ..extract.core import MAX_BYTES
+from ..extract.core import MAX_BYTES, READ_BLOCK
+from . import budget
 from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret
-from .http import check_endpoint
+from .http import capped, check_endpoint
 
 MAX_ATTEMPTS = 5
-MAX_RETRY_AFTER_SECONDS = 60
 ACCEPT = "application/json;odata=verbose"  # SharePoint 2013 and later answer it
 
 
@@ -95,26 +95,42 @@ class SharePointServerConnector:
     def _get(self, url: str) -> bytes:
         """The body (at most MAX_BYTES + 1), retrying throttling; _Status on another error
         (0: unreachable), SourceError(spserver_tls_failed) on a certificate it cannot trust."""
+        return capped(self._get_stream(url))
+
+    def _get_stream(self, url: str) -> Iterator[bytes]:
+        """As _get, the whole body a block at a time (gap T116); throttling is retried only
+        before the body starts, and a body that breaks off is _Status(0)."""
         import requests
+        import urllib3
 
         session = self._client()
+        host = urllib.parse.urlsplit(url).netloc
         for attempt in range(MAX_ATTEMPTS):
+            try:
+                wait = budget.wait_before(host)  # gap T117: the farm's time, for every worker
+                if wait > 0:
+                    self.sleep(wait)
+            except budget.Deferred:
+                raise _Status(429) from None
             try:
                 with session.get(url, stream=True, allow_redirects=False, timeout=60) as response:
                     if response.status_code in (429, 503) and attempt < MAX_ATTEMPTS - 1:
                         try:
-                            wait = float(response.headers.get("Retry-After", "5"))
-                        except ValueError:
-                            wait = 5.0
+                            wait = budget.throttle_wait(
+                                host, response.headers.get("Retry-After"), attempt)
+                        except budget.Deferred:
+                            raise _Status(429) from None
                         self.stats["throttled_retries"] += 1
-                        self.sleep(min(max(wait, 0.0), MAX_RETRY_AFTER_SECONDS))
+                        self.sleep(wait)
                         continue
                     if response.status_code != 200:
                         raise _Status(response.status_code)
-                    return bytes(response.raw.read(MAX_BYTES + 1, decode_content=True))
+                    while chunk := response.raw.read(READ_BLOCK, decode_content=True):
+                        yield bytes(chunk)
+                    return
             except requests.exceptions.SSLError:
                 raise SourceError("spserver_tls_failed") from None
-            except requests.exceptions.RequestException:
+            except (requests.exceptions.RequestException, urllib3.exceptions.HTTPError, OSError):
                 raise _Status(0) from None
         raise _Status(429)
 
@@ -201,6 +217,18 @@ class SharePointServerConnector:
         if len(data) > MAX_BYTES:
             raise AssetReadError("file_size_limit")  # grew since it was listed; never cut
         return data
+
+    def stream(self, ref: AssetRef) -> Iterator[bytes]:
+        """gap T116: a file past MAX_BYTES a block at a time, for the encrypted spool, which
+        fails it if its size changed since it was listed."""
+        server_path = f"{self.library_root}/{ref.locator}"  # the raw locator, in memory only
+        url = (f"{self.site_url}/_api/web/GetFileByServerRelativeUrl("
+               f"'{_server_relative(server_path)}')/$value")
+        try:
+            yield from self._get_stream(url)
+        except _Status as exc:
+            raise AssetReadError({403: "permission_denied", 404: "asset_vanished",
+                                  429: "throttled"}.get(exc.status, "read_failed")) from None
 
     def probe(self, ref: AssetRef) -> None:
         self.read(ref)

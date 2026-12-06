@@ -23,7 +23,11 @@ One asset per table (or view). Three modes:
                      column table's random rows come from TABLESAMPLE SYSTEM, a row
                      table's from a RAND() filter. Without the right to read M_TABLES
                      a table is counted, as one with no estimate is.
-  full               every row (still split into documents of MAX_CHARS).
+  full               every row (still split into documents of MAX_CHARS). A table whose
+                     rows would pass MAX_CELLS is read in parts (gap T115): key ranges
+                     of at most MAX_CELLS cells, each in its own short transaction
+                     (TableParts), when it has a primary key or a unique key on NOT
+                     NULL columns; without one it is refused, sql_table_too_large.
   metadata_only      column names only, no values read. Name matches are kept
                      in the asset's metadata as name-based candidates with tier
                      NAME_BASED_CANDIDATE; they are never findings, so reports
@@ -80,13 +84,14 @@ import tempfile
 import threading
 import warnings
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
 from typing import Any
 
 import sqlalchemy as sa
 
 from ..extract.core import MAX_CELLS, _batched, table_segments
 from ..schema import Document, ScanError
-from .base import AssetReadError, AssetRef, SourceError, read_secret
+from .base import AssetReadError, AssetRef, Part, Parts, SourceError, read_secret
 
 STATEMENT_TIMEOUT_MS = 60_000
 EXACT_COUNT_LIMIT = 1_000_000  # above this estimate, no count(*), no sort
@@ -100,6 +105,9 @@ _TDS_LOCK = threading.Lock()
 _TDS_SECTIONS: dict[str, str] = {}
 _TDS_DIR: list[str] = []
 SAMPLE_OVERDRAW = 3  # TABLESAMPLE picks pages, not rows: ask for more than needed
+# gap T115: cells a part of a table read in parts holds; a tenth of the one-read cap, so a
+# worker's memory stays near 100 MB a part rather than the cap's
+PART_CELLS = 100_000
 
 # Column-name rules for metadata_only mode, matched against the name's
 # lower-case words (split on anything that is not a letter or digit).
@@ -514,8 +522,9 @@ class SqlConnector:
     def read(self, ref: AssetRef) -> bytes:
         raise AssetReadError("sql_tables_are_read_as_rows")
 
-    def scan(self, ref: AssetRef) -> tuple[list[Document], str, dict[str, Any]]:
-        """(documents, coverage, extra metadata) for one table."""
+    def scan(self, ref: AssetRef) -> tuple["list[Document] | TableParts", str, dict[str, Any]]:
+        """(documents, coverage, extra metadata) for one table; for a table read in parts
+        (gap T115), its TableParts instead of the documents."""
         table = self._table(ref)
         binary = [c for c in table.columns if isinstance(c.type, (sa.types._Binary, sa.PickleType))]
         textual = [c for c in table.columns if c not in binary]
@@ -544,8 +553,12 @@ class SqlConnector:
                     total = conn.execute(sa.select(sa.func.count()).select_from(table)).scalar_one()
                 to_read = total if self.mode == "full" else min(total, self.sample_rows)
                 if to_read * len(textual) > MAX_CELLS:
-                    # Refuse before reading: the rows would be held in memory.
-                    raise ScanError("sql_table_too_large")
+                    key = part_key(table) if self.mode == "full" else None
+                    if key is None:
+                        # Refuse before reading: the rows would be held in memory.
+                        raise ScanError("sql_table_too_large")
+                    # gap T115: read in key ranges, each part committed on its own (jobs.py)
+                    return TableParts(self, table, textual, key, total, whole, extra), whole, {}
                 rows = self._rows(conn, table, textual, total, estimated, pages)
         except sa.exc.SQLAlchemyError:
             raise AssetReadError("sql_read_failed") from None
@@ -590,8 +603,9 @@ class SqlConnector:
         return sa.select(*sampled).order_by(_random(dialect)).limit(self.sample_rows)
 
     def _rows(self, conn: sa.Connection, table: sa.Table, textual: list[Any], total: int,
-              estimated: bool = False, pages: bool = False) -> list[tuple[Any, ...]]:
-        if self.mode == "full" or (not estimated and total <= self.sample_rows):
+              estimated: bool = False, pages: bool = False,
+              mode: str | None = None) -> list[tuple[Any, ...]]:
+        if (mode or self.mode) == "full" or (not estimated and total <= self.sample_rows):
             return [tuple(r) for r in conn.execute(sa.select(*textual))]
         pk = list(table.primary_key.columns)
         dialect = conn.dialect.name
@@ -611,3 +625,114 @@ class SqlConnector:
                 break
             picked.setdefault(tuple(row[width:]), tuple(row[:width]))
         return list(picked.values())
+
+
+def part_key(table: sa.Table) -> list[Any] | None:
+    """gap T115: the columns a table is read in key ranges by: its primary key, else a unique
+    key whose columns are all NOT NULL (a NULL is never greater than the last key read)."""
+    if table.primary_key.columns:
+        return list(table.primary_key.columns)
+    unique = [list(c.columns) for c in table.constraints if isinstance(c, sa.UniqueConstraint)]
+    unique += [list(i.columns) for i in table.indexes if i.unique]
+    usable = [cols for cols in unique if cols and all(not c.nullable for c in cols)]
+    return min(usable, key=lambda cols: (len(cols), [c.name for c in cols])) if usable else None
+
+
+def after(key: list[Any], last: tuple[Any, ...]) -> Any:
+    """Rows whose key comes after `last`, written out as OR terms (a > x OR (a = x AND b > y))
+    rather than a row comparison, which SQL Server and Oracle do not take."""
+    return sa.or_(*[sa.and_(*[key[j] == last[j] for j in range(i)], key[i] > last[i])
+                    for i in range(len(key))])
+
+
+@dataclass
+class TableParts(Parts):
+    """gap T115: a table too large for one read, read in key ranges. sample() is the sampled
+    mode's read, for the column labels; iterating gives the parts in key order, each at most
+    MAX_CELLS cells read in its own short transaction, so rows that change between parts may be
+    missed or read twice (no snapshot; the user's choice). The last part is the first that
+    returns fewer rows than a part holds (possibly none)."""
+    connector: "SqlConnector"
+    table: sa.Table
+    textual: list[Any]
+    key: list[Any]
+    total: int
+    whole: str
+    extra: dict[str, Any]
+    raw: set[str] = field(default_factory=set)  # columns found holding bytes, left out from then on
+    counted = ("rows_read", "null_cells")
+    refused = "sql_table_too_large"
+
+    @property
+    def size(self) -> int:
+        """Rows a part holds: with its header row, at most PART_CELLS cells and never more than
+        MAX_CELLS (table_segments)."""
+        return max(1, min(PART_CELLS, MAX_CELLS) // len(self.textual) - 1)
+
+    @property
+    def expected(self) -> int:
+        return max(1, -(-self.total // self.size))
+
+    def coverage(self) -> str:
+        """The table's coverage once every part is read."""
+        return "partial:binary_columns_skipped" if self.raw else self.whole
+
+    def metadata(self) -> dict[str, Any]:
+        """scan()'s extra metadata for the whole table, with the columns found holding bytes."""
+        if not self.raw:
+            return dict(self.extra)
+        mask = self.connector.mask
+        return {**self.extra, "binary_columns_skipped": sorted(
+            {*self.extra["binary_columns_skipped"], *(mask(name) for name in self.raw)})}
+
+    def sample(self) -> tuple[list[Document], dict[str, Any]]:
+        try:
+            with self.connector.engine().connect() as conn:
+                estimate, pages = _estimate(conn, self.table)
+                estimated = estimate is not None and estimate > EXACT_COUNT_LIMIT
+                rows = self.connector._rows(conn, self.table, self.textual,
+                                            estimate if estimate is not None and estimated
+                                            else self.total, estimated, pages, mode="sampled")
+        except sa.exc.SQLAlchemyError:
+            raise AssetReadError("sql_read_failed") from None
+        columns, rows = self._text_only(rows)
+        documents, _, extra = rows_result(columns, rows, self.total, False, self.whole, {},
+                                          mask=self.connector.mask, retention_rules=[], now_ms=0)
+        return documents, extra
+
+    def __iter__(self) -> Iterator[Part]:
+        width, last, number = len(self.textual), None, 0
+        while True:
+            number += 1
+            query = sa.select(*self.textual, *self.key).order_by(*self.key).limit(self.size)
+            if last is not None:
+                query = query.where(after(self.key, last))
+            try:
+                with self.connector.engine().connect() as conn:  # one short transaction a part
+                    rows = [tuple(r) for r in conn.execute(query)]
+            except sa.exc.SQLAlchemyError:
+                raise AssetReadError("sql_read_failed") from None
+            if rows:
+                last = rows[-1][width:]
+            columns, values = self._text_only([row[:width] for row in rows])
+            documents, _, extra = rows_result(
+                columns, values, self.total, False, self.whole, {}, mask=self.connector.mask,
+                retention_rules=self.connector.retention_rules, now_ms=self.connector.now_ms)
+            extra.pop("column_profile", None)
+            yield Part(number, documents, extra, len(rows) < self.size)
+            if len(rows) < self.size:
+                return
+
+    def _text_only(self, rows: list[tuple[Any, ...]]
+                   ) -> tuple[list[tuple[str, str]], list[tuple[Any, ...]]]:
+        """As scan() does (gap T57): a column found holding bytes is left out, here from the part
+        it is found in onwards, and the table is then not wholly read."""
+        names = [c.name for c in self.textual]
+        found = {names[i] for row in rows for i, value in enumerate(row)
+                 if isinstance(value, (bytes, bytearray, memoryview))} - self.raw
+        self.connector.stats["binary_columns_skipped"] += len(found)
+        self.raw |= found
+        keep = [i for i, name in enumerate(names) if name not in self.raw]
+        columns = [(self.textual[i].name, type(self.textual[i].type).__name__.upper())
+                   for i in keep]
+        return columns, [tuple(row[i] for i in keep) for row in rows]

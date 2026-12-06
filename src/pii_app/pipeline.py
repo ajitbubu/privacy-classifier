@@ -231,18 +231,41 @@ class Pipeline:
         (gap T46): every document is detected first, the columns are labelled from what was
         settled, and then the review band is resolved with those labels as a prior.
         Returns (findings, column labels)."""
+        detected = self._detect_table(documents, fingerprinter)
+        labels = self._column_labels(detected, profile)
+        return self._resolve_table(detected, labels), labels
+
+    def table_labels(self, documents: list[Document], fingerprinter: Fingerprinter | None,
+                     profile: dict[str, dict[str, Any]]) -> dict[str, list[str]]:
+        """gap T115: the column labels of a sample of a table read in parts."""
+        return self._column_labels(self._detect_table(documents, fingerprinter), profile)
+
+    def scan_table_part(self, documents: list[Document], fingerprinter: Fingerprinter | None,
+                        labels: dict[str, list[str]]) -> list[StoredFinding]:
+        """gap T115: one part of a table read in parts, resolved with the sample's labels."""
+        return self._resolve_table(self._detect_table(documents, fingerprinter), labels)
+
+    def _detect_table(self, documents: list[Document], fingerprinter: Fingerprinter | None
+                      ) -> list[tuple[Document, list[StoredFinding]]]:
+        return [(document, self._detect(document, fingerprinter, per_segment=True,
+                                        resolve=False)) for document in documents]
+
+    @staticmethod
+    def _column_labels(detected: list[tuple[Document, list[StoredFinding]]],
+                       profile: dict[str, dict[str, Any]]) -> dict[str, list[str]]:
         from .resolution.columns import classify_columns
         from .resolution.resolve import _settled
 
-        detected = [(document, self._detect(document, fingerprinter, per_segment=True,
-                                            resolve=False)) for document in documents]
-        labels = classify_columns([item for _, found in detected for item in found], profile,
-                                  _settled)
+        return classify_columns([item for _, found in detected for item in found], profile,
+                                _settled)
+
+    def _resolve_table(self, detected: list[tuple[Document, list[StoredFinding]]],
+                       labels: dict[str, list[str]]) -> list[StoredFinding]:
         findings: list[StoredFinding] = []
         for document, found in detected:
             findings.extend(resolve_document(found, document.segments, self.verifier, labels,
                                              self.adjudicator))
-        return findings, labels
+        return findings
 
     def _result(self, document: Document, findings: list[Finding]) -> ScanResult:
         notes = [

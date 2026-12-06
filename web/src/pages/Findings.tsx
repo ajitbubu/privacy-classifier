@@ -221,15 +221,20 @@ export function Findings() {
   const [pack, setPack] = useState<string | undefined>();
   const [source, setSource] = useState<string | undefined>(params.get("source") ?? undefined);
   const [q, setQ] = useState("");
-  const [offset, setOffset] = useState(0);
+  // gap T132 (infra T10): pages by row, not offset: each page asks for the rows after the last
+  // row of the page before it, so a row marked meanwhile shifts no page. cursors[i] is page i+1's.
+  const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
   const [selected, setSelected] = useState<string | null>(null);
   // web W74 (the canvas's S2 Findings): the review queue, the breakdown, the redaction log
   const [view, setView] = useState<"queue" | "breakdown" | "log">("queue");
-  const query: FindingQuery = { scope, status: tab, category, pack, source, q: q.trim() || undefined, offset };
+  const query: FindingQuery = { scope, status: tab, category, pack, source, q: q.trim() || undefined,
+                               after: cursors[cursors.length - 1] };
   const { data, error, refresh } = usePoll(() => api.findings(query), 30_000, [JSON.stringify(query)]);
 
   // A filter change starts again at the first page.
-  useEffect(() => { setOffset(0); }, [scope, tab, category, pack, source, q]);
+  useEffect(() => { setCursors([undefined]); }, [scope, tab, category, pack, source, q]);
+  // A row that is gone (its files deleted) cannot mark a place: start again at the first page.
+  useEffect(() => { if (error?.code === "after_not_found") setCursors([undefined]); }, [error]);
   const firstScope = useRef(scope);
   useEffect(() => {
     if (scope === firstScope.current) return;  // not on the first render: keep a linked filter
@@ -252,8 +257,12 @@ export function Findings() {
     }
   }
   const pages = data ? Math.max(1, Math.ceil(data.total / PAGE)) : 1;
-  const page = Math.floor(offset / PAGE) + 1;
-  const pageWindow = [page - 1, page, page + 1].filter((n) => n >= 1 && n <= pages);
+  const page = cursors.length;
+  const offset = (page - 1) * PAGE;
+  const previous = () => setCursors((c) => (c.length > 1 ? c.slice(0, -1) : c));
+  const next = () => { if (data?.next_after) setCursors((c) => [...c, data.next_after ?? undefined]); };
+  const pageWindow = [page - 1, page, page + 1]
+    .filter((n) => n >= 1 && n <= pages && (n <= page || Boolean(data?.next_after)));
   const catLabel = category ? CATEGORY_SHORT[category as OverviewCategory] ?? category : null;
   const sourceLabel = source ? data?.sources.find((x) => x.id === source)?.name : null;
   const packLabel = pack ? data?.packs.find((x) => x.id === pack)?.label : null;
@@ -265,7 +274,7 @@ export function Findings() {
       <PageHeader title="Findings"
         meta="Confirm or reject each finding. Values are shown masked; a reviewer can open an original, and that view is recorded."
         actions={<div className="header-actions">
-          <Button variant="outline" as="a" href={api.findingsExportUrl({ ...query, offset: undefined })} download>
+          <Button variant="outline" as="a" href={api.findingsExportUrl({ ...query, after: undefined })} download>
             <Download aria-hidden="true" />Export CSV
           </Button>
           <Button variant="outline" as={Link} to="/reports"><Plus aria-hidden="true" />Create Report</Button>
@@ -428,17 +437,18 @@ export function Findings() {
               {data && (
                 <div className="fd-pages section-pad-x">
                   <p className="num cell-sub">
-                    Showing <strong>{format(data.total ? data.offset + 1 : 0)}–{format(data.offset + rows.length)}</strong> of <strong>{format(data.total)}</strong> {unit}
+                    Showing <strong>{format(data.total && rows.length ? offset + 1 : 0)}–{format(offset + rows.length)}</strong> of <strong>{format(data.total)}</strong> {unit}
                   </p>
                   <nav className="fd-page-btns" aria-label="Pagination">
-                    <Button variant="ghost" size="icon" aria-label="Previous page" disabled={offset === 0}
-                            onClick={() => setOffset(Math.max(0, offset - PAGE))}><ChevronLeft aria-hidden="true" /></Button>
+                    <Button variant="ghost" size="icon" aria-label="Previous page" disabled={page === 1}
+                            onClick={previous}><ChevronLeft aria-hidden="true" /></Button>
                     {pageWindow.map((n) => (
                       <Button key={n} variant={n === page ? "default" : "ghost"} size="icon" aria-label={`Page ${n}`}
-                              aria-current={n === page ? "page" : undefined} onClick={() => setOffset((n - 1) * PAGE)}>{n}</Button>
+                              aria-current={n === page ? "page" : undefined}
+                              onClick={n < page ? previous : n > page ? next : undefined}>{n}</Button>
                     ))}
-                    <Button variant="ghost" size="icon" aria-label="Next page" disabled={offset + PAGE >= data.total}
-                            onClick={() => setOffset(offset + PAGE)}><ChevronRight aria-hidden="true" /></Button>
+                    <Button variant="ghost" size="icon" aria-label="Next page" disabled={!data.next_after || offset + PAGE >= data.total}
+                            onClick={next}><ChevronRight aria-hidden="true" /></Button>
                   </nav>
                 </div>
               )}

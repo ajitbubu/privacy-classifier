@@ -68,6 +68,10 @@ class Drive:
         self.claims, self.list_params, self.downloads = [], [], []
         self.tokens_issued = 0
         self.bad_key = self.reject_next_get = self.throttle_once = False
+        # gap T117 S9c3: the changes feed: two pages from token 100, then 102 to start from
+        self.changes: list[dict] = []
+        self.changes_gone = False
+        self.changes_asked: list[str] = []
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -111,6 +115,18 @@ class Drive:
                 if outer.reject_next_get:  # the token was revoked early
                     outer.reject_next_get = False
                     return self._send(401, {})
+                if parts.path == "/drive/v3/changes/startPageToken":  # gap T117 S9c3
+                    return self._send(200, {"startPageToken": "100"})
+                if parts.path == "/drive/v3/changes":
+                    outer.changes_asked.append(query["pageToken"])
+                    if outer.changes_gone:
+                        return self._send(400, {"error": {"message": "Invalid Value"}})
+                    half = len(outer.changes) // 2
+                    if query["pageToken"] == "100":
+                        return self._send(200, {"changes": outer.changes[:half],
+                                                "nextPageToken": "101"})
+                    return self._send(200, {"changes": outer.changes[half:],
+                                            "newStartPageToken": "102"})
                 if parts.path == "/drive/v3/files":
                     if outer.throttle_once:
                         outer.throttle_once = False
@@ -118,6 +134,7 @@ class Drive:
                     outer.list_params.append(query)
                     folder = re.fullmatch(r"'([A-Za-z0-9_-]+)' in parents and trashed = false",
                                           query["q"]).group(1)
+                    folder = "root" if folder == "R00T" else folder  # the root's real id
                     if folder not in outer.tree:
                         return self._send(404, {})
                     start = int(query.get("pageToken", "0"))
@@ -129,6 +146,8 @@ class Drive:
                 match = re.fullmatch(r"/drive/v3/files/([^/]+)(/export)?", parts.path)
                 if match:
                     file_id, export = match.groups()
+                    if query.get("fields") == "id":  # gap T117 S9c3: a folder's real id
+                        return self._send(200, {"id": "R00T" if file_id == "root" else file_id})
                     outer.downloads.append((file_id, query.get("mimeType") if export else
                                             query.get("alt")))
                     if file_id == "z1":
@@ -349,3 +368,176 @@ def test_a_rotated_google_token_is_written_back(drive, tmp_path):
                      "client_secret_secret": str(secret), "refresh_token_secret": refs["rt"]}
         assert list(GoogleDriveConnector(**signed_in, sleep=lambda s: None).list_assets())
         assert read_secret(refs["rt"], "x") == "rt-ok-next"
+
+
+# --- gap T116: a file past one read's limit, streamed through the encrypted spool ------------
+
+
+def big_csv(count=400):
+    return ("name,email\n" + "".join(f"Person {n},person{n}@example.com\n"
+                                     for n in range(count))).encode()
+
+
+def small_limits(monkeypatch, tmp_path):
+    """One read's limit 4,000 bytes, parts of about 3,000 characters; the spools in a folder of
+    the test's own, so it can be seen empty after the run."""
+    import tempfile
+
+    from pii_app.extract import core
+    from pii_app.jobs import files
+
+    monkeypatch.setattr(core, "MAX_BYTES", 4_000)
+    monkeypatch.setattr(core, "MAX_CHARS", 1_000)
+    monkeypatch.setattr(files, "PART_CHARS", 3_000)
+    spools = tmp_path / "spools"
+    spools.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(spools))
+    return spools
+
+
+def run_streamed(tmp_path, job):
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    outcome = run_job(job, store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                      settings=Settings(provider="none", ocr=False),
+                      config=RunnerConfig(heartbeat_seconds=60, stale_after_seconds=120,
+                                          claim_ttl_seconds=300))
+    return outcome, store
+
+
+def streamed_asset(store, job, name):
+    """The asset, and how many distinct emails were found in it."""
+    source_id = store.ensure_source(job.name, job.source.kind)
+    asset = next(a for a in store.assets_for_source(source_id) if a.locator.endswith(name))
+    emails = {f.value_digest for f in store.findings_for_source(source_id)
+              if f.asset_id == asset.id and f.entity == "EMAIL"}
+    return asset, len(emails)
+
+
+def assert_read_in_parts(asset, emails, spools):
+    meta = asset.asset_metadata
+    assert asset.coverage == "full" and meta["read_streamed"] and meta["snapshot"] is True
+    assert meta["read_in_parts"] > 3 and emails == 400
+    assert list(spools.iterdir()) == []  # the spool is gone
+
+
+def test_a_large_file_is_streamed_and_one_not_its_listed_size_fails(drive, tmp_path, monkeypatch):
+    spools = small_limits(monkeypatch, tmp_path)
+    drive.tree["root"].append(_file("b2", "people.csv", "text/csv", big_csv()))
+    j = Job.model_validate({"version": 1, "name": "team-drive", "source": {
+        "kind": "gdrive", **source(drive), "include": ["people.csv", "big.csv"]}})
+    outcome, store = run_streamed(tmp_path, j)
+    # big.csv is listed past 10 MiB and downloads 11 bytes: never read as a shorter file
+    assert outcome.summary["failures"] == {"asset_size_changed": 1}
+    assert_read_in_parts(*streamed_asset(store, j, "people.csv"), spools)
+    store.close()
+
+
+# gap T117 S9c3: with changes: delta, a full run takes Drive's start page token and a map of its
+# folders (ids and keyed name digests); a changes run reads changes.list from it: changed and new
+# files read under their paths, removed ones gone, a renamed folder listed again, a second file of
+# one name named as a full listing names it, a token Drive refuses waits for the full run.
+FOLDER = "application/vnd.google-apps.folder"
+
+
+@pytest.fixture
+def drive_run(drive, tmp_path):
+    drive.tree = {
+        "root": [_file("n1", "notes.txt", content=b"Write to asha.rao@example.com\n"),
+                 {"id": "h1", "name": "HR", "mimeType": FOLDER}],
+        "h1": [_file("c1", "staff.csv", "text/csv", b"name,email\nRavi,ravi@example.org\n"),
+               {"id": "h2", "name": "Old", "mimeType": FOLDER}],
+        "h2": [_file("o1", "old.txt", content=b"call 555-0100\n")],
+    }
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    job = Job.model_validate({"version": 1, "name": "team-drive", "changes": "delta",
+                              "changes_every_minutes": 30, "full_rescan_every": 1000,
+                              "source": {"kind": "gdrive", **source(drive)}})
+    kwargs = dict(store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                  settings=Settings(provider="none", ocr=False),
+                  config=RunnerConfig(heartbeat_seconds=60, stale_after_seconds=120,
+                                      claim_ttl_seconds=300))
+    yield store, (lambda **more: run_job(job, **kwargs, **more))
+    store.close()
+
+
+def drive_held(store):
+    source_id = store.ensure_source("team-drive", "gdrive")
+    gone = store.unlisted_asset_ids(source_id)
+    with store.engine.connect() as conn:
+        rows = conn.execute(store_mod.assets.select().where(
+            store_mod.assets.c.source_id == source_id)).all()
+    return {r.locator: r.id not in gone for r in rows}
+
+
+def change(file_id, name=None, parent=None, mime="text/plain", removed=False, trashed=False):
+    if removed:
+        return {"changeType": "file", "fileId": file_id, "removed": True}
+    return {"changeType": "file", "fileId": file_id, "removed": False,
+            "file": {"id": file_id, "name": name, "mimeType": mime, "parents": [parent],
+                     "trashed": trashed}}
+
+
+def test_drive_changes_read_changed_and_new_files_and_mark_removed_ones_gone(drive_run, drive):
+    store, run = drive_run
+    assert run().status == "completed"
+    state = store.change_checkpoint(store.ensure_source("team-drive", "gdrive"))
+    assert state["token"] == "100" and state["root"] == "R00T"
+    assert set(state["folders"]) == {"h1", "h2"} and "HR" not in json.dumps(state)
+    drive.tree["root"][0] = _file("n1", "notes.txt", content=b"Now mail ravi@example.org\n",
+                                  md5Checksum="md5-n1-v2")
+    drive.tree["h1"].append(_file("w1", "new.txt", content=b"Write to sam.k@example.net\n"))
+    drive.changes = [change("n1", "notes.txt", "R00T"), change("w1", "new.txt", "h1"),
+                     change("o1", removed=True), change("zz", "elsewhere.txt", "other-folder")]
+    listed = len(drive.list_params)
+    changes = run(delta=True)
+    assert changes.status == "changes" and changes.summary["changes"] == {"read": 2, "removed": 1}
+    assert drive.changes_asked == ["100", "101"]
+    asked = {re.search(r"'(.+?)'", p["q"]).group(1) for p in drive.list_params[listed:]}
+    assert asked <= {"R00T", "h1"}  # the two folders whose files changed, never a whole listing
+    assert drive_held(store) == {"notes.txt": True, "HR/staff.csv": True, "HR/new.txt": True,
+                                 "HR/Old/old.txt": False}
+    assert store.change_checkpoint(store.ensure_source("team-drive", "gdrive"))["token"] == "102"
+
+
+def test_a_renamed_drive_folder_is_listed_again_and_a_trashed_one_takes_its_files(drive_run, drive):
+    store, run = drive_run
+    run()
+    drive.tree["root"][1] = {"id": "h1", "name": "People", "mimeType": FOLDER}
+    drive.changes = [change("h1", "People", "R00T", FOLDER)]
+    assert run(delta=True).summary["changes"]["read"] == 2
+    assert drive_held(store) == {"notes.txt": True, "HR/staff.csv": False, "HR/Old/old.txt": False,
+                                 "People/staff.csv": True, "People/Old/old.txt": True}
+    drive.changes = [change("h2", "Old", "h1", FOLDER, trashed=True)]
+    assert run(delta=True).summary["changes"] == {"read": 0, "removed": 1}
+    assert drive_held(store)["People/Old/old.txt"] is False
+    assert set(store.change_checkpoint(store.ensure_source("team-drive", "gdrive"))["folders"]) \
+        == {"h1"}
+
+
+def test_a_new_file_of_the_same_name_is_named_as_a_full_listing_names_it(drive_run, drive):
+    store, run = drive_run
+    run()
+    drive.tree["root"].insert(0, _file("a0", "notes.txt", content=b"no one here\n"))
+    drive.changes = [change("a0", "notes.txt", "R00T")]
+    assert run(delta=True).summary["changes"]["read"] == 2  # the new one and its namesake
+    assert drive_held(store) == {"notes.txt": True, "notes~n1.txt": True, "HR/staff.csv": True,
+                                 "HR/Old/old.txt": True}
+    assert drive_held(store) == {r.locator: True for r in connector(drive).list_assets()}
+
+
+def test_a_token_drive_refuses_waits_for_a_full_run(drive_run, drive):
+    store, run = drive_run
+    run()
+    drive.changes_gone = True
+    expired = run(delta=True)
+    assert (expired.status, expired.summary["error"]) == ("failed", "gdrive_changes_expired")
+    assert store.change_checkpoint(store.ensure_source("team-drive", "gdrive")) is None
+    assert all(drive_held(store).values())

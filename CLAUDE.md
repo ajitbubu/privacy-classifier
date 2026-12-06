@@ -183,9 +183,15 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - cli.py: `privacy-scan` (migrate | run --job | serve --job ... | report --job |
   runs --job | sources test --job | sources discover --parent)
 - jobs/jobs.py: job file schema and runner (lease, heartbeat, skip unchanged assets,
-  one fenced transaction per asset)
+  one fenced transaction per asset); a file past MAX_BYTES of a streamed type is read and
+  committed in parts (jobs/files.py FileParts, gap T116): a local file in place, a remote one
+  (a connector's stream(ref)) through extract/spool.py, AES-GCM under a key held only in memory
+  Every full run records its baseline (gap T120: keyed scope digest, settings, cutoff, consistency
+  method: versioned_object S3, baseline_plus_changes with `changes: delta`, else best_effort)
 - jobs/scheduler.py: runs many jobs in one process so the model loads once; for jobs
-  with `watch: true`, also runs "changes" runs between full runs; records its jobs' sources
+  with `watch: true`, also runs "changes" runs between full runs; due jobs (and the worker's due saved
+  sources) go by data class hot, warm, cold, then the risk tier found, then most overdue, and an
+  `archive` source only when asked (gap T112: job `data_class:`, folder_sources.data_class, migration 0038); records its jobs' sources
   and schedules (job_sources, migration 0031) for the Sources page, and runs one at once on a
   Scan Now from the web UI (web W23)
 - jobs/watch.py: which files changed, from OS file events (optional `watch` extra)
@@ -193,7 +199,10 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   - fs.py: local dir or SMB/NFS mount; no symlinks
   - sql.py: one asset per table; sampled (newest + random rows; on PostgreSQL a table over
     EXACT_COUNT_LIMIT is estimated from the catalogue and sampled with TABLESAMPLE; on MySQL
-    and MariaDB from information_schema, with a RAND() filter) | full |
+    and MariaDB from information_schema, with a RAND() filter) | full (a table past MAX_CELLS with a
+    primary or unique NOT NULL key read in key ranges, sql.TableParts, each part committed on its own
+    and the coverage reading:k/n until the last; parts of PART_CELLS, 100k cells; labels from a
+    sample; gap T115) |
     metadata_only (column names only, tier NAME_BASED_CANDIDATE, never findings);
     read-only connection, URL from a secret file, binary columns skipped (and columns whose
     values are bytes: spatial types); MySQL and MariaDB through PyMySQL (`mysql` extra; gap T57);
@@ -216,22 +225,33 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     pages) | metadata_only; faults by RFC exception name, their text never kept; defusedxml, no DTD;
     not yet run on a real system
   - mongodb.py (`mongodb` extra, pymongo; gap T56): one asset per collection (not system
-    databases, system.* or views); sampled ($sample) | full | metadata_only (field paths);
+    databases, system.* or views); sampled ($sample) | full (past MAX_BYTES read in `_id` ranges of
+    1 MiB, CollectionParts, each part committed; mixed `_id` types refused; gap T115) | metadata_only (field paths);
     each document a JSON line through the JSONL extraction (field paths, never an id);
     binary values left out; URL from a secret file; no drift alerts or retention by field
   - s3.py (`s3` extra): S3 and S3-compatible stores; etag skip; JSON key file or the
-    default credential chain
-  - sftp.py (`sftp` extra): host key pinned by a known_hosts secret; no symlinks
+    default credential chain; a large object streamed in one GET, If-Match its ETag (gap T116);
+    a plain read If-Match its listed ETag too (gap T120)
+  - sftp.py (`sftp` extra): host key pinned by a known_hosts secret; no symlinks; a large
+    file streamed with read's checks (gap T116)
   - sharepoint.py: Microsoft Graph, client credentials; Retry-After on 429/503; the
-    download redirect is followed without the token; needs internet (no air gap)
+    download redirect is followed without the token; a large file streamed (gap T116); needs
+    internet (no air gap); with job `changes: delta` (opt-in, changes_every_minutes; gap T117
+    S9c) changes runs from Graph's drive delta between full runs: the checkpoint (delta link,
+    folder ids with keyed name digests, never names; change_checkpoints, migration 0043) taken
+    by a full run, deletes marked removed at once (assets.removed_run_id), an expired link waits
+    for the next full run (M365 mail too, gap T117 S9c2; Google Drive, S9c3); `privacy-scan run --changes` runs one
   - onedrive.py (gap T60): one user's OneDrive for Business, sharepoint.py's reading with the
     drive at /users/{user}/drive (Files.Read.All); error codes onedrive_*
   - spserver.py (gap T64): SharePoint Server (on-premises) through its REST API, NTLM with a
     service account (`spserver` extra: requests-ntlm), https only, certificate checked (tls_ca);
-    no redirect followed, no environment proxy/.netrc; error codes spserver_*
+    no redirect followed, no environment proxy/.netrc; a large file streamed (gap T116); error
+    codes spserver_*
   - m365mail.py (gap T63): the listed mailboxes only, via Graph Mail.Read (an application
     access policy narrows the app); each message whole as MIME, scanned as an .eml (bodies and
-    attachments by type); change key skips; error codes m365mail_*
+    attachments by type); change key skips; error codes m365mail_*; with `changes: delta` listed
+    through Graph's folder and message delta feeds, changes runs between full runs (gap T117 S9c2;
+    checkpoint links with the mailbox as a placeholder, a deleted folder's messages gone)
   - salesforce.py (gap T54): records through the REST API, Connected App client credentials;
     one asset per object read as a table (sql.rows_result); sampled = newest by
     LastModifiedDate + oldest by CreatedDate (SOQL has no random order); the token only to
@@ -246,7 +266,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     code + PKCE, provider "outreach" in jobs/oauth.py); each refresh rotates the refresh token,
     kept with the saved source (a job file's mounted token works once); the callback URL kept in
     the settings (the panel sends its own); one asset per resource read as a table; links.next
-    only on api_url/api/v2/; columns = the first record's attributes
+    only on api_url/api/v2/; columns = the first record's attributes; a ledger run's workers share
+    one token, refreshed one at a time under a store lock (connectors/tokens.py, jobs/credentials.py,
+    run_credentials sealed under the ledger key, migration 0042; gap T117 S9b)
   - slack.py (gap T99): the channels the customer's internal app was added to (bot token; never
     joins, never DMs; channels it is not in counted); one JSONL document per channel per month
     (message text only, threads after their parent, a count line first); closed months skipped
@@ -278,8 +300,17 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   - gdrive.py (gap T55): Google Drive files via the Drive API v3; a service account's JWT
     signed here (RS256, drive.readonly; optional delegated `subject`); a folder or shared
     drive, subfolders included; Docs/Sheets/Slides exported to DOCX/XLSX/PDF, other Google
-    types and shortcuts skipped; md5/version change token; needs internet (no air gap)
-  - http.py: the SaaS connectors' HTTPS client (https only, no redirects, 429/503 retried)
+    types and shortcuts skipped; md5/version change token; a large file streamed, an export
+    never (gap T116); needs internet (no air gap); with `changes: delta` changes runs from
+    Drive's changes feed (gap T117 S9c3: the start page token and a folder map of ids and keyed
+    name digests; each folder whose files changed listed once for exact names)
+  - http.py: the SaaS connectors' HTTPS client (https only, no redirects, 429/503 retried); a
+    body short of its Content-Length refused; stream() a block at a time (gap T116)
+  - budget.py (gap T117): a provider's Retry-After kept in the store for its scope (Graph: tenant
+    and app; else the source), so no worker asks before then; waits up to 60 s slept, longer ones
+    deferred, never slept (a plain run records the object throttled, a ledger task waits in the
+    ledger, MAX_DEFERRALS); a job's opt-in requests_per_minute shared by every worker (store table
+    provider_budgets, migration 0041; scopes as digests); http.py and spserver.py ask it
 - transform/folder.py: `privacy-scan redact --source DIR --target DIR [--policy FILE]`: redacted
   copies of a folder's files (policy file, source type file; writer; re-scan) in a new or empty
   target outside the source; never in place; counts only
@@ -339,6 +370,23 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 ### Persistence
 - store/store.py: owns every write (SQLAlchemy Core; SQLite WAL or Postgres via
   PII_STORE_URL). Lease generations fence writers; a stale writer gets LeaseLost.
+  One object's findings go in statements of at most FINDINGS_BATCH rows, in its one transaction (gap T119).
+  The Findings page's sources scope is filtered, counted (GROUP BY) and paged in SQL (gap T121), by
+  keyset: `after` a row's id, answered with `next_after` (gap T132; offset still accepted).
+  Each scheduled source's figures (objects read, values by type and tier, by week first found) are kept
+  when a run of it ends or a reviewer's mark changes them, and read from there (store table
+  source_summaries, migration 0044; gap T131): a run in progress shows in Active Scans, not the totals.
+  The task ledger (gap T114, PostgreSQL only, table tasks, migration 0039): claims with SKIP LOCKED,
+  commits fenced on the claim's generation and the run's lease; raw object references sealed under
+  PII_LEDGER_KEY_FILE (jobs/tasks.py), never stored plain; a task told to wait by its provider is
+  deferred (not_before, tasks.deferrals, migration 0041; gap T117); a Pause or Stop gives out no
+  more tasks, then pauses the run (Resume goes on as the same run) or cancels the rest (gap T118);
+  a ledger run's alerts are enqueued as it ends and sent by the worker that ended it (gap T122);
+  its retention rules judge every object against the date the run started (gap T123); bulk discovery
+  stays read only: a job copied after each run is refused (gap T128, infra R29); copybooks' layouts
+  are in the run's settings hash, checked by each worker (gap T125); a changes: delta job's
+  discovery takes the change checkpoint, kept as the run ends (changes runs stay plain; gap T126); while its every task waits on its provider, live workers renew its lease (gap T127); `serve --ledger` queues due
+  full runs, its changes runs waiting while a run holds the source (gap T129)
 - store/migrations/: Alembic schema versions
 
 ### Other
@@ -385,8 +433,15 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - API: uvicorn pii_app.api:app --host 127.0.0.1 --no-access-log
 - Worker: python -m pii_app.worker
 - Scheduled jobs: privacy-scan run --job job.yaml | privacy-scan serve --job a.yaml --job b.yaml
+- One changes run from a job's change feed (gap T117 S9c; job `changes: delta`, SharePoint and OneDrive):
+  privacy-scan run --job job.yaml --changes
+- One run shared by many workers (gap T114; PostgreSQL and PII_LEDGER_KEY_FILE): privacy-scan run --job a.yaml --ledger,
+  then python -m pii_app.worker --role all on each machine (jobs/ledger.py); on a schedule: privacy-scan serve --job a.yaml --ledger
+  (gap T129: due full runs queued for the workers, watch and change-feed runs kept in serve); or per job,
+  `ledger: true` in the job file (gap T130, fs and s3 only): plain run and serve queue that job's full runs
 - Inventory report: privacy-scan report --job job.yaml [--format html|jsonl|summary] [--out file]
 - Operations: privacy-scan runs --job job.yaml | privacy-scan sources test --job job.yaml
+- Where the data is, before a large scan (gap T111): privacy-scan sources estate --job a.yaml [--job b.yaml] (listing counts and bytes; reads no content)
 - Transformed copy of a SQL source: privacy-scan transform --job job.yaml (job `transform:`)
 - Redacted copy of a folder: privacy-scan redact --source DIR --target DIR [--policy config/policy.example.yaml]
   (runbooks in docs/runbooks/)
