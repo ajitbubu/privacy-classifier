@@ -77,11 +77,13 @@ Safety:
 
 import fnmatch
 import hashlib
+import math
 import os
 import re
 import ssl
 import tempfile
 import threading
+import time
 import warnings
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -95,6 +97,11 @@ from .base import AssetReadError, AssetRef, Part, Parts, SourceError, read_secre
 
 STATEMENT_TIMEOUT_MS = 60_000
 EXACT_COUNT_LIMIT = 1_000_000  # above this estimate, no count(*), no sort
+# gap T142 (infra R10): a read waits this long, asking again every REPLICA_POLL_SECONDS, for a
+# replica lagging past the job's max_replica_lag_seconds, then the table fails (read next run).
+REPLICA_WAIT_SECONDS = 60
+REPLICA_POLL_SECONDS = 5
+_sleep = time.sleep
 MYSQL = ("mysql", "mariadb")  # SQLAlchemy's dialect names for MySQL and MariaDB (gap T57)
 ORACLE_OPTIONS = ("protocol", "ssl_server_dn_match")  # read here, never passed on (gap T61)
 MSSQL_OPTIONS = ("encrypt", "tls_ca")  # read here, never passed on (gap T62)
@@ -298,6 +305,29 @@ def _estimate(conn: sa.Connection, table: sa.Table) -> tuple[int | None, bool]:
     return int(row[0]), True
 
 
+def _replica_lag(conn: sa.Connection) -> float | None:
+    """gap T142 (infra R10): how many seconds the data a replica has applied is behind its primary,
+    None when the connection is not a replica. PostgreSQL: none behind once everything received is
+    replayed (an idle primary sends nothing, so a caught-up standby is 0, not its idle time), else
+    the time since the last transaction replayed; MySQL and MariaDB: Seconds_Behind_Source
+    (_Master). Replication that is stopped or has replayed nothing yet is lagging without end."""
+    if conn.dialect.name == "postgresql":
+        row = conn.execute(sa.text(
+            "SELECT pg_is_in_recovery(), CASE WHEN pg_last_wal_receive_lsn() IS NOT DISTINCT FROM "
+            "pg_last_wal_replay_lsn() THEN 0 ELSE "
+            "EXTRACT(EPOCH FROM now() - pg_last_xact_replay_timestamp()) END")).first()
+        if row is None or not row[0]:
+            return None
+        return math.inf if row[1] is None else max(0.0, float(row[1]))
+    if conn.dialect.name in MYSQL:
+        status = conn.execute(sa.text("SHOW REPLICA STATUS")).mappings().first()
+        if status is None:
+            return None
+        value = status.get("Seconds_Behind_Source", status.get("Seconds_Behind_Master"))
+        return math.inf if value is None else float(value)
+    raise SourceError("sql_replica_lag_unsupported")
+
+
 def _data_bytes(conn: sa.Connection, table: sa.Table) -> int | None:
     """gap T139: the bytes a table's rows take by its catalogue, indexes left out: PostgreSQL's
     pg_table_size (TOAST included), MySQL's and MariaDB's data_length. None for a view, a
@@ -384,8 +414,10 @@ class SqlConnector:
     def __init__(self, url_secret: str, *, schemas: list[str] | None = None,
                  include: list[str] | None = None, exclude: list[str] | None = None,
                  mode: str = "sampled", sample_rows: int = 1000,
-                 mask: Callable[[str], str] = lambda name: name):
+                 mask: Callable[[str], str] = lambda name: name,
+                 max_replica_lag_seconds: int | None = None):
         self.url_secret = url_secret
+        self.max_replica_lag_seconds = max_replica_lag_seconds  # gap T142
         self.schemas = schemas
         self.include = include or ["*"]
         self.exclude = exclude or []
@@ -529,9 +561,33 @@ class SqlConnector:
                 raise AssetReadError("sql_table_unreadable") from None
         return self._tables[ref.locator]
 
+    def replica_ready(self) -> None:
+        """gap T142 (infra R10): with max_replica_lag_seconds set, wait until the replica is within
+        it, asking every REPLICA_POLL_SECONDS for up to REPLICA_WAIT_SECONDS, then fail the table
+        (sql_replica_lagging; the next run reads it). A connection that is not a replica, or whose
+        lag cannot be read, stops the source: the job asked to read a replica, never the primary."""
+        if self.max_replica_lag_seconds is None:
+            return
+        waited = 0
+        while True:
+            try:
+                with self.engine().connect() as conn:
+                    lag = _replica_lag(conn)
+            except sa.exc.SQLAlchemyError:
+                raise SourceError("sql_replica_status_unreadable") from None
+            if lag is None:
+                raise SourceError("sql_not_a_replica")
+            if lag <= self.max_replica_lag_seconds:
+                return
+            if waited >= REPLICA_WAIT_SECONDS:
+                raise AssetReadError("sql_replica_lagging")
+            _sleep(REPLICA_POLL_SECONDS)
+            waited += REPLICA_POLL_SECONDS
+
     def probe(self, ref: AssetRef) -> None:
         """Read one row (for `sources test`)."""
         table = self._table(ref)
+        self.replica_ready()
         try:
             with self.engine().connect() as conn:
                 conn.execute(sa.select(*table.columns).limit(1)).all()
@@ -571,6 +627,7 @@ class SqlConnector:
         whole = "partial:binary_columns_skipped" if binary else "full"
         if not textual:
             return [], whole, {**extra, "rows_total": None}
+        self.replica_ready()  # gap T142
         try:
             with self.engine().connect() as conn:
                 estimate, pages = _estimate(conn, table) if self.mode == "sampled" else (None, False)
@@ -735,6 +792,7 @@ class TableParts(Parts):
             query = sa.select(*self.textual, *self.key).order_by(*self.key).limit(self.size)
             if last is not None:
                 query = query.where(after(self.key, last))
+            self.connector.replica_ready()  # gap T142: before every part
             try:
                 with self.connector.engine().connect() as conn:  # one short transaction a part
                     rows = [tuple(r) for r in conn.execute(query)]

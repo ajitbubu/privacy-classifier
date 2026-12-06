@@ -207,7 +207,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     sample; gap T115) |
     metadata_only (column names only, tier NAME_BASED_CANDIDATE, never findings);
     read-only connection, URL from a secret file, binary columns skipped (and columns whose
-    values are bytes: spatial types); MySQL and MariaDB through PyMySQL (`mysql` extra; gap T57);
+    values are bytes: spatial types); with job `max_replica_lag_seconds` a replica read only while
+    within it, each table and part waiting up to 60 s (gap T142); MySQL and MariaDB through PyMySQL
+    (`mysql` extra; gap T57);
     Oracle through python-oracledb thin (`oracle` extra; gap T61): sql.oracle_dsn builds the
     descriptor (SQLAlchemy drops protocol=tcps), each transaction SET TRANSACTION READ ONLY;
     SQL Server through pymssql (`mssql` extra; gap T62): encrypt=verify by default, via a private

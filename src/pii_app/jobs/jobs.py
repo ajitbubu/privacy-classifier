@@ -111,6 +111,9 @@ class SqlSource(_Strict):
     exclude: list[str] = Field(default_factory=list)
     mode: Literal["sampled", "full", "metadata_only"] = "sampled"
     sample_rows: int = Field(default=1000, ge=1, le=100_000)
+    # gap T142 (infra R10): read a replica only while it is at most this far behind its primary
+    # (PostgreSQL, MySQL, MariaDB); off by default.
+    max_replica_lag_seconds: int | None = Field(default=None, ge=0, le=86_400)
 
 
 class Db2iSource(_Strict):
@@ -910,7 +913,8 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
         mask = (lambda name: mask_locator(name, keyring.fingerprint)) if keyring else (lambda n: n)
         return SqlConnector(source.url_secret, schemas=source.schemas, include=source.include,
                             exclude=source.exclude, mode=source.mode,
-                            sample_rows=source.sample_rows, mask=mask)
+                            sample_rows=source.sample_rows, mask=mask,
+                            max_replica_lag_seconds=source.max_replica_lag_seconds)
     if source.kind == "sap_rfc":  # gap T105
         from ..connectors.sap_rfc import SapRfcConnector
 
