@@ -30,8 +30,10 @@ so every object of a run is read alike; another's claim fails with ledger_config
 Alerts (gap T122): each object's commit keeps its new findings by data type and tier and any
 schema drift; the run's last transaction enqueues the events run_job would (compose_events), and
 the worker that ended it delivers them. Retention rules (gap T123): every worker judges the run's
-objects against the date the run started, recorded with its versions. Not in ledger runs yet
-(refused, ledger_unsupported): transforms, change watches, change feeds and copybooks. Saved sources (web UI) keep running in the upload worker.
+objects against the date the run started, recorded with its versions. A transformed copy after
+each run (gap T124): a run that would end completed queues one more task, the copy, done fenced
+under the run's lease like any task; the run ends after it, the copy's counts in its summary.
+Not in ledger runs yet (refused, ledger_unsupported): change watches, change feeds and copybooks. Saved sources (web UI) keep running in the upload worker.
 """
 
 import logging
@@ -59,6 +61,7 @@ from .jobs import (
     RunOutcome,
     _scan_asset,
     _schema_drift,
+    _transform_after_run,
     baseline_manifest,
     build_connector,
     run_versions,
@@ -78,7 +81,7 @@ MAX_DEFERRALS = 12  # gap T117: then the object is recorded throttled, never wai
 def check_ledger_job(job: Job) -> None:
     """What a ledger run cannot honour yet is refused by field, never dropped."""
     fields = [name for name, value in (
-        ("transform", job.transform), ("watch", job.watch),
+        ("watch", job.watch),
         ("changes", job.changes == "delta"),  # gap T117 S9c: plain runs only
         ("source.copybooks", getattr(job.source, "copybooks", None))) if value]
     if fields:
@@ -337,6 +340,8 @@ class LedgerWorker:
                     using_tokens(SharedTokens(self.store, self.key, claim.run_id)):
                 if claim.kind == "discover":
                     self._discover(claim, context)
+                elif claim.kind == "transform":
+                    self._transform(claim)
                 else:
                     self._read(claim, context)
         except LeaseLost:  # replaced, or the run lost its source: it writes nothing more
@@ -379,6 +384,13 @@ class LedgerWorker:
             return
         self.store.finish_task(claim)
         self.store.ledger_progress(claim.run_id)
+
+    def _transform(self, claim: TaskClaim) -> None:
+        """gap T124: the transformed copy of a completed run's tables, as run_job writes it
+        after a completed run (gap T27b), under the run's lease; its counts go in the summary."""
+        snapshot, _versions = self.store.run_job_state(claim.run_id)
+        result = _transform_after_run(Job.model_validate(snapshot), self.pipeline, self.settings)
+        self.store.finish_task(claim, outcome=result)
 
     def _read(self, claim: TaskClaim, context: _RunContext) -> None:
         if claim.ref_sealed is None:

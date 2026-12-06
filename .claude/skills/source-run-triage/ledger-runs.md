@@ -15,7 +15,7 @@ run finishes when no task is ready or claimed.
 | `ledger_config_mismatch` | a worker with other detection settings than the run's (`scan_config_hash`); align settings or stop that worker |
 | `ledger_ref_missing`, `ledger_ref_unreadable` | a sealed reference missing, or another ledger key |
 | run `failed` with the discovery's code | the listing failed: see [connector-errors.md](connector-errors.md) |
-| `ledger_unsupported` at start | the job uses transforms, watch, changes: delta or copybooks (alerts and retention rules work: gap T122, T123) |
+| `ledger_unsupported` at start | the job uses watch, changes: delta or copybooks (alerts, retention rules and transforms work: gap T122-T124) |
 
 3. Deferred tasks waiting on a provider: see [throttling.md](throttling.md).
 4. A run whose workers all stopped keeps its lease until stale; a new run then marks it
