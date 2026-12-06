@@ -371,7 +371,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - store/store.py: owns every write (SQLAlchemy Core; SQLite WAL or Postgres via
   PII_STORE_URL). Lease generations fence writers; a stale writer gets LeaseLost.
   One object's findings go in statements of at most FINDINGS_BATCH rows, in its one transaction (gap T119).
-  The Findings page's sources scope is filtered, counted (GROUP BY) and paged in SQL (gap T121).
+  The Findings page's sources scope is filtered, counted (GROUP BY) and paged in SQL (gap T121), by
+  keyset: `after` a row's id, answered with `next_after` (gap T132; offset still accepted).
   Each scheduled source's figures (objects read, values by type and tier, by week first found) are kept
   when a run of it ends or a reviewer's mark changes them, and read from there (store table
   source_summaries, migration 0044; gap T131): a run in progress shows in Active Scans, not the totals.

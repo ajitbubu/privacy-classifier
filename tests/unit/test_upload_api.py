@@ -573,3 +573,20 @@ def test_ordinary_unicode_names_are_still_accepted():
 def test_a_scan_keeps_the_name_it_was_given(client):
     scan_id = new_scan(client)
     assert client.get(f"/v1/upload-scans/{scan_id}", headers=AUTH).json()["name"] == "Q3 records"
+
+
+def test_findings_page_after_a_row(client):
+    """gap T132 (infra T10): GET /v1/findings?after=<id> gives the page after that row;
+    an id that is no row is refused, never read as the first page."""
+    scan_id = new_scan(client, (("notes.txt", CONTENT), ("more.txt", CONTENT)))
+    client.post(f"/v1/upload-scans/{scan_id}/start", json={"pack": "GDPR"}, headers=AUTH)
+    run_worker()
+    whole = client.get("/v1/findings?status=all", headers=AUTH).json()
+    assert len(whole["rows"]) == 2 and whole["next_after"] is None
+    first = client.get("/v1/findings?status=all&limit=1", headers=AUTH).json()
+    assert first["next_after"] == whole["rows"][0]["id"]
+    second = client.get(f"/v1/findings?status=all&limit=1&after={first['next_after']}",
+                        headers=AUTH).json()
+    assert [r["id"] for r in second["rows"]] == [whole["rows"][1]["id"]]
+    response = client.get("/v1/findings?status=all&after=no-such-id", headers=AUTH)
+    assert (response.status_code, response.json()["detail"]) == (400, "after_not_found")

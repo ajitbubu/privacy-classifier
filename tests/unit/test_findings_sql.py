@@ -141,3 +141,64 @@ def test_one_finding_and_the_export_are_asked_alike(store):
     lines = export_csv(store, "sources", "all", None, None, None, "crm").splitlines()
     want = reference(store, "all", None, None, None, "crm")[0]
     assert len(lines) - 1 == len(want) > 0
+
+
+# gap T132 (infra T10, R22): keyset pages, the rows after a given row in the list's order
+def keyset_pages(store, size, **filters):
+    pages, after = [], None
+    while True:
+        page = list_findings(store, "sources", limit=size, after=after, **filters)
+        pages.append(page["rows"])
+        after = page["next_after"]
+        if after is None:
+            return pages
+
+
+def test_keyset_pages_are_the_whole_list_in_order(store):
+    sources = sorted({r["source_id"] for r in _SourceQuery(store, "").rows("all", None, None, None)})
+    for filters in ({"status": "all"}, {"status": "needs_action"}, {"status": "not_sensitive"},
+                    {"status": "all", "source": sources[0]}, {"status": "all", "query": "csv"},
+                    {"status": "open", "category": "pi", "pack": "GDPR"}):
+        whole = list_findings(store, "sources", limit=10_000, **filters)
+        for size in (1, 4, 7):
+            pages = keyset_pages(store, size, **filters)
+            assert [r for p in pages for r in p] == whole["rows"], (filters, size)
+            assert all(len(p) == size for p in pages[:-1])
+    assert len(keyset_pages(store, 4, status="all")) > 5
+
+
+def test_a_row_marked_meanwhile_shifts_no_keyset_page(store):
+    """On the needs-action tab a reviewer's mark takes a row out: an offset page then skips the
+    row that moved up into its place; the keyset page after the last row seen does not."""
+    first = list_findings(store, "sources", status="needs_action", limit=5)
+    store.suppress_finding(first["rows"][0]["id"], "reviewed", "alex")
+    whole = list_findings(store, "sources", status="needs_action", limit=10_000)["rows"]
+    want = [r["id"] for r in whole]
+    start = want.index(first["rows"][-1]["id"]) + 1
+    keyset = list_findings(store, "sources", status="needs_action", limit=5,
+                           after=first["next_after"])["rows"]
+    assert [r["id"] for r in keyset] == want[start:start + 5]
+    by_offset = list_findings(store, "sources", status="needs_action", offset=5, limit=5)["rows"]
+    assert by_offset[0]["id"] == want[start + 1]  # the offset page skipped want[start]
+
+
+def test_a_keyset_page_reads_one_page_of_rows(store, monkeypatch):
+    after = list_findings(store, "sources", status="all", limit=30)["next_after"]
+    seen = []
+    real = store.source_findings
+
+    def spy(**kwargs):
+        rows = real(**kwargs)
+        seen.append((kwargs["after"], kwargs["offset"], len(rows)))
+        return rows
+
+    monkeypatch.setattr(store, "source_findings", spy)
+    list_findings(store, "sources", status="all", limit=5, after=after)
+    assert seen == [(after, 0, 5)]
+
+
+def test_an_unknown_row_to_page_after_is_refused(store):
+    with pytest.raises(LookupError):
+        list_findings(store, "sources", status="all", after="no-such-id")
+    last = list_findings(store, "sources", status="all", limit=10_000)
+    assert last["next_after"] is None

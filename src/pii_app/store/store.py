@@ -2418,11 +2418,15 @@ class Store:
     def source_findings(self, *, text: str = "", names: dict[str, str] | None = None,
                         entities: list[str] | None = None, source_id: str | None = None,
                         suppressed: bool | None = None, finding_id: str | None = None,
-                        offset: int = 0, limit: int | None = None) -> list[dict[str, Any]]:
+                        offset: int = 0, limit: int | None = None,
+                        after: str | None = None) -> list[dict[str, Any]]:
         """The scheduled sources' findings (_source_findings_of), with the source, the masked
         locator, when each was first seen and any reviewer's Not Sensitive mark, newest first.
         Identity and counts only. gap T121 (infra R36, T10): filtered and paged here, so a page
-        reads one page of rows however many findings there are."""
+        reads one page of rows however many findings there are. after (gap T132, infra T10):
+        a finding's id; only the rows after it in this order, whatever the filters, so a deep page
+        costs what the first does and a row marked or found meanwhile shifts no page. An id
+        that is no longer a finding raises LookupError."""
         first = runs.alias("first")
         query = (self._source_findings_of(
             findings.c.id, findings.c.entity, findings.c.score, findings.c.structural_path,
@@ -2449,6 +2453,21 @@ class Store:
         if limit is not None:
             query = query.limit(limit)
         with self._read() as conn:
+            if after is not None:  # gap T132: keyset, (newest first, then the rest ascending)
+                mark = conn.execute(
+                    sa.select(first.c.started_ms, assets.c.locator, findings.c.structural_path,
+                              findings.c.entity, findings.c.id)
+                    .join(assets, findings.c.asset_id == assets.c.id)
+                    .join(first, first.c.id == findings.c.first_seen_run_id)
+                    .where(findings.c.id == after)).first()
+                if mark is None:
+                    raise LookupError("after_not_found")
+                rest = sa.tuple_(assets.c.locator, findings.c.structural_path, findings.c.entity,
+                                 findings.c.id)
+                query = query.where(sa.or_(
+                    first.c.started_ms < mark[0],
+                    sa.and_(first.c.started_ms == mark[0],
+                            rest > sa.tuple_(*(sa.literal(v) for v in mark[1:])))))
             return [dict(r._mapping) for r in conn.execute(query).all()]
 
     def source_finding_groups(self, *, text: str = "",

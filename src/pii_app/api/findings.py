@@ -120,14 +120,14 @@ class _SourceQuery:
 
     def rows(self, status: str, category: str | None, pack: set[str] | None,
              source: str | None, offset: int = 0, limit: int | None = None,
-             finding_id: str | None = None) -> list[dict[str, Any]]:
+             finding_id: str | None = None, after: str | None = None) -> list[dict[str, Any]]:
         suppressed = {"needs_action": False, "open": False, "not_sensitive": True}.get(status)
         if status not in ("all", "needs_action", *SOURCE_STATUSES):
             return []
         return [_source_row(item) for item in self.store.source_findings(
             text=self.text, names=self.names, entities=self.entities(category, pack),
             source_id=source or None, suppressed=suppressed, finding_id=finding_id,
-            offset=offset, limit=limit)]
+            offset=offset, limit=limit, after=after)]
 
 
 def all_rows(store: Store, scope: Scope) -> tuple[list[dict[str, Any]], bool]:
@@ -160,10 +160,14 @@ def _matches(row: dict[str, Any], status: str, category: str | None, pack: set[s
 def list_findings(store: Store, scope: Scope, status: str = "needs_action",
                   category: str | None = None, pack: str | None = None,
                   source: str | None = None, query: str = "", offset: int = 0,
-                  limit: int = 50) -> dict[str, Any]:
+                  limit: int = 50, after: str | None = None) -> dict[str, Any]:
+    """after (gap T132, infra T10): a row's id instead of offset: the page of rows after it in
+    the list's order (keyset); next_after names the row to ask after for the next page. An id
+    that is no longer a row raises LookupError."""
     pack_set = set(pack_entities(pack)) if pack else None
     if scope == "sources":
-        return _list_sources(store, status, category, pack_set, source, query, offset, limit)
+        return _list_sources(store, status, category, pack_set, source, query, offset, limit,
+                             after)
     rows, truncated = all_rows(store, scope)
     statuses = UPLOAD_STATUSES
     # Counts for the tabs and the category buttons follow every filter but their own.
@@ -184,7 +188,13 @@ def list_findings(store: Store, scope: Scope, status: str = "needs_action",
     names: dict[str, str] = {}
     for r in rows:
         names.setdefault(r["source_id"], r["source_name"])
-    return _page(scope, statuses, by_status, by_category, by_type, names, len(matching), offset,
+    total = len(matching)
+    if after is not None:  # gap T132: the rows after that one in the whole list, whatever its status
+        place = {r["id"]: i for i, r in enumerate(rows)}
+        if after not in place:
+            raise LookupError("after_not_found")
+        matching = [r for r in matching if place[r["id"]] > place[after]]
+    return _page(scope, statuses, by_status, by_category, by_type, names, total, offset,
                  limit, matching[offset:offset + limit], truncated)
 
 
@@ -206,12 +216,15 @@ def _page(scope: Scope, statuses: tuple[str, ...], by_status: Counter[str],
         "offset": offset,
         "limit": limit,
         "rows": rows,
+        # gap T132: the row to ask after for the next page (a last page may still name one)
+        "next_after": rows[-1]["id"] if len(rows) == limit else None,
         "truncated": truncated,
     }
 
 
 def _list_sources(store: Store, status: str, category: str | None, pack: set[str] | None,
-                  source: str | None, query: str, offset: int, limit: int) -> dict[str, Any]:
+                  source: str | None, query: str, offset: int, limit: int,
+                  after: str | None = None) -> dict[str, Any]:
     """gap T121: list_findings for the sources scope, counted and paged in the database."""
     asked = _SourceQuery(store, query)
     by_status: Counter[str] = Counter()
@@ -234,7 +247,7 @@ def _list_sources(store: Store, status: str, category: str | None, pack: set[str
         if status == "all" or state == status or (
                 status == "needs_action" and state in NEEDS_ACTION["sources"]):
             total += g["count"]
-    rows = asked.rows(status, category, pack, source, offset=offset, limit=limit)
+    rows = asked.rows(status, category, pack, source, offset=offset, limit=limit, after=after)
     return _page("sources", SOURCE_STATUSES, by_status, by_category, by_type, names, total,
                  offset, limit, rows, False)
 

@@ -159,3 +159,30 @@ def test_export_neutralises_formulas(env, monkeypatch):  # noqa: F811
     [record] = list(csv.reader(io.StringIO(
         export_csv(store, "uploads", "all", None, None, None, "")), strict=True))[1:]
     assert "'\tcmd" in record and "'\revil.txt" in record
+
+
+def test_upload_items_page_by_keyset_too(env):  # noqa: F811
+    """gap T132 (infra T10): after a row's id, the rows after it, as in the sources scope; a row
+    whose outcome changed meanwhile still marks the place."""
+    store, storage = env
+    scan_id = scanned(store, storage, [PHONE_AND_EMAIL, EMAIL_TEXT])
+    whole = list_findings(store, "uploads", status="all")["rows"]
+    pages, after = [], None
+    while True:
+        page = list_findings(store, "uploads", status="all", limit=1, after=after)
+        pages.append(page["rows"])
+        after = page["next_after"]
+        if after is None:
+            break
+    assert [r for p in pages for r in p] == whole and len(whole) == 3
+    first = list_findings(store, "uploads", limit=1)
+    store.set_type_decision(scan_id, first["rows"][0]["entity"], "keep", None, "Helpline", "alex")
+    redact_all(store, storage, scan_id)  # the first row is no longer awaiting
+    rest = list_findings(store, "uploads", status="all", after=first["next_after"])["rows"]
+    assert [r["id"] for r in rest] == [r["id"] for r in whole[1:]]
+    try:
+        list_findings(store, "uploads", after="no-such-id")
+    except LookupError:
+        pass
+    else:
+        raise AssertionError("an unknown row was paged after")

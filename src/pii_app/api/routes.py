@@ -1318,8 +1318,13 @@ def get_findings(scope: FindingScope = "uploads", status: FindingStatus = "needs
                  source: str | None = Query(default=None, max_length=64),
                  q: str = Query(default="", max_length=200),
                  offset: int = Query(default=0, ge=0), limit: int = Query(default=50, ge=1, le=200),
+                 after: str | None = Query(default=None, max_length=64),
                  up: Uploads = Depends(uploads)) -> Any:
-    return list_findings(up.store, scope, status, category, pack, source, q, offset, limit)
+    try:  # gap T132: after, a row's id: the page after it (keyset)
+        return list_findings(up.store, scope, status, category, pack, source, q, offset, limit,
+                             after)
+    except LookupError:
+        raise HTTPException(400, "after_not_found") from None
 
 
 @app.get("/v1/findings/export", dependencies=[Depends(authenticate)], response_model=None)
