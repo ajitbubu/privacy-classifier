@@ -160,8 +160,11 @@ def _ledger_summary(found: Any, versions: Any) -> dict[str, Any]:
     cancelled are counted apart, never as failures (gap T118)."""
     counts: dict[str, int] = {}
     failures: dict[str, int] = {}
+    connector: dict[str, int] = {}  # gap T134: the connector's counters, as run_job's summary
     new = exceeding = 0
     for task in found:
+        for key, n in ((task.outcome or {}).get("connector") or {}).items():
+            connector[key] = connector.get(key, 0) + int(n)
         if task.kind != "read":
             continue
         if task.status == "cancelled":
@@ -180,6 +183,7 @@ def _ledger_summary(found: Any, versions: Any) -> dict[str, Any]:
         exceeding += bool(outcome.get("exceeds_retention"))
     ledger_versions = (versions or {}).get("ledger", {})
     summary: dict[str, Any] = {"assets": counts, "failures": failures, "new_findings": new,
+                               "connector": connector,
                                "full_rescan": bool(ledger_versions.get("full_rescan", False)),
                                "ledger": {"tasks": len(found)}}
     if ledger_versions.get("retention"):  # gap T123: as run_job's summary says it

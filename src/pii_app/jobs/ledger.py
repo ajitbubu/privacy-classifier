@@ -201,6 +201,18 @@ class _RunContext:
     feed: bool = False  # gap T126: the discovery takes the change checkpoint
 
 
+def _counted(connector: Any) -> dict[str, int]:
+    """gap T134: the connector's own counters (objects it skipped and why), counts only."""
+    stats = getattr(connector, "stats", None) or {}
+    return {k: v for k, v in stats.items() if isinstance(v, int) and not isinstance(v, bool)}
+
+
+def _grown(before: dict[str, int], after: dict[str, int], every: bool = False) -> dict[str, int]:
+    """How much each counter grew during one task (every: zeros too, so the run's summary names
+    each counter as run_job's does)."""
+    return {k: v - before.get(k, 0) for k, v in after.items() if every or v != before.get(k, 0)}
+
+
 class _Deferral(Exception):
     """gap T117: the task's provider asked to be left alone until until_ms."""
 
@@ -212,8 +224,10 @@ class _TaskStore:
     """The store as _scan_asset sees it in a ledger run: its one record_asset is the task's
     commit (with what became of the object), every read is the store's own."""
 
-    def __init__(self, store: Store, claim: TaskClaim, budget: Budget | None = None):
+    def __init__(self, store: Store, claim: TaskClaim, budget: Budget | None = None,
+                 counted: Any = None):
         self._store, self._claim, self._budget = store, claim, budget
+        self._counted = counted  # gap T134: the connector counters this read grew
         self._found = self._new = 0  # gap T115: what the earlier parts of a table wrote
         self._new_by: dict[str, int] = {}
         self._before: Any = _UNREAD  # gap T122: the asset as it was before this run read it
@@ -251,6 +265,9 @@ class _TaskStore:
             else {"result": "scanned", "found": self._found + len(stored)})
         if any(item.get("status") == "exceeds" for item in asset.metadata.get("retention", [])):
             outcome["exceeds_retention"] = True  # gap T123: counted in the run's summary
+        grown = self._counted() if self._counted is not None else {}
+        if grown:
+            outcome["connector"] = grown  # gap T134: added up in the run's summary
         return self._store.commit_task(self._claim, asset, stored, events, looked_for,
                                        outcome={**outcome, "new": self._new,
                                                 "new_by": self._new_by,
@@ -398,6 +415,7 @@ class LedgerWorker:
 
     def _discover(self, claim: TaskClaim, context: _RunContext) -> None:
         pages, cursor, link = discovery(context.connector), None, None
+        before = _counted(context.connector)  # gap T134: what the listing skipped, and why
         try:
             if context.feed:  # gap T126: taken before the listing, so no change made meanwhile
                 link = context.connector.change_checkpoint()  # is missed (as run_job)
@@ -426,8 +444,11 @@ class LedgerWorker:
             return
         # gap T126: the checkpoint and the folder map this listing built (ids and keyed digests),
         # kept by the run when it ends completed or partial
-        self.store.finish_task(claim, outcome=None if link is None else {
-            "checkpoint": context.connector.checkpoint_state(link)})
+        outcome: dict[str, Any] = {
+            "connector": _grown(before, _counted(context.connector), every=True)}
+        if link is not None:
+            outcome["checkpoint"] = context.connector.checkpoint_state(link)
+        self.store.finish_task(claim, outcome=outcome)
         self.store.ledger_progress(claim.run_id)
 
     def _read(self, claim: TaskClaim, context: _RunContext) -> None:
@@ -441,7 +462,13 @@ class LedgerWorker:
             return
         locator = mask_locator(ref.locator, self.keyring.fingerprint)
         try:
-            _scan_asset(_TaskStore(self.store, claim, context.budget),  # type: ignore[arg-type]
+            before = _counted(context.connector)
+
+            def counted() -> dict[str, int]:
+                return _grown(before, _counted(context.connector))
+
+            _scan_asset(_TaskStore(self.store, claim, context.budget,  # type: ignore[arg-type]
+                                   counted),
                         claim.lease, context.connector, self.pipeline, self.keyring,
                         self.settings, ref, locator, context.config_hash, context.full_rescan,
                         context.rules, context.now_ms)

@@ -387,7 +387,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   are in the run's settings hash, checked by each worker (gap T125); a changes: delta job's
   discovery takes the change checkpoint, kept as the run ends (changes runs stay plain; gap T126); while its every task waits on its provider, live workers renew its lease (gap T127); `serve --ledger` queues due
   full runs, its changes runs waiting while a run holds the source (gap T129); a ledger worker waits
-  out a database that drops, and drills kill a worker, cut the database and restore it mid-run (gap T133)
+  out a database that drops, and drills kill a worker, cut the database and restore it mid-run (gap T133);
+  a ledger run's summary keeps the connector's counters as run_job's does, and S3 ledger runs are
+  compared with plain ones as file shares are (gap T134)
 - store/migrations/: Alembic schema versions
 
 ### Other

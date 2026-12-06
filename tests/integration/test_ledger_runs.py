@@ -112,6 +112,21 @@ def test_a_ledger_run_finds_exactly_what_a_run_finds(store, share):
     assert store.task_counts(queued.run_id)["done"] == 5  # the discovery and four files
 
 
+def test_a_ledger_run_counts_what_its_listing_skipped_as_a_run_does(store, share):
+    """gap T134 (infra T12, R30): the connector's counters (a link and a type it does not read)
+    are in the ledger run's summary as in run_job's, where before the ledger run dropped them."""
+    (share / "tool.exe").write_bytes(b"MZ")
+    (share / "link.txt").symlink_to(share / "notes.txt")
+    direct = run_job(job("direct", share), store=store, pipeline=Pipeline(), keyring=KEYRING,
+                     settings=SETTINGS, config=CONFIG)
+    queued = start(store, job("queued", share))
+    drain(worker(store, "w1"), worker(store, "w2"))
+    run = run_row(store, queued.run_id)
+    assert run.summary["connector"] == direct.summary["connector"]
+    assert direct.summary["connector"]["skipped_unsupported"] == 1
+    assert direct.summary["connector"]["skipped_symlink"] == 1
+
+
 def test_an_unchanged_source_is_skipped_on_the_next_ledger_run(store, share):
     start(store, job("queued", share))
     drain(worker(store))
