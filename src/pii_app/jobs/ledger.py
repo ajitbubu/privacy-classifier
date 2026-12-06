@@ -53,6 +53,8 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
+import sqlalchemy as sa
+
 from ..audit.keys import KeyRing, LedgerKey
 from ..connectors.base import SourceError, discovery, mask_locator
 from ..connectors.budget import Budget
@@ -303,9 +305,28 @@ class LedgerWorker:
                 self.store.ledger_progress(run_id)
         return bool(claims or finished or any(swept.values()))
 
-    def serve(self, stop: threading.Event, idle_seconds: float = 2.0) -> None:
+    def serve(self, stop: threading.Event, idle_seconds: float = 2.0,
+              max_wait_seconds: float = 60.0) -> None:
+        """Step until stopped. gap T133 (infra T12, F12): a database that drops (restarted,
+        failed over, restored) ends no worker: the error's type is logged, never its text, and
+        the worker waits, twice as long each time up to max_wait_seconds, then goes on. A claim
+        it held then goes stale and is claimed again; its writes were fenced, so none is kept
+        twice. Any other error still ends the worker."""
+        waited = 0.0
         while not stop.is_set():
-            if not self.step():
+            try:
+                busy = self.step()
+            except sa.exc.DBAPIError as exc:
+                if not (isinstance(exc, sa.exc.OperationalError) or exc.connection_invalidated):
+                    raise
+                waited = min(max_wait_seconds, max(idle_seconds, waited * 2))
+                log.warning("ledger_database_unavailable %s; waiting %.0f s",
+                            type(exc.orig).__name__ if exc.orig is not None else
+                            type(exc).__name__, waited)
+                stop.wait(waited)
+                continue
+            waited = 0.0
+            if not busy:
                 stop.wait(idle_seconds)
 
     def _close(self, run_id: str) -> None:
