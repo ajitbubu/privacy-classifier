@@ -346,7 +346,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   with a CEF body; UDP, TCP or TLS) or email (SMTP with STARTTLS/TLS); masked paths only
   to a destination with include_paths
 - jobs/report.py: inventory report (CSV or static HTML), always with coverage, finding
-  status and suppressions; findings JSONL (keyed value hash, score, action) and a summary (gap T48)
+  status and suppressions; findings JSONL (keyed value hash, score, action) and a summary (gap T48);
+  coverage with named denominators: objects apart from tables, columns as data elements, rows
+  read of totals (estimates labeled), the latest listing apart (gap T140)
   (also the upload scan's Download Report CSV, /v1/upload-scans/{id}/report)
 - api/inventory.py, api/inventory_export.py: the Data Inventory (web W60-W63): systems and their
   objects (latest listing only, mail rolled up per mailbox), object type and shape derived in one

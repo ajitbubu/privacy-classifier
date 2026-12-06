@@ -134,7 +134,57 @@ def summary(store: Store, source: str, source_id: str) -> dict[str, Any]:
             "by_detector": dict(sorted(detectors.items())), "by_action": dict(sorted(actions.items())),
             "by_status": dict(sorted(statuses.items())), "assets": len(assets),
             "assets_by_coverage": dict(sorted(Counter(
-                asset.coverage.split(":")[0] for asset in assets).items()))}
+                asset.coverage.split(":")[0] for asset in assets).items())),
+            "coverage": coverage(store, source_id, assets)}
+
+
+FULL_RUN_STATUSES = ("running", "paused", "completed", "partial", "failed", "stopped", "abandoned")
+READ_CLASSES = ("complete", "sampled", "partial", "metadata_only", "failed")
+
+
+def coverage(store: Store, source_id: str, assets: list[Any] | None = None) -> dict[str, Any]:
+    """gap T140 (infra R24): what was listed and what was read, each with its own denominator.
+    A table's columns are its data elements; files, collections and messages are objects, never
+    added to them. Objects and tables are counted by how their latest read went (inventory's
+    classes); records are a table's rows read of its total, a total the catalogue estimated
+    counted as an estimate and a table with none counted unknown. The latest full run's listing
+    (did it finish, and what its connector skipped, counts only) is apart from content coverage.
+    Objects no longer listed are left out: their findings are what the last read found."""
+    from ..api.inventory import columns_of, coverage_class
+
+    assets = store.assets_for_source(source_id) if assets is None else assets
+    unlisted = store.unlisted_asset_ids(source_id)
+    objects = dict.fromkeys(("listed", *READ_CLASSES), 0)
+    tables = dict.fromkeys(("listed", *READ_CLASSES), 0)
+    elements = {"listed": 0, "read": 0}
+    records = {"read": 0, "total": 0, "totals_estimated": 0, "totals_unknown": 0}
+    for asset in assets:
+        if asset.id in unlisted:
+            continue
+        meta = asset.asset_metadata or {}
+        read_class = coverage_class(asset.coverage)
+        columns = columns_of(meta, asset.coverage)
+        counted = tables if columns else objects
+        counted["listed"] += 1
+        counted[read_class] += 1
+        if not columns:
+            continue
+        elements["listed"] += columns["listed"]
+        elements["read"] += columns["read"]
+        rows_read, rows_total = meta.get("rows_read"), meta.get("rows_total")
+        if isinstance(rows_read, int):
+            records["read"] += rows_read
+        if isinstance(rows_total, int):
+            records["total"] += rows_total
+            records["totals_estimated"] += bool(meta.get("rows_total_estimated"))
+        else:
+            records["totals_unknown"] += 1
+    run = store.latest_run(source_id, FULL_RUN_STATUSES)
+    listing = {"latest_full_run": None if run is None else run.status,
+               "finished": run is not None and run.status in ("completed", "partial"),
+               "connector": dict(((run.summary or {}).get("connector") or {}) if run else {})}
+    return {"listing": listing, "objects": objects, "tables": tables, "data_elements": elements,
+            "records": records}
 
 
 SCAN_COLUMNS = [
@@ -203,6 +253,28 @@ def _table(headers: list[str], rows: list[list[Any]]) -> str:
     return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
 
+def _coverage_rows(found: dict[str, Any]) -> list[tuple[str, Any]]:
+    """gap T140: the HTML page's coverage lines, each with its denominator."""
+    listing, objects, tables = found["listing"], found["objects"], found["tables"]
+    elements, records = found["data_elements"], found["records"]
+    state = listing["latest_full_run"]
+    rows: list[tuple[str, Any]] = [
+        ("Listing", "never run" if state is None else
+         f"finished ({state})" if listing["finished"] else f"did not finish ({state})"),
+        ("Objects read fully", f"{objects['complete']} of {objects['listed']}"),
+    ]
+    if tables["listed"]:
+        estimated, unknown = records["totals_estimated"], records["totals_unknown"]
+        rows += [
+            ("Tables read fully", f"{tables['complete']} of {tables['listed']}"),
+            ("Data elements (columns) read", f"{elements['read']} of {elements['listed']}"),
+            ("Records (rows) read", f"{records['read']} of {records['total']}"
+             + (f"; {estimated} of the tables' totals are estimates" if estimated else "")
+             + (f"; {unknown} tables have no total" if unknown else "")),
+        ]
+    return rows
+
+
 def write_html(store: Store, source_id: str, source: str, out: TextIO) -> int:
     """The inventory report for one source as a single HTML page. Leads with
     the state of the source (never scanned, latest run failed, assets not fully
@@ -248,6 +320,7 @@ def write_html(store: Store, source_id: str, source: str, out: TextIO) -> int:
         ("Findings", len(findings)),
         ("New in the latest finished run", new),
         ("Assets not fully read", len(gaps)),
+        *_coverage_rows(coverage(store, source_id, assets)),
         ("Over a retention rule", len(over)),
         ("Suppressed by a reviewer", sum(1 for item in findings if item.suppressed_by)),
     ]
