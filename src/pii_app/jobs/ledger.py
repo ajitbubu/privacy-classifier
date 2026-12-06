@@ -27,8 +27,10 @@ finish_ledger_runs and control_run.
 
 A worker reads a run only with the detection settings the run started with (scan_config_hash),
 so every object of a run is read alike; another's claim fails with ledger_config_mismatch.
-Not in ledger runs yet (refused, ledger_unsupported): alerts, retention rules, transforms, change
-watches, change feeds (changes: delta) and copybooks. Saved sources (web UI) keep running in the upload worker.
+Alerts (gap T122): each object's commit keeps its new findings by data type and tier and any
+schema drift; the run's last transaction enqueues the events run_job would (compose_events), and
+the worker that ended it delivers them. Not in ledger runs yet (refused, ledger_unsupported):
+retention rules, transforms, change watches, change feeds (changes: delta) and copybooks. Saved sources (web UI) keep running in the upload worker.
 """
 
 import logging
@@ -45,7 +47,8 @@ from ..connectors.budget import using as using_budget
 from ..connectors.tokens import using as using_tokens
 from ..pipeline import Pipeline
 from ..settings import Settings
-from ..store.store import AssetRecord, LeaseLost, Store, TaskClaim
+from ..store.store import AssetRecord, LeaseLost, Store, TaskClaim, new_by_label
+from .alerts import build_sink, drain
 from .credentials import SharedTokens
 from .jobs import (
     EXIT_OK,
@@ -54,6 +57,7 @@ from .jobs import (
     RunnerConfig,
     RunOutcome,
     _scan_asset,
+    _schema_drift,
     baseline_manifest,
     build_connector,
     run_versions,
@@ -64,6 +68,7 @@ from .tasks import LedgerError, object_key, seal_ref, unseal_ref
 
 log = logging.getLogger(__name__)
 
+_UNREAD = object()  # gap T122: the asset's earlier state not asked for yet
 DISCOVER_KEY = "discover"  # a run's discovery task (an object key is 64 hex characters)
 PROGRESS_SECONDS = 5.0
 MAX_DEFERRALS = 12  # gap T117: then the object is recorded throttled, never waited on forever
@@ -72,7 +77,7 @@ MAX_DEFERRALS = 12  # gap T117: then the object is recorded throttled, never wai
 def check_ledger_job(job: Job) -> None:
     """What a ledger run cannot honour yet is refused by field, never dropped."""
     fields = [name for name, value in (
-        ("alerts", job.alerts), ("retention_rules_ref", job.retention_rules_ref),
+        ("retention_rules_ref", job.retention_rules_ref),
         ("transform", job.transform), ("watch", job.watch),
         ("changes", job.changes == "delta"),  # gap T117 S9c: plain runs only
         ("source.copybooks", getattr(job.source, "copybooks", None))) if value]
@@ -93,7 +98,7 @@ def start_ledger_run(job: Job, *, store: Store, pipeline: Pipeline, keyring: Key
     full_rescan = completed_before % job.full_rescan_every == job.full_rescan_every - 1
     config_hash = scan_config_hash(pipeline, settings)
     versions = {**run_versions(pipeline, keyring, config_hash),
-                "ledger": {"full_rescan": full_rescan},
+                "ledger": {"full_rescan": full_rescan, "first_run": completed_before == 0},
                 "baseline": baseline_manifest(job, keyring, config_hash, store.clock())}  # gap T120
     run_id, lease = store.start_run(source_id, job.model_dump(mode="json"), versions,
                                     stale_after_ms=int(config.stale_after_seconds * 1000))
@@ -101,7 +106,55 @@ def start_ledger_run(job: Job, *, store: Store, pipeline: Pipeline, keyring: Key
         return RunOutcome(run_id, "skipped_locked", {}, EXIT_OK)
     store.add_tasks(lease, [{"id": str(uuid.uuid4()), "kind": "discover",
                              "object_key": DISCOVER_KEY}])
+    if job.alerts:  # gap T122: what earlier runs left pending goes first, as run_job sends it
+        drain(store, source_id, job.name, [build_sink(a) for a in job.alerts],
+              int(config.claim_ttl_seconds * 1000))
     return RunOutcome(run_id, "queued", {}, EXIT_OK)
+
+
+def compose_events(snapshot: dict[str, Any], versions: dict[str, Any] | None, run_id: str,
+                   status: str, summary: dict[str, Any],
+                   found: list[Any]) -> list[tuple[str, dict[str, Any]]]:
+    """gap T122: a ledger run's alert events from its tasks' outcomes, as run_job composes
+    them: new findings by data type and tier with the objects' ids (masked locators only for a
+    destination with include_paths), the failures of a partial run, and schema drift (tables
+    changed; new tables once the source has had a run). Nothing when the job has no alerts."""
+    job = Job.model_validate(snapshot)
+    if not job.alerts:
+        return []
+    by_entity: dict[str, int] = {}
+    by_tier: dict[str, int] = {}
+    asset_ids, locators, drifted, new_tables = [], [], [], []
+    first_run = bool((versions or {}).get("ledger", {}).get("first_run", False))
+    for task in found:
+        outcome = task.outcome or {}
+        if task.kind != "read" or task.status != "done" or "asset_id" not in outcome:
+            continue
+        for label, count in outcome.get("new_by", {}).items():
+            entity, tier = label.split("|", 1)
+            by_entity[entity] = by_entity.get(entity, 0) + count
+            by_tier[tier] = by_tier.get(tier, 0) + count
+        if outcome.get("new_by"):
+            asset_ids.append(outcome["asset_id"])
+            locators.append(task.locator)
+        if outcome.get("drift"):
+            drifted.append({"asset_id": outcome["asset_id"], **outcome["drift"]})
+        if outcome.get("first_seen") and not first_run:
+            new_tables.append(outcome["asset_id"])
+    events: list[tuple[str, dict[str, Any]]] = []
+    if by_entity:
+        payload: dict[str, Any] = {"run_id": run_id, "new_findings": sum(by_entity.values()),
+                                   "by_entity": by_entity, "by_tier": by_tier,
+                                   "asset_ids": asset_ids[:200]}
+        if any(alert.include_paths for alert in job.alerts):
+            payload["locators"] = locators[:200]
+        events.append(("new_findings", payload))
+    if status == "partial" and summary.get("failures"):
+        events.append(("run_partial", {"run_id": run_id, "failures": summary["failures"]}))
+    if drifted or new_tables:  # gap C4: masked column names, no values
+        events.append(("schema_drift", {"run_id": run_id, "tables": drifted[:200],
+                                        "new_table_asset_ids": new_tables[:200]}))
+    return events
 
 
 @dataclass
@@ -126,14 +179,30 @@ class _TaskStore:
     def __init__(self, store: Store, claim: TaskClaim, budget: Budget | None = None):
         self._store, self._claim, self._budget = store, claim, budget
         self._found = self._new = 0  # gap T115: what the earlier parts of a table wrote
+        self._new_by: dict[str, int] = {}
+        self._before: Any = _UNREAD  # gap T122: the asset as it was before this run read it
+
+    def _drift(self, lease: Any, asset: AssetRecord) -> dict[str, Any]:
+        """gap T122: a table's schema drift and whether it is new, against the asset as it was
+        before the run's first part was written (as _scan_asset tells run_job)."""
+        if "column_names" not in asset.metadata or asset.coverage.startswith("failed:"):
+            return {}
+        if self._before is _UNREAD:
+            self._before = self._store.asset_state(lease.source_id, asset.locator)
+        return {"drift": _schema_drift(self._before, asset.metadata),
+                "first_seen": self._before is None}
 
     def record_asset(self, lease: Any, asset: AssetRecord, stored: list[Any] | None,
                      events: Any = None, looked_for: set[str] | None = None) -> dict[str, Any]:
         if asset.coverage.startswith("reading:"):  # gap T115: a part, not the last
+            if self._before is _UNREAD and "column_names" in asset.metadata:
+                self._before = self._store.asset_state(lease.source_id, asset.locator)
             result = self._store.commit_task(self._claim, asset, stored, events, looked_for,
                                              done=False)
             self._found += len(stored or [])
             self._new += len(result["new_keys"])
+            for label, n in new_by_label(stored, result["new_keys"]).items():
+                self._new_by[label] = self._new_by.get(label, 0) + n
             return result
         failed = asset.coverage.startswith("failed:")
         until = self._budget.deferred_until if self._budget is not None else None
@@ -145,7 +214,9 @@ class _TaskStore:
             else {"result": "skipped_unchanged"} if stored is None
             else {"result": "scanned", "found": self._found + len(stored)})
         return self._store.commit_task(self._claim, asset, stored, events, looked_for,
-                                       outcome={**outcome, "new": self._new})
+                                       outcome={**outcome, "new": self._new,
+                                                "new_by": self._new_by,
+                                                **self._drift(lease, asset)})
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._store, name)
@@ -182,9 +253,10 @@ class LedgerWorker:
         """One pass: sweep, finish what is done, do one task. False when there was nothing."""
         stale_ms = int(self.config.stale_after_seconds * 1000)
         swept = self.store.sweep_tasks(stale_ms, self.max_attempts)
-        finished = self.store.finish_ledger_runs()
+        finished = self.store.finish_ledger_runs(compose_events)
         for run_id in finished:
             self._close(run_id)
+            self._deliver(run_id)
         claims = self.store.claim_tasks(self.name, limit=1)
         for claim in claims:
             self._do(claim)
@@ -203,6 +275,16 @@ class LedgerWorker:
         context = self._contexts.pop(run_id, None)
         if context is not None and hasattr(context.connector, "close"):
             context.connector.close()
+
+    def _deliver(self, run_id: str) -> None:
+        """gap T122: the alert events a run this worker ended left in the outbox, sent to its
+        job's destinations (at least once; what fails stays pending for the next run)."""
+        snapshot, _versions = self.store.run_job_state(run_id)
+        job = Job.model_validate(snapshot)
+        source_id = self.store.source_id(job.name) if job.alerts else None
+        if source_id is not None:
+            drain(self.store, source_id, job.name, [build_sink(a) for a in job.alerts],
+                  int(self.config.claim_ttl_seconds * 1000))
 
     def _context(self, claim: TaskClaim) -> _RunContext:
         if claim.run_id not in self._contexts:
@@ -269,6 +351,7 @@ class LedgerWorker:
                 self.store.defer_task(claim, exc.code, until)
                 return
             self.store.fail_ledger_run(claim, exc.code)
+            self._deliver(claim.run_id)
             return
         self.store.finish_task(claim)
         self.store.ledger_progress(claim.run_id)

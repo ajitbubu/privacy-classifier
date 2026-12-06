@@ -190,8 +190,8 @@ def test_a_worker_with_other_detection_settings_reads_nothing(store, share):
 
 
 def test_jobs_a_ledger_run_cannot_honour_yet_are_refused(store, share):
-    for extra, field in (({"alerts": [{"kind": "webhook", "url_secret": "/run/hook"}]}, "alerts"),
-                         ({"interval_minutes": 15, "watch": True}, "watch")):
+    for extra, field in (({"interval_minutes": 15, "watch": True}, "watch"),
+                         ({"retention_rules_ref": "/run/rules.yaml"}, "retention_rules_ref")):
         with pytest.raises(JobConfigError) as error:
             start(store, job("queued", share, **extra))
         assert (error.value.code, error.value.fields) == ("ledger_unsupported", [field])
@@ -528,3 +528,127 @@ def test_a_paused_ledger_run_whose_source_was_taken_cannot_resume(store, share):
         store.control_run(queued.run_id, "resume", "rev")
     assert store.control_run(queued.run_id, "stop", "rev") == "stopped"
     assert [c.run_id for c in store.claim_tasks("w3")] == [later.run_id]  # its lease untouched
+
+
+# gap T122: alerts in ledger runs. Each object's commit keeps its new findings by data type and tier
+# and any schema drift; the run's last transaction enqueues what run_job would send, and the worker
+# that ended it delivers them, at least once.
+@pytest.fixture
+def hooks(tmp_path):
+    from test_jobs import Webhook
+
+    made = []
+
+    def make(name):
+        hook = Webhook()
+        made.append(hook)
+        secret = tmp_path / f"{name}.url"
+        secret.write_text(hook.url)
+        return hook, [{"kind": "webhook", "url_secret": str(secret)}]
+
+    yield make
+    for hook in made:
+        hook.close()
+
+
+def _comparable(event):
+    """What two runs over the same files must agree on (ids and names differ)."""
+    return {key: value for key, value in event["payload"].items()
+            if key not in ("run_id", "asset_ids")}
+
+
+def kinds_of(hook):
+    return [e["kind"] for e in hook.events]
+
+
+def test_a_ledger_runs_alerts_are_those_a_run_sends(store, share, hooks):
+    plain, plain_alerts = hooks("plain")
+    queued, queued_alerts = hooks("queued")
+    run_job(job("direct", share, alerts=plain_alerts), store=store, pipeline=Pipeline(),
+            keyring=KEYRING, settings=SETTINGS, config=CONFIG)
+    started = start(store, job("queued", share, alerts=queued_alerts))
+    drain(worker(store, "w1"), worker(store, "w2"))
+    assert kinds_of(queued) == kinds_of(plain) == ["new_findings"]
+    sent, expected = queued.events[0]["payload"], plain.events[0]["payload"]
+    assert _comparable(queued.events[0]) == _comparable(plain.events[0])
+    assert sent["run_id"] == started.run_id and len(sent["asset_ids"]) == len(expected["asset_ids"])
+    assert "locators" not in sent  # include_paths not asked: no masked paths either
+    assert store.pending_event_count(store.source_id("queued")) == 0
+
+
+def test_a_partial_ledger_run_says_what_failed(store, share, hooks, monkeypatch):
+    from pii_app.connectors.base import AssetReadError
+    from pii_app.connectors.fs import FsConnector
+
+    real = FsConnector.read
+
+    def read(self, ref):
+        if ref.filename == "people.csv":
+            raise AssetReadError("asset_unreadable")
+        return real(self, ref)
+
+    monkeypatch.setattr(FsConnector, "read", read)
+    hook, alerts = hooks("partial")
+    start(store, job("queued", share, alerts=alerts))
+    drain(worker(store))
+    sent = {e["kind"]: e["payload"] for e in hook.events}
+    assert set(sent) == {"new_findings", "run_partial"}
+    assert sent["run_partial"]["failures"] == {"asset_unreadable": 1}
+
+
+def test_a_ledger_run_whose_listing_fails_sends_run_failed(store, tmp_path, hooks):
+    hook, alerts = hooks("failed")
+    queued = start(store, job("gone", tmp_path / "missing", alerts=alerts))
+    drain(worker(store))
+    assert kinds_of(hook) == ["run_failed"]
+    sent = hook.events[0]["payload"]
+    assert sent["run_id"] == queued.run_id and sent["error"] == "source_root_missing"
+
+
+def test_a_ledger_runs_events_are_enqueued_once_and_kept_when_delivery_fails(store, share, hooks):
+    hook, alerts = hooks("down")
+    hook.status = 503  # the destination is down: the events stay in the outbox
+    queued = start(store, job("queued", share, alerts=alerts))
+    w = worker(store)
+    drain(w)
+    for _ in range(3):
+        w.step()  # settled once: nothing enqueued again
+    with store.engine.connect() as conn:
+        events = store_mod.alert_events
+        kinds = [r.kind for r in conn.execute(sa.select(events)
+                                              .where(events.c.run_id == queued.run_id))]
+    assert kinds == ["new_findings"] and hook.events == []
+    assert store.pending_event_count(store.source_id("queued")) == 1
+    hook.status = 200
+    store.clock.now += 60_000
+    start(store, job("queued", share, alerts=alerts))  # the next run sends what was left first
+    assert kinds_of(hook) == ["new_findings"]
+
+
+def test_compose_events_reads_drift_and_new_tables_from_outcomes():
+    from types import SimpleNamespace
+
+    def task(outcome, status="done", kind="read", locator="db.[NAME#x1]"):
+        return SimpleNamespace(kind=kind, status=status, outcome=outcome, locator=locator)
+
+    alerts = [{"kind": "webhook", "url_secret": "/run/hook", "include_paths": True}]
+    snapshot = job("db", "/data", alerts=alerts).model_dump(mode="json")
+    drift = {"columns_added": ["[COL#a1]"], "columns_dropped": [], "new_entities": {}}
+    found = [task({"result": "scanned", "asset_id": "a1", "new_by": {"EMAIL|CONFIDENTIAL": 2},
+                   "drift": drift, "first_seen": False}),
+             task({"result": "scanned", "asset_id": "a2", "new_by": {}, "first_seen": True}),
+             task({"result": "failed", "failure": "asset_unreadable"}, status="done"),
+             task(None, status="failed")]
+    events = dict(ledger.compose_events(snapshot, {"ledger": {"first_run": False}}, "r1",
+                                        "partial", {"failures": {"asset_unreadable": 1}}, found))
+    assert events["new_findings"] == {"run_id": "r1", "new_findings": 2,
+                                      "by_entity": {"EMAIL": 2}, "by_tier": {"CONFIDENTIAL": 2},
+                                      "asset_ids": ["a1"], "locators": ["db.[NAME#x1]"]}
+    assert events["schema_drift"] == {"run_id": "r1", "tables": [{"asset_id": "a1", **drift}],
+                                      "new_table_asset_ids": ["a2"]}
+    assert events["run_partial"]["failures"] == {"asset_unreadable": 1}
+    first = dict(ledger.compose_events(snapshot, {"ledger": {"first_run": True}}, "r1",
+                                       "completed", {}, found))
+    assert first["schema_drift"]["new_table_asset_ids"] == []  # a first run's tables are not new
+    no_alerts = job("db", "/data").model_dump(mode="json")
+    assert ledger.compose_events(no_alerts, {}, "r1", "completed", {}, found) == []
