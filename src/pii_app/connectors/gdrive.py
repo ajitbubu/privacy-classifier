@@ -20,6 +20,16 @@ shared drive's root with `drive_id`, subfolders included.
 - The token goes only to the token and API hosts (connectors/http.py: https only, redirects
   never followed, 429/503 retried). Needs outbound access to Google (no air gap).
 - Errors carry fixed codes, never tokens, keys, file names or ids.
+- Changes between full runs (gap T117 S9c3; the job's changes: delta): a full run takes Drive's
+  start page token before it lists and keeps it with the folder map its listing built (folder
+  ids, each with its parent and a keyed digest of its name as listed: never names or paths). A
+  changes run reads changes.list from the token: a file removed, trashed or moved out is gone, a
+  folder removed, trashed, renamed or moved has its earlier files gone and, when still inside,
+  is listed again; a new or changed file is read under its path, built from its folders' names
+  asked of Drive (each folder whose files changed listed once, so a second file of the same
+  name gets the same "~" name as in a full listing, and same-name files beside it are read
+  again). A token Drive refuses (400 or 410) is gdrive_changes_expired: changes wait for the
+  next full run. Sharing changes are not tracked.
 """
 
 import base64
@@ -40,6 +50,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from ..extract.core import MAX_BYTES
 from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret, replace_secret
 from .http import Http, HttpStatus, capped, check_endpoint
+from .sharepoint import Changes, _ancestors, _drop_subtree
 
 SCOPE = "https://www.googleapis.com/auth/drive.readonly"
 FOLDER = "application/vnd.google-apps.folder"
@@ -55,6 +66,8 @@ EXPORTS = {
 }
 FILE_ID = re.compile(r"^[A-Za-z0-9_-]{1,200}$")
 FIELDS = "nextPageToken, files(id, name, mimeType, size, md5Checksum, modifiedTime, version)"
+CHANGE_FIELDS = ("nextPageToken, newStartPageToken, changes(changeType, fileId, removed, "
+                 "file(id, name, mimeType, parents, trashed))")  # gap T117 S9c3
 
 
 def _b64(data: bytes) -> str:
@@ -108,6 +121,12 @@ class GoogleDriveConnector:
         self._http = Http(self.stats, sleep)
         self._token: str | None = None
         self._token_until = 0.0  # monotonic time to fetch a new token at
+        # gap T117 S9c3: set by a job with changes: delta (jobs.run_job)
+        self.name_digest: Callable[[str], str] | None = None
+        self.digest_key_id = ""
+        self._root = self.folder_id  # the scanned folder's real id, once asked
+        self._folders: dict[str, list[str]] = {}  # folder id -> [parent id, name digest]
+        self._names_of: dict[str, dict[str, tuple[dict[str, Any], str, tuple[str, str] | None]]] = {}
 
     # --- HTTP -------------------------------------------------------------------------
     def _token_value(self) -> str:
@@ -197,41 +216,66 @@ class GoogleDriveConnector:
                                                        str(item.get("id", ""))))
             params = {**params, "pageToken": str(following)}
 
+    def _named(self, folder: str) -> dict[str, tuple[dict[str, Any], str, tuple[str, str] | None]]:
+        """A folder's items by id, each with its name as a full listing gives it ("/" made "_",
+        an export's extension added, "~" for a second of one name) and its export, if any.
+        Shortcuts, unsupported Google types and ids that are not ids are counted and left out."""
+        named: dict[str, tuple[dict[str, Any], str, tuple[str, str] | None]] = {}
+        taken: set[str] = set()
+        for item in self._children(folder):
+            item_id, mime = str(item.get("id", "")), str(item.get("mimeType", ""))
+            if not FILE_ID.match(item_id):
+                self.stats["skipped_unsupported"] += 1  # never put into a query or a path
+                continue
+            name = str(item.get("name", "")).replace("/", "_") or item_id
+            if mime == FOLDER:
+                named[item_id] = (item, _unique(name, item_id, taken), None)
+                continue
+            if mime == SHORTCUT:
+                self.stats["shortcuts_skipped"] += 1
+                continue
+            export = EXPORTS.get(mime)
+            if export is None and mime.startswith(GOOGLE_TYPES):
+                self.stats["skipped_unsupported"] += 1  # Forms, Drawings, Sites...
+                continue
+            if export and not name.lower().endswith(export[1]):
+                name += export[1]
+            named[item_id] = (item, _unique(name, item_id, taken), export)
+        return named
+
     def list_assets(self) -> Iterator[AssetRef]:
         if not FILE_ID.match(self.folder_id):
             raise SourceError("gdrive_folder_missing")
-        pending, seen_folders = [(self.folder_id, "")], {self.folder_id}
+        self._folders = {}
+        yield from self._walk(self._root, "", [], {self._root})
+
+    def _walk(self, start: str, start_prefix: str, start_chain: list[str],
+              seen_folders: set[str]) -> Iterator[AssetRef]:
+        """The files under one folder, its subfolders included. With a change feed each file's
+        metadata names the folders above it inside the scanned folder (folder_ids) and each
+        folder is kept in the map as its parent and a keyed digest of its name (gap T117 S9c3)."""
+        pending = [(start, start_prefix, start_chain)]
         while pending:
-            folder, prefix = pending.pop()
-            taken: set[str] = set()
-            for item in self._children(folder):
-                item_id, mime = str(item.get("id", "")), str(item.get("mimeType", ""))
-                if not FILE_ID.match(item_id):
-                    self.stats["skipped_unsupported"] += 1  # never put into a query or a path
-                    continue
-                name = str(item.get("name", "")).replace("/", "_") or item_id
-                if mime == FOLDER:
+            folder, prefix, chain = pending.pop()
+            for item_id, (item, name, export) in self._named(folder).items():
+                if str(item.get("mimeType", "")) == FOLDER:
                     if item_id not in seen_folders:  # a folder can have several parents
                         seen_folders.add(item_id)
-                        pending.append((item_id, f"{prefix}{_unique(name, item_id, taken)}/"))
+                        if self.name_digest is not None:
+                            self._folders[item_id] = [folder, self.name_digest(f"{folder}/{name}")]
+                        pending.append((item_id, f"{prefix}{name}/", [*chain, item_id]))
                     continue
-                if mime == SHORTCUT:
-                    self.stats["shortcuts_skipped"] += 1
-                    continue
-                export = EXPORTS.get(mime)
-                if export is None and mime.startswith(GOOGLE_TYPES):
-                    self.stats["skipped_unsupported"] += 1  # Forms, Drawings, Sites...
-                    continue
-                if export and not name.lower().endswith(export[1]):
-                    name += export[1]
-                relative = f"{prefix}{_unique(name, item_id, taken)}"
+                relative = f"{prefix}{name}"
                 if not self.selection.wanted(relative, self.stats):
                     continue
-                yield self._ref(relative, item, export)
+                yield self._ref(relative, item, export, chain if self.name_digest else [])
 
     @staticmethod
-    def _ref(relative: str, item: dict[str, Any], export: tuple[str, str] | None) -> AssetRef:
+    def _ref(relative: str, item: dict[str, Any], export: tuple[str, str] | None,
+             chain: list[str] | None = None) -> AssetRef:
         metadata: dict[str, Any] = {"file_id": str(item["id"])}
+        if chain:
+            metadata["folder_ids"] = chain  # gap T117 S9c3
         if export:
             metadata["export_mime"] = export[0]
             digest = f"v{item.get('version', '')}:{item.get('modifiedTime', '')}"
@@ -245,6 +289,187 @@ class GoogleDriveConnector:
             pass  # unknown: retention reports clock_unavailable, not 1970
         return AssetRef(locator=relative, filename=PurePosixPath(relative).name, digest=digest,
                         metadata=metadata)
+
+    # --- changes (gap T117 S9c3) ------------------------------------------------------
+    def change_checkpoint(self) -> str:
+        """Where changes start: Drive's start page token as of now, taken by a full run before
+        it lists, so a change made while it lists is read again, never missed. Also asks the
+        scanned folder's real id (parents name it, never "root")."""
+        if not FILE_ID.match(self.folder_id):
+            raise SourceError("gdrive_folder_missing")
+        params = {"supportsAllDrives": "true"}
+        try:
+            found = json.loads(self._get(f"/drive/v3/files/{self.folder_id}",
+                                         {"fields": "id", **params}))
+            self._root = str(found["id"])
+            if self.drive_id:
+                params["driveId"] = self.drive_id
+            token = json.loads(self._get("/drive/v3/changes/startPageToken", params))
+        except HttpStatus as exc:
+            raise SourceError(_source_code(exc)) from None
+        except (ValueError, KeyError, TypeError):
+            raise SourceError("gdrive_changes_failed") from None
+        if not FILE_ID.match(self._root) or not isinstance(token.get("startPageToken"), str):
+            raise SourceError("gdrive_changes_failed")
+        return str(token["startPageToken"])
+
+    def checkpoint_state(self, token: str) -> dict[str, Any]:
+        """The change checkpoint a full run leaves: the page token and the folder map its listing
+        built (ids and keyed digests only; never names or paths)."""
+        return {"token": token, "root": self._root, "folders": self._folders,
+                "key_id": self.digest_key_id}
+
+    def _feed(self, token: str) -> tuple[list[dict[str, Any]], str]:
+        """Every change since token, and the token to start from next time."""
+        params = {"pageToken": token, "fields": CHANGE_FIELDS, "pageSize": "1000",
+                  "includeRemoved": "true", "supportsAllDrives": "true",
+                  "includeItemsFromAllDrives": "true"}
+        if self.drive_id:
+            params["driveId"] = self.drive_id
+        found: list[dict[str, Any]] = []
+        while True:
+            try:
+                page = cast(dict[str, Any], json.loads(self._get("/drive/v3/changes", params)))
+            except HttpStatus as exc:
+                if exc.status in (400, 410):  # a token Drive no longer takes
+                    raise SourceError("gdrive_changes_expired") from None
+                raise SourceError(_source_code(exc)) from None
+            except ValueError:
+                raise SourceError("gdrive_changes_failed") from None
+            found.extend(change for change in page.get("changes") or []
+                         if change.get("changeType", "file") == "file")
+            if isinstance(page.get("newStartPageToken"), str):
+                return found, str(page["newStartPageToken"])
+            following = page.get("nextPageToken")
+            if not isinstance(following, str):
+                raise SourceError("gdrive_changes_failed")
+            params = {**params, "pageToken": following}
+
+    def _names(self, folder: str) -> dict[str, tuple[dict[str, Any], str, tuple[str, str] | None]]:
+        if folder not in self._names_of:
+            self._names_of[folder] = self._named(folder)
+        return self._names_of[folder]
+
+    def _prefix(self, folder: str, root: str) -> str | None:
+        """A folder's path inside the scanned folder ("" for it, else "a/b/"), from its folders'
+        names asked of Drive; None when a folder on the way is no longer there."""
+        parts: list[str] = []
+        at, seen = folder, set()
+        while at != root:
+            if at in seen or at not in self._folders:
+                return None
+            seen.add(at)
+            parent = self._folders[at][0]
+            entry = self._names(parent).get(at)
+            if entry is None:
+                return None
+            parts.append(entry[1])
+            at = parent
+        return "".join(f"{part}/" for part in reversed(parts))
+
+    def changes(self, state: dict[str, Any]) -> Changes:
+        """What changed since the checkpoint (see the module docstring), with the next one. A
+        checkpoint under another key is gdrive_changes_expired, as is a token Drive refuses."""
+        if self.name_digest is None or state.get("key_id") != self.digest_key_id:
+            raise SourceError("gdrive_changes_expired")
+        digest = self.name_digest
+        root = str(state["root"])
+        folders: dict[str, list[str]] = {k: list(v) for k, v in state["folders"].items()}
+        self._folders, self._names_of, self._root = folders, {}, root
+        found, token = self._feed(str(state["token"]))
+
+        def parent_of(change: dict[str, Any]) -> str:
+            parents = (change.get("file") or {}).get("parents") or []
+            return str(parents[0]) if parents else ""
+
+        def is_folder(change: dict[str, Any]) -> bool:
+            return (change.get("file") or {}).get("mimeType") == FOLDER
+
+        gone_items: set[str] = set()
+        stale: set[str] = set()  # folders whose earlier files are gone
+        relist: list[str] = []
+        live = []
+        for change in found:
+            file_id = str(change.get("fileId", ""))
+            if change.get("removed") or (change.get("file") or {}).get("trashed"):
+                if file_id == root or file_id in folders:
+                    stale.add(file_id)
+                    _drop_subtree(folders, file_id)
+                else:
+                    gone_items.add(file_id)
+            elif FILE_ID.match(file_id):
+                live.append(change)
+        if root in stale:
+            return Changes([], gone_items, stale, {"token": token, "root": root,
+                                                   "folders": {}, "key_id": self.digest_key_id})
+        settled = False
+        while not settled:  # parents may come after their children: until nothing moves
+            settled = True
+            for change in live:
+                file_id = str(change["fileId"])
+                if not is_folder(change) or file_id == root:
+                    continue
+                parent = parent_of(change)
+                known = folders.get(file_id)
+                if parent == root or parent in folders:
+                    here = self._names(parent).get(file_id)
+                    entry = None if here is None else [parent, digest(f"{parent}/{here[1]}")]
+                    if entry is not None and known != entry:
+                        if known is not None:
+                            stale.add(file_id)  # renamed or moved: its files' paths changed
+                        folders[file_id] = entry
+                        relist.append(file_id)
+                        settled = False
+                elif known is not None:  # moved out of the scanned folder
+                    stale.add(file_id)
+                    _drop_subtree(folders, file_id)
+                    settled = False
+            for parent in list(self._names_of):  # a folder renamed by a same-name neighbour
+                for child, (item, name, _export) in self._names(parent).items():
+                    entry = [parent, digest(f"{parent}/{name}")]
+                    if (str(item.get("mimeType", "")) == FOLDER and child in folders
+                            and folders[child] != entry):
+                        stale.add(child)
+                        folders[child] = entry
+                        relist.append(child)
+                        settled = False
+        relist = [f for f in dict.fromkeys(relist) if f in folders
+                  and not any(a in relist for a in _ancestors(folders, f, root))]
+        refs: dict[str, AssetRef] = {}
+        for folder in relist:
+            prefix = self._prefix(folder, root)
+            if prefix is None:
+                continue
+            chain = [*reversed(_ancestors(folders, folder, root)), folder]
+            for ref in self._walk(folder, prefix, chain, {folder}):
+                refs[ref.metadata["file_id"]] = ref
+        for change in live:
+            file_id = str(change["fileId"])
+            if is_folder(change) or file_id in refs:
+                continue
+            parent = parent_of(change)
+            if parent != root and parent not in folders:
+                gone_items.add(file_id)  # outside the scanned folder (moved out, or never in)
+                continue
+            prefix = self._prefix(parent, root)
+            siblings = self._names(parent)
+            if prefix is None or file_id not in siblings:
+                gone_items.add(file_id)  # gone meanwhile, or no longer a type that is read
+                continue
+            raw = str(siblings[file_id][0].get("name", ""))
+            chain = [*reversed(_ancestors(folders, parent, root)), parent] if parent != root else []
+            for other, (item, name, export) in siblings.items():  # itself, and same-name files
+                if other in refs or str(item.get("mimeType", "")) == FOLDER:
+                    continue
+                if other != file_id and str(item.get("name", "")) != raw:
+                    continue
+                if self.selection.wanted(prefix + name, self.stats):
+                    refs[other] = self._ref(prefix + name, item, export, chain)
+                elif other == file_id:
+                    gone_items.add(file_id)  # no longer selected
+        return Changes(list(refs.values()), gone_items, stale,
+                       {"token": token, "root": root, "folders": folders,
+                        "key_id": self.digest_key_id})
 
     def refs_for(self, locators: list[str]) -> list[AssetRef]:  # no change watch here
         raise SourceError("watch_not_supported")

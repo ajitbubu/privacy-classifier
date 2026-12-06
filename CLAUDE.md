@@ -237,7 +237,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     S9c) changes runs from Graph's drive delta between full runs: the checkpoint (delta link,
     folder ids with keyed name digests, never names; change_checkpoints, migration 0043) taken
     by a full run, deletes marked removed at once (assets.removed_run_id), an expired link waits
-    for the next full run (M365 mail too, gap T117 S9c2); `privacy-scan run --changes` runs one
+    for the next full run (M365 mail too, gap T117 S9c2; Google Drive, S9c3); `privacy-scan run --changes` runs one
   - onedrive.py (gap T60): one user's OneDrive for Business, sharepoint.py's reading with the
     drive at /users/{user}/drive (Files.Read.All); error codes onedrive_*
   - spserver.py (gap T64): SharePoint Server (on-premises) through its REST API, NTLM with a
@@ -298,7 +298,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     signed here (RS256, drive.readonly; optional delegated `subject`); a folder or shared
     drive, subfolders included; Docs/Sheets/Slides exported to DOCX/XLSX/PDF, other Google
     types and shortcuts skipped; md5/version change token; a large file streamed, an export
-    never (gap T116); needs internet (no air gap)
+    never (gap T116); needs internet (no air gap); with `changes: delta` changes runs from
+    Drive's changes feed (gap T117 S9c3: the start page token and a folder map of ids and keyed
+    name digests; each folder whose files changed listed once for exact names)
   - http.py: the SaaS connectors' HTTPS client (https only, no redirects, 429/503 retried); a
     body short of its Content-Length refused; stream() a block at a time (gap T116)
   - budget.py (gap T117): a provider's Retry-After kept in the store for its scope (Graph: tenant

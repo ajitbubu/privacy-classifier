@@ -721,7 +721,7 @@ class TransformConfig(_Strict):
         return self
 
 
-DELTA_KINDS = ("sharepoint", "onedrive", "m365mail")  # gap T117 S9c: sources with a change feed
+DELTA_KINDS = ("sharepoint", "onedrive", "m365mail", "gdrive")  # gap T117 S9c: sources with a change feed
 
 
 class Job(_Strict):
@@ -1172,18 +1172,23 @@ def run_job(
                         options=options, delta=delta)
 
 
+def _feed_id(metadata: dict[str, Any]) -> Any:
+    """The id a change feed names an object by: a Graph item's, a message's or a Drive file's."""
+    return metadata.get("item_id") or metadata.get("message_id") or metadata.get("file_id")
+
+
 def _gone(store: Store, source_id: str, changes: Any, handled: set[str]) -> list[str]:
     """gap T117 S9c: the assets a change feed's changes leave without a place: an item deleted,
     moved out or no longer selected; a file under a folder deleted, moved or renamed (its files
     were listed again under their new paths); a file read this run under another path (moved or
     renamed). Never one this run read or tried."""
     root = changes.state.get("root")
-    moved = {ref.metadata.get("item_id") or ref.metadata.get("message_id") for ref in changes.refs}
+    moved = {_feed_id(ref.metadata) for ref in changes.refs}
     gone = []
     for asset_id, locator, metadata in store.asset_metadata_of(source_id):
         if locator in handled:
             continue
-        item = metadata.get("item_id") or metadata.get("message_id")  # a file's, or a message's
+        item = _feed_id(metadata)
         if (root in changes.stale_folders or item in changes.gone_items or item in moved
                 or set(metadata.get("folder_ids") or ()) & changes.stale_folders):
             gone.append(asset_id)
