@@ -2129,6 +2129,15 @@ class Store:
                 .where(sa.or_(runs.c.kind.is_(None), runs.c.kind != "changes"))
             ).scalar_one()
 
+    def source_busy(self, source_id: str, stale_after_ms: int) -> bool:
+        """gap T129: a live run holds the source (its lease beaten within stale_after_ms): a plain
+        run of another process, or a ledger run its workers are reading."""
+        with self._read() as conn:
+            row = conn.execute(sa.select(leases.c.holder_run_id, leases.c.heartbeat_ms)
+                               .where(leases.c.source_id == source_id)).first()
+        return (row is not None and row.holder_run_id is not None and row.heartbeat_ms is not None
+                and self.clock() - row.heartbeat_ms <= stale_after_ms)
+
     def last_changes_started_ms(self, source_id: str) -> int | None:
         """gap T117 S9c: start time of the source's latest changes run (any status)."""
         with self._read() as conn:

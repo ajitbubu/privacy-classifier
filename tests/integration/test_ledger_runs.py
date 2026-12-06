@@ -190,11 +190,12 @@ def test_a_worker_with_other_detection_settings_reads_nothing(store, share):
     assert code == "ledger_config_mismatch"
 
 
-def test_jobs_a_ledger_run_cannot_honour_yet_are_refused(store, share):
-    for extra, field in (({"interval_minutes": 15, "watch": True}, "watch"),):
-        with pytest.raises(JobConfigError) as error:
-            start(store, job("queued", share, **extra))
-        assert (error.value.code, error.value.fields) == ("ledger_unsupported", [field])
+def test_a_watch_job_is_read_by_a_ledger_run_as_any_job(store, share):
+    # gap T129: the watch is `serve`'s; the ledger run is the job's full run
+    queued = start(store, job("queued", share, interval_minutes=15, watch=True))
+    drain(worker(store))
+    run = latest(store, "queued")
+    assert run.id == queued.run_id and run.status == "completed"
 
 
 def test_a_ledger_run_needs_postgres_and_a_key(store, share, tmp_path):
@@ -940,3 +941,96 @@ def test_run_ledger_and_changes_together_are_refused(capsys, monkeypatch):
     with pytest.raises(SystemExit) as stop:
         cli.main()
     assert stop.value.code == 2 and "not allowed with" in capsys.readouterr().err
+
+
+# gap T129: `serve --ledger`. Each due full run is queued in the ledger for the workers; the watch's
+# changes runs stay in serve and wait while the ledger run holds the source, their paths kept.
+class Watcher:
+    def __init__(self):
+        self.ready, self.discarded = set(), 0
+
+    def take(self):
+        ready, self.ready = self.ready, set()
+        return ready
+
+    def discard(self):
+        self.discarded += 1
+        self.ready = set()
+
+
+def serve_ledger(store, job_, watcher, outcomes):
+    from functools import partial
+
+    from pii_app.jobs.scheduler import Scheduler
+
+    def full(job_, started_by=None):
+        return ledger.start_ledger_run(job_, store=store, pipeline=Pipeline(), keyring=KEYRING,
+                                       settings=SETTINGS, config=CONFIG, ledger_key=KEY,
+                                       started_by=started_by)
+
+    plain = partial(run_job, store=store, pipeline=Pipeline(), keyring=KEYRING,
+                    settings=SETTINGS, config=CONFIG)
+    return Scheduler([job_], store, full, on_outcome=lambda j, out: outcomes.append(out.status),
+                     watchers={job_.name: watcher},
+                     run_changes=lambda j, paths: plain(j, only=paths),
+                     stale_after_ms=int(CONFIG.stale_after_seconds * 1000))
+
+
+def test_serve_ledger_queues_the_full_run_and_reads_changes_after_it(store, share):
+    watcher, outcomes = Watcher(), []
+    watched = job("queued", share, interval_minutes=15, watch=True)
+    scheduler = serve_ledger(store, watched, watcher, outcomes)
+    assert scheduler.run_pending() == 1 and outcomes == ["queued"] and watcher.discarded == 1
+    assert scheduler.run_pending() == 0  # the queued run counts as the job's run
+    (share / "notes.txt").write_text("Now also lena.ortiz@example.net\n")
+    watcher.ready = {"notes.txt"}
+    assert scheduler.run_changed() == 0 and watcher.ready == {"notes.txt"}  # the run holds it
+    drain(worker(store))
+    assert latest(store, "queued").status == "completed"
+    assert scheduler.run_changed() == 1 and outcomes == ["queued", "changes"]
+    source_id = store.ensure_source("queued", "fs")
+    assert [r.status for r in store.runs_for_source(source_id, 5)] == ["changes", "completed"]
+
+
+def test_serve_ledger_queues_a_scan_now_as_the_askers_run(store, share):
+    watcher, outcomes = Watcher(), []
+    scheduler = serve_ledger(store, job("queued", share, interval_minutes=15), watcher, outcomes)
+    scheduler.run_pending()
+    drain(worker(store))
+    store.clock.now += 60_000
+    assert store.request_job_scan("queued", "admin@example.com")
+    assert scheduler.run_pending() == 1 and outcomes == ["queued", "queued"]
+    asked = store.latest_run(scheduler.source_ids["queued"])
+    assert asked.status == "running" and asked.started_by == "admin@example.com"
+    assert store.control_run(asked.id, "stop", "admin@example.com") in ("stop_requested", "stopped")
+
+
+def test_cli_serve_ledger_queues_the_run_then_exits_cleanly(store, share, tmp_path):
+    import secrets
+    import signal
+    import subprocess
+    import sys
+
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    key = tmp_path / "ledger.key"
+    key.write_text(secrets.token_hex(32))
+    key.chmod(0o600)
+    job_file = tmp_path / "job.yaml"
+    job_file.write_text(f"version: 1\nname: queued\ninterval_minutes: 60\n"
+                        f"source: {{kind: fs, root: '{share}'}}\n")
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "pii_app.cli", "serve", "--job", str(job_file), "--ledger"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        env={**os.environ, "PII_STORE_URL": URL, "PII_HMAC_KEYRING": str(ring),
+             "PII_LEDGER_KEY_FILE": str(key), "PII_NER_PROVIDER": "none", "PII_OCR": "off"})
+    try:
+        line = json.loads(proc.stdout.readline())
+        assert (line["job"], line["status"]) == ("queued", "queued")
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(timeout=30) == 0
+    finally:
+        proc.kill()
+    with store.engine.connect() as conn:
+        kinds = [r.kind for r in conn.execute(sa.select(store_mod.tasks.c.kind))]
+    assert kinds == ["discover"]  # queued for the workers, nothing read by serve

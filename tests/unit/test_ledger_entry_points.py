@@ -66,3 +66,36 @@ def test_run_changes_needs_a_job_with_a_change_feed(tmp_path, monkeypatch, capsy
     with pytest.raises(SystemExit) as exit_info:
         main()
     assert exit_info.value.code != 0 and "job_changes_off" in capsys.readouterr().err
+
+
+# gap T129: `serve --ledger` queues due full runs in the ledger; it refuses, before any key or model
+# loads, without PostgreSQL or with a job a ledger run refuses
+def _serve(tmp_path, monkeypatch, **extra):
+    from pii_app.cli import main
+
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    monkeypatch.setenv("PII_STORE_URL", url)
+    monkeypatch.setenv("PII_NER_PROVIDER", "none")
+    job = tmp_path / "job.yaml"
+    job.write_text(yaml.safe_dump({"version": 1, "name": "share", "interval_minutes": 60,
+                                   "source": {"kind": "fs", "root": str(tmp_path)}, **extra}))
+    monkeypatch.setattr(sys, "argv", ["privacy-scan", "serve", "--job", str(job), "--ledger"])
+    with pytest.raises(SystemExit) as exit_info:
+        main()
+    return exit_info.value.code
+
+
+def test_serve_ledger_is_refused_on_sqlite(tmp_path, monkeypatch, capsys):
+    assert _serve(tmp_path, monkeypatch) == 3
+    assert "ledger_needs_postgres" in capsys.readouterr().err
+
+
+def test_serve_ledger_refuses_a_job_copied_after_each_run(tmp_path, monkeypatch, capsys):
+    (tmp_path / "source.url").write_text("sqlite:///source.db")
+    (tmp_path / "target.url").write_text("sqlite:///target.db")
+    code = _serve(tmp_path, monkeypatch,
+                  source={"kind": "sql", "url_secret": str(tmp_path / "source.url")},
+                  transform={"target_url_secret": str(tmp_path / "target.url"),
+                             "after_each_run": True})
+    assert code == 2 and "ledger_unsupported transform.after_each_run" in capsys.readouterr().err

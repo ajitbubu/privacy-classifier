@@ -103,6 +103,8 @@ def ops_main(argv: list[str]) -> None:
     how.add_argument("--changes", action="store_true")
     serve = sub.add_parser("serve", help="run jobs continuously on their interval_minutes")
     serve.add_argument("--job", action="append", required=True)
+    # gap T129: due full runs queued in the task ledger for the workers; changes runs stay here
+    serve.add_argument("--ledger", action="store_true")
     report = sub.add_parser("report", help="write the inventory report for a job's source")
     report.add_argument("--job", required=True)
     report.add_argument("--out", type=Path)
@@ -300,7 +302,7 @@ def ops_main(argv: list[str]) -> None:
             return
 
         if args.command == "serve":
-            return _serve(args.job, store_url)
+            return _serve(args.job, store_url, ledger=args.ledger)
 
         if args.command == "sources" and args.action == "discover":
             if bool(args.template) != bool(args.out_dir):
@@ -585,13 +587,13 @@ def _pipeline() -> Pipeline:
     )
 
 
-def _job_runner(store: Any) -> Callable[..., Any]:
+def _job_runner(store: Any, pipeline: Any = None) -> Callable[..., Any]:
     """Build the pipeline, key ring and runner config once; return job -> outcome."""
     from .audit.keys import load_keyring
     from .jobs import jobs
 
     settings = load_settings()
-    pipeline = _pipeline()
+    pipeline = pipeline or _pipeline()
     keyring = load_keyring(os.getenv("PII_HMAC_KEYRING"))
     config = jobs.RunnerConfig.from_env()
     return lambda job, only=None, started_by=None, delta=False: jobs.run_job(
@@ -648,7 +650,22 @@ def _start_watchers(watchers: dict[str, Any]) -> dict[str, Any]:
     return started
 
 
-def _serve(job_paths: list[str], store_url: str) -> None:
+def _ledger_starter(store: Any, pipeline: Any) -> Callable[..., Any]:
+    """gap T129: job -> its full run queued in the task ledger, keys and settings loaded once."""
+    from .audit.keys import load_keyring, load_ledger_key
+    from .jobs import jobs
+    from .jobs.ledger import start_ledger_run
+
+    settings = load_settings()
+    config = jobs.RunnerConfig.from_env()
+    keyring = load_keyring(os.getenv("PII_HMAC_KEYRING"))
+    ledger_key = load_ledger_key(settings.ledger_key_file)
+    return lambda job, started_by=None: start_ledger_run(
+        job, store=store, pipeline=pipeline, keyring=keyring, settings=settings, config=config,
+        ledger_key=ledger_key, started_by=started_by)
+
+
+def _serve(job_paths: list[str], store_url: str, ledger: bool = False) -> None:
     import signal
     import threading
 
@@ -670,16 +687,27 @@ def _serve(job_paths: list[str], store_url: str) -> None:
     # The job schema allows `watch` on folder sources only (Job._watch_needs_folder).
     watchers = {job.name: ChangeWatcher(job.source.root) for job in loaded
                 if job.watch and isinstance(job.source, FsSource)}
+    if ledger:  # gap T129: what a ledger run refuses fails here, before any key or model
+        from .jobs.ledger import check_ledger_job
+
+        for job in loaded:
+            check_ledger_job(job)
     store = Store(store_url)
     try:
-        runner = _job_runner(store)
+        if ledger:
+            store.require_ledger()
+        pipeline = _pipeline()  # loaded once, for the full runs and the changes runs alike
+        runner = _job_runner(store, pipeline)
+        full = _ledger_starter(store, pipeline) if ledger else runner
         stop = threading.Event()
         for signum in (signal.SIGTERM, signal.SIGINT):
             signal.signal(signum, stop_handler(stop))
         watchers = _start_watchers(watchers)
-        scheduler = Scheduler(loaded, store, runner, on_outcome=_print_outcome,
+        scheduler = Scheduler(loaded, store, full, on_outcome=_print_outcome,
                               watchers=watchers, run_changes=runner,
-                              run_delta=lambda job: runner(job, delta=True))  # gap T117 S9c
+                              run_delta=lambda job: runner(job, delta=True),  # gap T117 S9c
+                              stale_after_ms=int(jobs.RunnerConfig.from_env()
+                                                 .stale_after_seconds * 1000))
         scheduler.serve(stop)
     finally:
         for watcher in watchers.values():

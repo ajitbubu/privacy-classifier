@@ -40,8 +40,9 @@ Copybooks (gap T125): the run's settings hash holds its copybooks' layouts, as r
 worker whose own copybooks differ reads nothing (ledger_config_mismatch). Change feeds (gap T126):
 a job with changes: delta has its discovery take the change checkpoint before it lists and keep
 it with the task; the run keeps it as the source's when it ends completed or partial, and the
-changes runs between full runs stay plain runs (`run --changes`). Not in ledger runs yet
-(refused, ledger_unsupported): change watches. Saved sources (web UI) keep running in the upload worker.
+changes runs between full runs stay plain runs (`run --changes`). Watches (gap T129): `serve
+--ledger` queues each due full run here and keeps the watch's changes runs in its own process,
+waiting while a run holds the source. Saved sources (web UI) keep running in the upload worker.
 """
 
 import logging
@@ -90,7 +91,6 @@ MAX_DEFERRALS = 12  # gap T117: then the object is recorded throttled, never wai
 def check_ledger_job(job: Job) -> None:
     """What a ledger run does not do is refused by field, never dropped."""
     fields = [name for name, value in (
-        ("watch", job.watch),
         # gap T128 (infra R29): bulk discovery stays read only, no copy written after it
         ("transform.after_each_run", job.transform is not None and job.transform.after_each_run),
         ) if value]
@@ -100,8 +100,9 @@ def check_ledger_job(job: Job) -> None:
 
 def start_ledger_run(job: Job, *, store: Store, pipeline: Pipeline, keyring: KeyRing,
                      settings: Settings, config: RunnerConfig,
-                     ledger_key: LedgerKey | None) -> RunOutcome:
-    """The run, queued as one discovery task for the ledger's workers."""
+                     ledger_key: LedgerKey | None, started_by: str | None = None) -> RunOutcome:
+    """The run, queued as one discovery task for the ledger's workers. started_by: who asked
+    for it in the web UI (a Scan Now that `serve --ledger` queued; gap T129), who may control it."""
     store.require_ledger()
     if ledger_key is None:
         raise JobConfigError("ledger_key_not_configured")
@@ -120,7 +121,8 @@ def start_ledger_run(job: Job, *, store: Store, pipeline: Pipeline, keyring: Key
                            "now_ms": store.clock(), "retention": bool(job.retention_rules_ref)},
                 "baseline": baseline_manifest(job, keyring, config_hash, store.clock())}  # gap T120
     run_id, lease = store.start_run(source_id, job.model_dump(mode="json"), versions,
-                                    stale_after_ms=int(config.stale_after_seconds * 1000))
+                                    stale_after_ms=int(config.stale_after_seconds * 1000),
+                                    started_by=started_by)
     if lease is None:
         return RunOutcome(run_id, "skipped_locked", {}, EXIT_OK)
     store.add_tasks(lease, [{"id": str(uuid.uuid4()), "kind": "discover",

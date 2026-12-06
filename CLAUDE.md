@@ -381,7 +381,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   its retention rules judge every object against the date the run started (gap T123); bulk discovery
   stays read only: a job copied after each run is refused (gap T128, infra R29); copybooks' layouts
   are in the run's settings hash, checked by each worker (gap T125); a changes: delta job's
-  discovery takes the change checkpoint, kept as the run ends (changes runs stay plain; gap T126); while its every task waits on its provider, live workers renew its lease (gap T127)
+  discovery takes the change checkpoint, kept as the run ends (changes runs stay plain; gap T126); while its every task waits on its provider, live workers renew its lease (gap T127); `serve --ledger` queues due
+  full runs, its changes runs waiting while a run holds the source (gap T129)
 - store/migrations/: Alembic schema versions
 
 ### Other
@@ -431,7 +432,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - One changes run from a job's change feed (gap T117 S9c; job `changes: delta`, SharePoint and OneDrive):
   privacy-scan run --job job.yaml --changes
 - One run shared by many workers (gap T114; PostgreSQL and PII_LEDGER_KEY_FILE): privacy-scan run --job a.yaml --ledger,
-  then python -m pii_app.worker --role all on each machine (jobs/ledger.py)
+  then python -m pii_app.worker --role all on each machine (jobs/ledger.py); on a schedule: privacy-scan serve --job a.yaml --ledger
+  (gap T129: due full runs queued for the workers, watch and change-feed runs kept in serve)
 - Inventory report: privacy-scan report --job job.yaml [--format html|jsonl|summary] [--out file]
 - Operations: privacy-scan runs --job job.yaml | privacy-scan sources test --job job.yaml
 - Where the data is, before a large scan (gap T111): privacy-scan sources estate --job a.yaml [--job b.yaml] (listing counts and bytes; reads no content)

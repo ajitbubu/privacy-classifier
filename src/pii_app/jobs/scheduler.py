@@ -18,6 +18,12 @@ Jobs with `watch: true` are also read as their files change (gap C2):
       -> run_changes(job, paths) -> print outcome   (a "changes" run)
     a full run forgets the job's pending changes first: it reads every file
 
+gap T129, `serve --ledger`: each due full run is queued in the task ledger for the workers
+(jobs/ledger.py) instead of read here; the watch's and the change feed's changes runs stay here.
+A changes run waits while a live run holds the source (a ledger run being read, or another
+process's run): the watcher keeps its paths, read once the source is free, never lost to a
+skipped_locked run.
+
 Due times come from the store (the latest full run start for the source), so a
 restart neither reruns every job nor forgets an overdue one. web W23: the scheduler records
 its jobs' sources and schedules as it starts, and says it is still looking at every pass; a
@@ -62,12 +68,15 @@ class Scheduler:
                  on_outcome: Callable[[Job, RunOutcome | None], None] = lambda job, out: None,
                  watchers: dict[str, Any] | None = None,
                  run_changes: Callable[[Job, set[str]], RunOutcome] | None = None,
-                 run_delta: Callable[[Job], RunOutcome] | None = None):
+                 run_delta: Callable[[Job], RunOutcome] | None = None,
+                 stale_after_ms: int = 120_000):
         """watchers: job name -> an object with take() and discard() (watch.ChangeWatcher).
-        run_delta: a changes run from a job's change feed (gap T117 S9c)."""
+        run_delta: a changes run from a job's change feed (gap T117 S9c). stale_after_ms: how
+        long a run's lease holds the source without a beat (changes runs wait meanwhile)."""
         check_jobs(jobs)
         self.jobs, self.store, self.run_one, self.on_outcome = jobs, store, run_one, on_outcome
         self.watchers, self.run_changes, self.run_delta = watchers or {}, run_changes, run_delta
+        self.stale_after_ms = stale_after_ms
         self.source_ids = {job.name: store.ensure_source(job.name, job.source.kind)
                            for job in jobs}
         store.register_job_sources({  # web W23: listed in the web UI, read-only
@@ -134,6 +143,8 @@ class Scheduler:
         for job in self.jobs:
             if job.name not in self.watchers or (stop is not None and stop.is_set()):
                 continue
+            if self._busy(job):  # gap T129: the paths stay with the watcher until it is free
+                continue
             paths = self.watchers[job.name].take()
             if not paths:
                 continue
@@ -164,11 +175,14 @@ class Scheduler:
         for job in self.jobs:
             if stop is not None and stop.is_set():
                 break
-            if self.delta_due_ms(job) > self.store.clock():
+            if self.delta_due_ms(job) > self.store.clock() or self._busy(job):  # gap T129
                 continue
             started += 1
             self.on_outcome(job, self._guarded(job, partial(run_delta, job)))
         return started
+
+    def _busy(self, job: Job) -> bool:
+        return self.store.source_busy(self.source_ids[job.name], self.stale_after_ms)
 
     def seconds_until_next(self) -> float:
         next_due = min(min(self.due_ms(job), self.delta_due_ms(job)) for job in self.jobs)
