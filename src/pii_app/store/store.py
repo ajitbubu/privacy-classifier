@@ -228,7 +228,7 @@ tasks = sa.Table(
     "tasks", metadata,
     sa.Column("id", sa.String(36), primary_key=True),
     sa.Column("run_id", sa.String(36), sa.ForeignKey("runs.id"), nullable=False),
-    sa.Column("kind", sa.String(20), nullable=False),  # discover | read | transform (gap T124)
+    sa.Column("kind", sa.String(20), nullable=False),  # discover | read
     sa.Column("object_key", sa.String(64), nullable=False),
     sa.Column("locator", sa.String(2000), nullable=True),
     sa.Column("ref_sealed", sa.LargeBinary, nullable=True),
@@ -1352,8 +1352,8 @@ class Store:
         return result
 
     def finish_task(self, claim: TaskClaim, outcome: dict[str, Any] | None = None) -> None:
-        """A task with nothing of its own to write (a discovery, a copy) done, fenced as a
-        commit; outcome: what it did, for the run's summary (gap T124: the copy's counts)."""
+        """A task with nothing of its own to write (a discovery) done, fenced as a commit;
+        outcome: what it did, for the run's end (gap T126: the change checkpoint)."""
         self.require_ledger()
         with self.engine.begin() as conn:
             self._fence_task(conn, claim)
@@ -1642,20 +1642,6 @@ class Store:
                 summary = _ledger_summary(found, row.versions)
                 status = "stopped" if row.control == "stop" else \
                     "partial" if summary["failures"] else "completed"
-                # gap T124: a completed run whose job copies its tables after each run ends only
-                # after one more task, the copy, done under the run's lease as run_job does it
-                copy = [t for t in found if t.kind == "transform"]
-                wanted = ((row.job_snapshot or {}).get("transform") or {}).get("after_each_run")
-                if status == "completed" and wanted and not copy:
-                    conn.execute(tasks.insert().values(
-                        id=str(uuid.uuid4()), run_id=row.id, kind="transform",
-                        object_key="transform", status="ready", generation=0, attempts=0,
-                        not_before_ms=0, created_ms=self.clock()))
-                    continue
-                if copy:  # a failed copy does not change what the scan found (gap T27b)
-                    summary["transform"] = copy[0].outcome if copy[0].status == "done" \
-                        and copy[0].outcome else {"ok": False,
-                                                  "error": copy[0].error_code or "transform_failed"}
                 events = compose(row.job_snapshot, row.versions, row.id, status, summary, found) \
                     if compose is not None and status != "stopped" else []
                 checkpoint = next((t.outcome["checkpoint"] for t in discovery

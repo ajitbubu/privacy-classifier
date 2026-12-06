@@ -751,8 +751,9 @@ def test_unreadable_rules_stop_a_ledger_run_before_it_starts(store, share, tmp_p
         store.source_id("queued"), 5) == []
 
 
-# gap T124: the transformed copy after each run, in ledger runs: a run that would end completed
-# queues one more task, the copy, done fenced under the run's lease; the run ends after it.
+# gap T128 (infra R29): bulk discovery stays read only, superseding gap T124's copy after each ledger
+# run. A job whose transform runs after each run is refused before a ledger run starts; one whose
+# copy is written on request runs, writing none.
 @pytest.fixture
 def sql_source(tmp_path):
     from test_transform import _make_source
@@ -765,34 +766,18 @@ def sql_source(tmp_path):
             "schema": None, "home": "main"}
 
 
-def test_a_ledger_run_writes_the_copy_after_it_completes(store, sql_source):
-    from test_transform import EMAIL, _copy, _job
-
-    copy_job = _job(sql_source, after_each_run=True)
-    first = start(store, copy_job)
-    drain(worker(store, "w1"), worker(store, "w2"))
-    run = run_row(store, first.run_id)
-    assert run.status == "completed" and run.summary["transform"]["ok"] is True
-    assert run.summary["transform"]["tables_written"] == 2
-    assert _copy(sql_source, "tickets")[0]["email"] == "[EMAIL ADDRESS]"
-    assert EMAIL not in json.dumps(run.summary)
-    store.clock.now += 60_000
-    second = start(store, copy_job)
-    drain(worker(store))
-    assert run_row(store, second.run_id).summary["transform"]["tables_replaced"] == 2
-
-
-def test_a_failed_copy_leaves_the_ledger_run_completed(store, sql_source):
+def test_a_ledger_run_refuses_a_copy_after_each_run(store, sql_source):
     from test_transform import _job
 
-    queued = start(store, _job(sql_source, after_each_run=True, style="hash"))  # no pseudonym key
-    drain(worker(store))
-    run = run_row(store, queued.run_id)
-    assert run.status == "completed"
-    assert run.summary["transform"] == {"ok": False, "error": "pseudonym_key_not_configured"}
+    with pytest.raises(JobConfigError) as refused:
+        start(store, _job(sql_source, after_each_run=True))
+    assert (refused.value.code, refused.value.fields) == (
+        "ledger_unsupported", ["transform.after_each_run"])
+    assert store.source_id(_job(sql_source).name) is None  # nothing started, nothing queued
+    assert not (sql_source["tmp"] / "copy.db").exists()
 
 
-def test_without_the_option_a_ledger_run_writes_no_copy(store, sql_source):
+def test_a_ledger_run_of_a_job_copied_on_request_writes_no_copy(store, sql_source):
     from test_transform import _job
 
     queued = start(store, _job(sql_source))
@@ -800,36 +785,10 @@ def test_without_the_option_a_ledger_run_writes_no_copy(store, sql_source):
     run = run_row(store, queued.run_id)
     assert run.status == "completed" and "transform" not in run.summary
     assert not (sql_source["tmp"] / "copy.db").exists()
-
-
-def test_a_copy_whose_worker_died_is_done_by_another(store, sql_source):
-    from test_transform import _job
-
-    queued = start(store, _job(sql_source, after_each_run=True))
-    w = worker(store, "w1")
-    while task_kinds(store, queued.run_id, "ready"):  # the discovery, then every read
-        w.step()
-    assert store.finish_ledger_runs() == []  # not ended: the copy is queued instead
-    [lost] = store.claim_tasks("w-dies")  # claimed, then the worker is gone
-    assert lost.kind == "transform"
-    store.clock.now += CONFIG.stale_after_seconds * 1000 + 1
-    store.heartbeat(Lease_of(store, queued.run_id))
-    store.sweep_tasks(int(CONFIG.stale_after_seconds * 1000))
-    drain(worker(store, "w2"))
-    run = run_row(store, queued.run_id)
-    assert run.status == "completed" and run.summary["transform"]["ok"] is True
-
-
-def task_kinds(store, run_id, status):
     with store.engine.connect() as conn:
-        return [r.kind for r in conn.execute(
-            sa.select(store_mod.tasks.c.kind).where(store_mod.tasks.c.run_id == run_id)
-            .where(store_mod.tasks.c.status == status))]
-
-
-def Lease_of(store, run_id):  # noqa: N802
-    row = run_row(store, run_id)
-    return store_mod.Lease(row.source_id, row.id, int(row.lease_generation))
+        kinds = {r.kind for r in conn.execute(sa.select(store_mod.tasks.c.kind)
+                                              .where(store_mod.tasks.c.run_id == queued.run_id))}
+    assert kinds == {"discover", "read"}
 
 
 # gap T125: copybooks in ledger runs. The run's settings hash holds its copybooks' layouts, as
