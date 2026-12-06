@@ -370,7 +370,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   The task ledger (gap T114, PostgreSQL only, table tasks, migration 0039): claims with SKIP LOCKED,
   commits fenced on the claim's generation and the run's lease; raw object references sealed under
   PII_LEDGER_KEY_FILE (jobs/tasks.py), never stored plain; a task told to wait by its provider is
-  deferred (not_before, tasks.deferrals, migration 0041; gap T117)
+  deferred (not_before, tasks.deferrals, migration 0041; gap T117); a Pause or Stop gives out no
+  more tasks, then pauses the run (Resume goes on as the same run) or cancels the rest (gap T118)
 - store/migrations/: Alembic schema versions
 
 ### Other

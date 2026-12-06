@@ -428,3 +428,82 @@ def test_an_outreach_ledger_run_with_two_workers_refreshes_once(store, tmp_path)
             assert conn.execute(sa.select(store_mod.run_credentials)).all() == []
     finally:
         org.close()
+
+
+# gap T118 (infra R7): Pause and Stop reach a ledger run's tasks at bounded checkpoints. No task
+# is given out once one is asked for; the claims in hand end at their object; then a paused run
+# keeps its tasks and lease for a Resume of the same run, and a stopped run cancels the rest and
+# ends stopped with what it read counted, nothing unread taken to be gone.
+def run_row(store, run_id):
+    with store.engine.connect() as conn:
+        return conn.execute(sa.select(store_mod.runs).where(store_mod.runs.c.id == run_id)).one()
+
+
+def test_a_paused_ledger_run_keeps_its_tasks_and_resumes_as_the_same_run(store, share):
+    queued = start(store, job("queued", share))
+    w = worker(store)
+    assert w.step()  # the discovery: four read tasks queued
+    assert store.control_run(queued.run_id, "pause", "rev") == "pause_requested"
+    drain(w)
+    assert run_row(store, queued.run_id).status == "paused"
+    assert store.task_counts(queued.run_id)["ready"] == 4  # none read
+    assert store.claim_tasks("w2") == []
+    assert store.control_run(queued.run_id, "resume", "rev") == "resumed"
+    drain(w)
+    run = run_row(store, queued.run_id)
+    assert run.status == "completed" and run.summary["assets"] == {"scanned": 4}
+
+
+def test_a_claim_in_hand_ends_its_object_before_the_run_settles(store, share):
+    queued = start(store, job("queued", share))
+    w = worker(store)
+    w.step()
+    claim = store.claim_tasks("w2")[0]
+    store.control_run(queued.run_id, "pause", "rev")
+    assert store.finish_ledger_runs() == []  # a claim is still in hand
+    w._do(claim)
+    assert store.finish_ledger_runs() == [queued.run_id]
+    assert run_row(store, queued.run_id).status == "paused"
+    counts = store.task_counts(queued.run_id)
+    assert (counts["done"], counts["ready"]) == (2, 3)  # the discovery and the claimed object
+
+
+def test_a_stopped_ledger_run_cancels_what_is_left_and_frees_its_source(store, share):
+    queued = start(store, job("queued", share))
+    w = worker(store)
+    w.step()
+    w.step()  # one object read
+    assert store.control_run(queued.run_id, "stop", "rev") == "stop_requested"
+    drain(w)
+    run = run_row(store, queued.run_id)
+    assert run.status == "stopped"
+    assert run.summary["assets"] == {"scanned": 1, "cancelled": 3}
+    assert run.summary["failures"] == {}
+    assert store.task_counts(queued.run_id)["cancelled"] == 3
+    objects, _ = found(store, "queued")
+    assert len(objects) == 1  # what it read stays; nothing unread is recorded or made gone
+    assert start(store, job("queued", share)).status == "queued"  # the source is free
+
+
+def test_stop_ends_a_ledger_run_with_no_worker_left_at_once(store, share):
+    queued = start(store, job("queued", share))
+    worker(store).step()
+    store.clock.now += store_mod.STALE_RUN_MS + 1
+    assert store.control_run(queued.run_id, "stop", "rev") == "stopped"
+    assert store.task_counts(queued.run_id)["cancelled"] == 4
+    assert start(store, job("queued", share)).status == "queued"
+
+
+def test_a_paused_ledger_run_whose_source_was_taken_cannot_resume(store, share):
+    queued = start(store, job("queued", share))
+    w = worker(store)
+    w.step()
+    store.control_run(queued.run_id, "pause", "rev")
+    drain(w)
+    store.clock.now += 10 * 60_000  # the paused run's lease went stale
+    later = start(store, job("queued", share))
+    assert later.status == "queued"
+    with pytest.raises(ValueError, match="run_not_resumable"):
+        store.control_run(queued.run_id, "resume", "rev")
+    assert store.control_run(queued.run_id, "stop", "rev") == "stopped"
+    assert [c.run_id for c in store.claim_tasks("w3")] == [later.run_id]  # its lease untouched

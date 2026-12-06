@@ -20,6 +20,11 @@ then the object is recorded throttled as in a plain run. The run's budget is eve
 A rotating OAuth credential (Outreach) is the run's too: its workers share one access token,
 refreshed one at a time under the store's lock (jobs/credentials.py, gap T117 S9b).
 
+A reviewer's Pause or Stop reaches the run's tasks (gap T118): no task is given out once one is
+asked for, the claims in hand end at their object, and then the run is paused (tasks kept, Resume
+goes on as the same run) or stopped (the rest cancelled, what was read counted); store.py
+finish_ledger_runs and control_run.
+
 A worker reads a run only with the detection settings the run started with (scan_config_hash),
 so every object of a run is read alike; another's claim fails with ledger_config_mismatch.
 Not in ledger runs yet (refused, ledger_unsupported): alerts, retention rules, transforms, change

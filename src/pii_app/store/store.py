@@ -136,6 +136,34 @@ def _worker_gone(lease: Any, run_id: str, now: int, stale_after_ms: int) -> bool
             or now - lease.heartbeat_ms > stale_after_ms)
 
 
+def _ledger_summary(found: Any, versions: Any) -> dict[str, Any]:
+    """A ledger run's summary from its tasks, counted as run_job counts objects; tasks a Stop
+    cancelled are counted apart, never as failures (gap T118)."""
+    counts: dict[str, int] = {}
+    failures: dict[str, int] = {}
+    new = 0
+    for task in found:
+        if task.kind != "read":
+            continue
+        if task.status == "cancelled":
+            counts["cancelled"] = counts.get("cancelled", 0) + 1
+            continue
+        if task.status != "done":  # failed or dead: the object was not read
+            code = task.error_code or "task_failed"
+            failures[code] = failures.get(code, 0) + 1
+            counts["failed"] = counts.get("failed", 0) + 1
+            continue
+        outcome = task.outcome or {"result": "scanned"}
+        counts[outcome["result"]] = counts.get(outcome["result"], 0) + 1
+        if outcome.get("failure"):
+            failures[outcome["failure"]] = failures.get(outcome["failure"], 0) + 1
+        new += int(outcome.get("new", 0))
+    ledger_versions = (versions or {}).get("ledger", {})
+    return {"assets": counts, "failures": failures, "new_findings": new,
+            "full_rescan": bool(ledger_versions.get("full_rescan", False)),
+            "ledger": {"tasks": len(found)}}
+
+
 leases = sa.Table(
     "leases", metadata,
     sa.Column("source_id", sa.String(36), sa.ForeignKey("sources.id"), primary_key=True),
@@ -181,7 +209,7 @@ tasks = sa.Table(
     sa.Column("object_key", sa.String(64), nullable=False),
     sa.Column("locator", sa.String(2000), nullable=True),
     sa.Column("ref_sealed", sa.LargeBinary, nullable=True),
-    sa.Column("status", sa.String(20), nullable=False),  # ready claimed done failed dead
+    sa.Column("status", sa.String(20), nullable=False),  # ready claimed done failed dead cancelled
     sa.Column("generation", sa.BigInteger, nullable=False),
     sa.Column("claimed_by", sa.String(200), nullable=True),
     sa.Column("heartbeat_ms", sa.BigInteger, nullable=True),
@@ -839,7 +867,7 @@ class TaskClaim:
     deferrals: int = 0  # gap T117: times it waited for a throttled provider
 
 
-TASK_STATUSES = ("ready", "claimed", "done", "failed", "dead")
+TASK_STATUSES = ("ready", "claimed", "done", "failed", "dead", "cancelled")  # gap T118: cancelled by a Stop
 
 
 @dataclass(frozen=True)
@@ -1232,7 +1260,8 @@ class Store:
     def claim_tasks(self, worker: str, limit: int = 1,
                     run_id: str | None = None) -> list[TaskClaim]:
         """Ready tasks of running runs, claimed for this worker: each a new generation, its
-        attempts counted. Rows another worker is claiming are skipped, never waited for."""
+        attempts counted. Rows another worker is claiming are skipped, never waited for. A run
+        with a Pause or Stop asked for gives out no more tasks (gap T118)."""
         self.require_ledger()
         now = self.clock()
         with self.engine.begin() as conn:
@@ -1241,7 +1270,7 @@ class Store:
                                runs.c.lease_generation, tasks.c.deferrals)
                      .join(runs, runs.c.id == tasks.c.run_id)
                      .where(tasks.c.status == "ready").where(tasks.c.not_before_ms <= now)
-                     .where(runs.c.status == "running")
+                     .where(runs.c.status == "running").where(runs.c.control.is_(None))
                      .order_by(tasks.c.created_ms, tasks.c.id).limit(limit)
                      .with_for_update(of=tasks, skip_locked=True))
             if run_id is not None:
@@ -1497,16 +1526,26 @@ class Store:
     def finish_ledger_runs(self) -> list[str]:
         """Running ledger runs with no task left ready or claimed, finished (each by one caller):
         failed when the discovery failed or died; else partial when an object failed or a task
-        failed or died, completed otherwise. The summary counts objects as run_job's does."""
+        failed or died, completed otherwise. The summary counts objects as run_job's does.
+
+        gap T118 (infra R7): a run with a Pause or Stop asked for settles once no task of it is
+        claimed (the claims in hand end at their object; none is given out meanwhile). Pause:
+        the run is paused, its tasks stay in the ledger and its lease and shared credential are
+        kept for a Resume. Stop: its tasks not yet done are cancelled and the run ends stopped,
+        with the objects read so far counted; nothing unread is taken to be gone."""
         self.require_ledger()
         open_task = (sa.exists().where(tasks.c.run_id == runs.c.id)
                      .where(tasks.c.status.in_(("ready", "claimed"))))
+        claimed_task = (sa.exists().where(tasks.c.run_id == runs.c.id)
+                        .where(tasks.c.status == "claimed"))
         finished = []
         with self.engine.begin() as conn:
             rows = conn.execute(
-                sa.select(runs.c.id, runs.c.source_id, runs.c.lease_generation, runs.c.versions)
+                sa.select(runs.c.id, runs.c.source_id, runs.c.lease_generation, runs.c.versions,
+                          runs.c.control)
                 .where(runs.c.status == "running")
-                .where(sa.exists().where(tasks.c.run_id == runs.c.id)).where(~open_task)
+                .where(sa.exists().where(tasks.c.run_id == runs.c.id))
+                .where(sa.or_(~open_task, sa.and_(runs.c.control.isnot(None), ~claimed_task)))
                 .with_for_update(of=runs, skip_locked=True)).all()
             for row in rows:
                 lease = Lease(row.source_id, row.id, int(row.lease_generation))
@@ -1514,37 +1553,29 @@ class Store:
                     self._fence(conn, lease)
                 except LeaseLost:
                     continue  # another run took the source; that run's start marked this one
+                if row.control == "pause":
+                    conn.execute(runs.update().where(runs.c.id == row.id)
+                                 .values(status="paused"))
+                    finished.append(row.id)
+                    continue
+                if row.control == "stop":
+                    conn.execute(tasks.update().where(tasks.c.run_id == row.id)
+                                 .where(tasks.c.status == "ready")
+                                 .values(status="cancelled", finished_ms=self.clock(),
+                                         error_code="run_stopped"))
                 found = conn.execute(sa.select(tasks.c.kind, tasks.c.status, tasks.c.error_code,
                                                tasks.c.outcome)
                                      .where(tasks.c.run_id == row.id)).all()
                 discovery = [t for t in found if t.kind == "discover"]
-                if any(t.status != "done" for t in discovery):
+                if row.control != "stop" and any(t.status != "done" for t in discovery):
                     code = next(t.error_code for t in discovery if t.status != "done")
                     self._close_ledger_run(conn, lease, "failed", {"error": code}, code)
                     finished.append(row.id)
                     continue
-                counts: dict[str, int] = {}
-                failures: dict[str, int] = {}
-                new = 0
-                for task in found:
-                    if task.kind != "read":
-                        continue
-                    if task.status != "done":  # failed or dead: the object was not read
-                        code = task.error_code or "task_failed"
-                        failures[code] = failures.get(code, 0) + 1
-                        counts["failed"] = counts.get("failed", 0) + 1
-                        continue
-                    outcome = task.outcome or {"result": "scanned"}
-                    counts[outcome["result"]] = counts.get(outcome["result"], 0) + 1
-                    if outcome.get("failure"):
-                        failures[outcome["failure"]] = failures.get(outcome["failure"], 0) + 1
-                    new += int(outcome.get("new", 0))
-                ledger_versions = (row.versions or {}).get("ledger", {})
-                summary = {"assets": counts, "failures": failures, "new_findings": new,
-                           "full_rescan": bool(ledger_versions.get("full_rescan", False)),
-                           "ledger": {"tasks": len(found)}}
-                self._close_ledger_run(conn, lease, "partial" if failures else "completed",
-                                       summary, None)
+                summary = _ledger_summary(found, row.versions)
+                status = "stopped" if row.control == "stop" else \
+                    "partial" if summary["failures"] else "completed"
+                self._close_ledger_run(conn, lease, status, summary, None)
                 finished.append(row.id)
         return finished
 
@@ -1611,7 +1642,8 @@ class Store:
         now = self.clock()
         with self.engine.begin() as conn:
             row = conn.execute(sa.select(runs.c.status, runs.c.control, runs.c.started_by,
-                                         runs.c.source_id, sources.c.name, runs.c.summary)
+                                         runs.c.source_id, sources.c.name, runs.c.summary,
+                                         runs.c.versions, runs.c.lease_generation)
                                .join(sources, runs.c.source_id == sources.c.id)
                                .where(runs.c.id == run_id)).one_or_none()
             if row is None:
@@ -1634,6 +1666,7 @@ class Store:
                                  .where(runs.c.status == "running")
                                  .values(status="stopped", control="stop", control_by=actor,
                                          control_ms=now, finished_ms=now))
+                    self._cancel_ledger_tasks(conn, run_id, row.source_id, now)
                     return "stopped"
             if row.status == "running" and action in ("pause", "stop"):
                 if row.control == "pause" and action == "stop":  # web W92: Stop overrides a pause
@@ -1651,7 +1684,22 @@ class Store:
             if row.status == "paused" and action == "stop":
                 conn.execute(runs.update().where(runs.c.id == run_id).where(runs.c.status == "paused")
                              .values(status="stopped", control="stop", control_by=actor, control_ms=now))
+                self._cancel_ledger_tasks(conn, run_id, row.source_id, now)
                 return "stopped"
+            if row.status == "paused" and action == "resume" and "ledger" in (row.versions or {}):
+                # gap T118: a paused ledger run goes on as the same run, its tasks still queued,
+                # if it still holds its source (a later run may have taken the lease meanwhile)
+                held = conn.execute(leases.update()
+                                    .where(leases.c.source_id == row.source_id)
+                                    .where(leases.c.generation == row.lease_generation)
+                                    .where(leases.c.holder_run_id == run_id)
+                                    .values(heartbeat_ms=now)).rowcount
+                if held != 1:
+                    raise ValueError("run_not_resumable")
+                conn.execute(runs.update().where(runs.c.id == run_id).where(runs.c.status == "paused")
+                             .values(status="running", control=None, control_by=actor,
+                                     control_ms=now))
+                return "resumed"
             if row.status == "paused" and action == "resume":
                 kind = conn.execute(sa.select(folder_sources.c.kind)
                                     .where(folder_sources.c.name == row.name)).scalar()
@@ -1667,6 +1715,21 @@ class Store:
                                      control_ms=now))
                 return "resumed"
             raise ValueError("run_not_controllable")
+
+    @staticmethod
+    def _cancel_ledger_tasks(conn: sa.Connection, run_id: str, source_id: str, now: int) -> None:
+        """gap T118: a stopped ledger run's tasks not yet done cancelled, its shared credential
+        removed and its lease let go if it still holds it. Nothing for a run without tasks."""
+        cancelled = conn.execute(tasks.update().where(tasks.c.run_id == run_id)
+                                 .where(tasks.c.status.in_(("ready", "claimed")))
+                                 .values(status="cancelled", finished_ms=now, claimed_by=None,
+                                         error_code="run_stopped")).rowcount
+        if not cancelled:
+            return
+        conn.execute(run_credentials.delete().where(run_credentials.c.run_id == run_id))
+        conn.execute(leases.update().where(leases.c.source_id == source_id)
+                     .where(leases.c.holder_run_id == run_id)
+                     .values(holder_run_id=None, heartbeat_ms=None))
 
     def request_after_uploads(self, name: str, started_by: str | None,
                               options: dict[str, Any] | None = None) -> bool:
