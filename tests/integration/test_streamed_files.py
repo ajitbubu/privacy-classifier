@@ -223,3 +223,36 @@ def test_an_unchanged_file_read_in_parts_before_is_opened_for_its_date_only(
     asset, _ = held(env, j, "old.xlsx")
     assert asset.asset_metadata["created_ms"] is not None
     assert {r["rule"]: r for r in asset.asset_metadata["retention"]}["docs-1y"]["status"] == "exceeds"
+
+
+# gap T143: a read in parts that stopped part way (the process killed) is read again by the next
+# run, though the file is unchanged; it never stays reading:k/n as if it were unchanged.
+def test_a_read_killed_part_way_is_read_again_by_the_next_run(env, monkeypatch):
+    path = env["root"] / "people.csv"
+    path.write_bytes(people_csv(400))
+    small_limits(monkeypatch)
+    j = job(env)
+    real = Store.record_asset
+    parts = []
+
+    def killed(self, lease, asset, stored, *args, **kwargs):
+        result = real(self, lease, asset, stored, *args, **kwargs)
+        parts.append(asset.coverage)
+        if len(parts) == 2:
+            raise KeyboardInterrupt  # the process is killed after its second part's commit
+        return result
+
+    monkeypatch.setattr(Store, "record_asset", killed)
+    with pytest.raises(KeyboardInterrupt):
+        run(env, j)
+    asset, _ = held(env, j, "people.csv")
+    assert asset.coverage.startswith("reading:2/")
+    monkeypatch.setattr(Store, "record_asset", real)
+    later = env["store"].clock() + 10 * 60_000  # the killed run's lease has gone stale
+    monkeypatch.setattr(env["store"], "clock", lambda: later)
+    outcome = run(env, j)
+    assert outcome.status == "completed" and outcome.summary.get("skipped_unchanged", 0) == 0
+    asset, rows = held(env, j, "people.csv")
+    assert asset.coverage == "full"
+    emails = [finding_status(f, asset, set()) for f in rows if f.entity == "EMAIL"]
+    assert emails.count("current") == 400

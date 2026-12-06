@@ -1774,6 +1774,8 @@ def _scan_asset(store: Store, lease: Any, connector: Any, pipeline: Pipeline, ke
         and previous.asset_digest == ref.digest
         and previous.scan_config_hash == config_hash
         and not previous.coverage.startswith("failed")
+        # gap T143: a read in parts that stopped part way (the process killed) is read again
+        and not previous.coverage.startswith("reading:")
     )
     # gap eng D7: a child's age changes without the file changing; always re-read.
     holds_child_age = previous is not None and store.asset_has_entity(previous.id, "CHILD_AGE")
