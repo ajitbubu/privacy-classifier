@@ -214,9 +214,10 @@ runs = sa.Table(
     sa.Column("kind", sa.String(20), nullable=True),  # "changes", or NULL for a full run
     # web W41 (migration 0025): progress as the run goes, who asked for it, and a reviewer's
     # Pause or Stop, read by the runner between files.
-    sa.Column("assets_total", sa.Integer, nullable=True),
-    sa.Column("assets_done", sa.Integer, nullable=True),
-    sa.Column("findings_found", sa.Integer, nullable=True),
+    # migration 0045 (gap T141, infra R33): 64-bit counts, past 2**31 objects in a campaign
+    sa.Column("assets_total", sa.BigInteger, nullable=True),
+    sa.Column("assets_done", sa.BigInteger, nullable=True),
+    sa.Column("findings_found", sa.BigInteger, nullable=True),
     sa.Column("started_by", sa.String(200), nullable=True),
     sa.Column("control", sa.String(20), nullable=True),  # "pause" | "stop", while running
     sa.Column("control_by", sa.String(200), nullable=True),
@@ -313,7 +314,7 @@ change_checkpoints = sa.Table(
 source_summaries = sa.Table(
     "source_summaries", metadata,
     sa.Column("source_id", sa.String(36), sa.ForeignKey("sources.id"), primary_key=True),
-    sa.Column("assets_scanned", sa.Integer, nullable=False),
+    sa.Column("assets_scanned", sa.BigInteger, nullable=False),  # migration 0045 (gap T141)
     sa.Column("findings", sa.JSON, nullable=False),
     sa.Column("first_seen", sa.JSON, nullable=False),
     sa.Column("computed_ms", sa.BigInteger, nullable=False),
