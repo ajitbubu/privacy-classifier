@@ -80,31 +80,60 @@ def _upload_rows(store: Store) -> tuple[list[dict[str, Any]], bool]:
     return rows, truncated or len(rows) >= MAX_ROWS
 
 
-def _source_rows(store: Store) -> tuple[list[dict[str, Any]], bool]:
-    rows = []
-    for item in store.source_findings()[:MAX_ROWS]:
-        entity = item["entity"]
-        example = DATA_TYPES[entity][3] if entity in DATA_TYPES else CUSTOM_EXAMPLE
-        suppressed = item["suppressed_by"] is not None
-        rows.append({
-            "id": item["id"], "kind": "source", "entity": entity, "type_name": type_name(entity),
-            "category": _category(entity), "shape": example, "shape_is_example": True,
-            "score": item["score"], "validation": item["validation"],
-            "detectors": list(item["detectors"]),
-            "status": "not_sensitive" if suppressed else "open",
-            "reason": "marked_not_sensitive" if suppressed else "report_only_source",
-            "style": None, "source_id": item["source_id"], "source_name": item["source_name"],
-            "source_kind": item["source_kind"], "location": item["locator"],
-            "locus": item["structural_path"], "file_id": None, "found_ms": item["first_seen_ms"],
-            "packs": pack_labels_for(entity),
-            "suppression": ({"actor": item["suppressed_by"], "reason": item["suppressed_reason"],
-                             "created_ms": item["suppressed_ms"]} if suppressed else None),
-        })
-    return rows, len(rows) >= MAX_ROWS
+def _source_row(item: dict[str, Any]) -> dict[str, Any]:
+    entity = item["entity"]
+    example = DATA_TYPES[entity][3] if entity in DATA_TYPES else CUSTOM_EXAMPLE
+    suppressed = item["suppressed_by"] is not None
+    return {
+        "id": item["id"], "kind": "source", "entity": entity, "type_name": type_name(entity),
+        "category": _category(entity), "shape": example, "shape_is_example": True,
+        "score": item["score"], "validation": item["validation"],
+        "detectors": list(item["detectors"]),
+        "status": "not_sensitive" if suppressed else "open",
+        "reason": "marked_not_sensitive" if suppressed else "report_only_source",
+        "style": None, "source_id": item["source_id"], "source_name": item["source_name"],
+        "source_kind": item["source_kind"], "location": item["locator"],
+        "locus": item["structural_path"], "file_id": None, "found_ms": item["first_seen_ms"],
+        "packs": pack_labels_for(entity),
+        "suppression": ({"actor": item["suppressed_by"], "reason": item["suppressed_reason"],
+                         "created_ms": item["suppressed_ms"]} if suppressed else None),
+    }
+
+
+class _SourceQuery:
+    """gap T121 (infra R36, T10): the sources scope asked of the database. Counts come from
+    findings grouped by data type, source and mark; rows a page at a time, filtered there.
+    Same rows, order and counts as filtering every row here, without loading them."""
+
+    def __init__(self, store: Store, query: str):
+        self.store, self.text = store, query.lower()
+        self.groups = self.every = store.source_finding_groups()  # every: the search ignored
+        self.names = {g["entity"]: type_name(g["entity"]) for g in self.every}
+        if self.text:
+            self.groups = store.source_finding_groups(text=self.text, names=self.names)
+
+    def entities(self, category: str | None, pack: set[str] | None) -> list[str] | None:
+        if category is None and pack is None:
+            return None
+        return sorted(e for e in self.names if (category is None or _category(e) == category)
+                      and (pack is None or e in pack))
+
+    def rows(self, status: str, category: str | None, pack: set[str] | None,
+             source: str | None, offset: int = 0, limit: int | None = None,
+             finding_id: str | None = None) -> list[dict[str, Any]]:
+        suppressed = {"needs_action": False, "open": False, "not_sensitive": True}.get(status)
+        if status not in ("all", "needs_action", *SOURCE_STATUSES):
+            return []
+        return [_source_row(item) for item in self.store.source_findings(
+            text=self.text, names=self.names, entities=self.entities(category, pack),
+            source_id=source or None, suppressed=suppressed, finding_id=finding_id,
+            offset=offset, limit=limit)]
 
 
 def all_rows(store: Store, scope: Scope) -> tuple[list[dict[str, Any]], bool]:
-    return _upload_rows(store) if scope == "uploads" else _source_rows(store)
+    if scope == "uploads":
+        return _upload_rows(store)
+    return _SourceQuery(store, "").rows("all", None, None, None), False
 
 
 def _matches(row: dict[str, Any], status: str, category: str | None, pack: set[str] | None,
@@ -132,21 +161,21 @@ def list_findings(store: Store, scope: Scope, status: str = "needs_action",
                   category: str | None = None, pack: str | None = None,
                   source: str | None = None, query: str = "", offset: int = 0,
                   limit: int = 50) -> dict[str, Any]:
-    rows, truncated = all_rows(store, scope)
     pack_set = set(pack_entities(pack)) if pack else None
-    statuses = UPLOAD_STATUSES if scope == "uploads" else SOURCE_STATUSES
+    if scope == "sources":
+        return _list_sources(store, status, category, pack_set, source, query, offset, limit)
+    rows, truncated = all_rows(store, scope)
+    statuses = UPLOAD_STATUSES
     # Counts for the tabs and the category buttons follow every filter but their own.
     by_status: Counter[str] = Counter()
     # web W39: the data types with the most findings needing action, under every filter but the tab
     by_type: Counter[str] = Counter()
-    first: dict[str, dict[str, Any]] = {}
     needs = NEEDS_ACTION[scope]
     for r in rows:
         if _matches(r, "all", category, pack_set, source, query):
             by_status[r["status"]] += 1
             if r["status"] in needs:
                 by_type[r["entity"]] += 1
-                first.setdefault(r["entity"], r)
     by_category: dict[str, Counter[str]] = {}
     for r in rows:
         if _matches(r, "all", None, pack_set, source, query):
@@ -155,22 +184,59 @@ def list_findings(store: Store, scope: Scope, status: str = "needs_action",
     names: dict[str, str] = {}
     for r in rows:
         names.setdefault(r["source_id"], r["source_name"])
+    return _page(scope, statuses, by_status, by_category, by_type, names, len(matching), offset,
+                 limit, matching[offset:offset + limit], truncated)
+
+
+def _page(scope: Scope, statuses: tuple[str, ...], by_status: Counter[str],
+          by_category: dict[str, Counter[str]], by_type: Counter[str],
+          names: dict[str, str], total: int, offset: int, limit: int,
+          rows: list[dict[str, Any]], truncated: bool) -> dict[str, Any]:
     return {
         "scope": scope,
         "unit": "items" if scope == "uploads" else "values",
         "status_counts": {s: by_status.get(s, 0) for s in statuses},
         "category_counts": [{"id": c, **{s: counts.get(s, 0) for s in statuses}}
                             for c, counts in sorted(by_category.items())],
-        "type_counts": [{"entity": e, "name": first[e]["type_name"], "category": first[e]["category"],
-                         "count": n} for e, n in sorted(by_type.items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_TYPES]],
+        "type_counts": [{"entity": e, "name": type_name(e), "category": _category(e), "count": n}
+                        for e, n in sorted(by_type.items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_TYPES]],
         "sources": [{"id": i, "name": n} for i, n in sorted(names.items(), key=lambda kv: kv[1])],
         "packs": [{"id": fw, "label": PACK_LABELS[fw]} for fw in PACK_LABELS if fw in FRAMEWORKS],
-        "total": len(matching),
+        "total": total,
         "offset": offset,
         "limit": limit,
-        "rows": matching[offset:offset + limit],
+        "rows": rows,
         "truncated": truncated,
     }
+
+
+def _list_sources(store: Store, status: str, category: str | None, pack: set[str] | None,
+                  source: str | None, query: str, offset: int, limit: int) -> dict[str, Any]:
+    """gap T121: list_findings for the sources scope, counted and paged in the database."""
+    asked = _SourceQuery(store, query)
+    by_status: Counter[str] = Counter()
+    by_type: Counter[str] = Counter()
+    by_category: dict[str, Counter[str]] = {}
+    names: dict[str, str] = {}
+    total = 0
+    for g in asked.every:  # the source picker lists every source, as before
+        names.setdefault(g["source_id"], g["source_name"])
+    for g in asked.groups:
+        entity, state = g["entity"], "not_sensitive" if g["suppressed"] else "open"
+        if (pack is not None and entity not in pack) or (source and g["source_id"] != source):
+            continue
+        by_category.setdefault(_category(entity), Counter())[state] += g["count"]
+        if category and _category(entity) != category:
+            continue
+        by_status[state] += g["count"]
+        if state in NEEDS_ACTION["sources"]:
+            by_type[entity] += g["count"]
+        if status == "all" or state == status or (
+                status == "needs_action" and state in NEEDS_ACTION["sources"]):
+            total += g["count"]
+    rows = asked.rows(status, category, pack, source, offset=offset, limit=limit)
+    return _page("sources", SOURCE_STATUSES, by_status, by_category, by_type, names, total,
+                 offset, limit, rows, False)
 
 
 CSV_COLUMNS = ["scope", "status", "reason", "data_type", "category", "shape", "shape_is_example",
@@ -181,8 +247,11 @@ def export_csv(store: Store, scope: Scope, status: str, category: str | None, pa
                source: str | None, query: str) -> str:
     """Every matching row, as CSV: shapes and names only, never a value. A leading = + - @
     is prefixed with ' so a spreadsheet does not run it as a formula."""
-    rows, _ = all_rows(store, scope)
     pack_set = set(pack_entities(pack)) if pack else None
+    if scope == "sources":  # gap T121: filtered in the database
+        rows = _SourceQuery(store, query).rows(status, category, pack_set, source)
+    else:
+        rows, _ = all_rows(store, scope)
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(CSV_COLUMNS)
@@ -199,8 +268,12 @@ def export_csv(store: Store, scope: Scope, status: str, category: str | None, pa
 def finding_detail(store: Store, scope: Scope, finding_id: str) -> dict[str, Any] | None:
     """One row with its history: decisions on an upload finding, or Not Sensitive marks on
     a source's. None when no current finding has that id in that scope."""
-    rows, _ = all_rows(store, scope)
-    row = next((r for r in rows if r["id"] == finding_id), None)
+    if scope == "sources":  # gap T121: the one row, asked of the database
+        found = _SourceQuery(store, "").rows("all", None, None, None, finding_id=finding_id)
+        row = found[0] if found else None
+    else:
+        rows, _ = all_rows(store, scope)
+        row = next((r for r in rows if r["id"] == finding_id), None)
     if row is None:
         return None
     history: list[dict[str, Any]] = [{"what": "found", "actor": None, "at_ms": row["found_ms"]}]

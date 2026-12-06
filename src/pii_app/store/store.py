@@ -2245,38 +2245,85 @@ class Store:
                  "first_seen": first_seen.get(r.id, [])} for r in rows]
 
     # web W25: the Findings page's rows for scheduled sources
-    def source_findings(self) -> list[dict[str, Any]]:
-        """Every finding of a scheduled source that its latest read found (assets the latest
-        listing no longer names left out), with the source, the masked locator, when it was
-        first seen and any reviewer's Not Sensitive mark. Identity and counts only."""
+    @staticmethod
+    def _source_findings_of(*columns: Any, text: str = "",
+                            names: dict[str, str] | None = None) -> Any:
+        """The findings source_findings lists, as a select of `columns`: every finding of a
+        scheduled source that its latest read found (assets the latest listing no longer names
+        left out). text: lower-case words a row's source name, masked locator and data type name
+        (names, entity -> name) must hold, as the Findings page's search (gap T121)."""
         listing = ("completed", "partial")
-        seen, listed, first = runs.alias("seen"), runs.alias("listed"), runs.alias("first")
+        seen, listed = runs.alias("seen"), runs.alias("listed")
         latest_listing = (sa.select(sa.func.max(listed.c.started_ms))
                           .where(listed.c.source_id == assets.c.source_id)
                           .where(listed.c.status.in_(listing)).scalar_subquery())
+        query = (sa.select(*columns)
+                 .join(assets, findings.c.asset_id == assets.c.id)
+                 .join(sources, sources.c.id == assets.c.source_id)
+                 .join(seen, seen.c.id == assets.c.last_seen_run_id)
+                 .outerjoin(suppressions, suppressions.c.finding_id == findings.c.id)
+                 .where(sources.c.kind != "upload")
+                 .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
+                 .where(sa.or_(latest_listing.is_(None), seen.c.started_ms >= latest_listing))
+                 .where(assets.c.removed_run_id.is_(None)))
+        if text:
+            type_name = sa.case({e: n.lower() for e, n in (names or {}).items()},
+                                value=findings.c.entity, else_=sa.func.lower(findings.c.entity)) \
+                if names else sa.func.lower(findings.c.entity)
+            haystack = sa.func.lower(sources.c.name) + " " + sa.func.lower(assets.c.locator) \
+                + " " + type_name
+            escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            query = query.where(haystack.like(f"%{escaped}%", escape="\\"))
+        return query
+
+    def source_findings(self, *, text: str = "", names: dict[str, str] | None = None,
+                        entities: list[str] | None = None, source_id: str | None = None,
+                        suppressed: bool | None = None, finding_id: str | None = None,
+                        offset: int = 0, limit: int | None = None) -> list[dict[str, Any]]:
+        """The scheduled sources' findings (_source_findings_of), with the source, the masked
+        locator, when each was first seen and any reviewer's Not Sensitive mark, newest first.
+        Identity and counts only. gap T121 (infra R36, T10): filtered and paged here, so a page
+        reads one page of rows however many findings there are."""
+        first = runs.alias("first")
+        query = (self._source_findings_of(
+            findings.c.id, findings.c.entity, findings.c.score, findings.c.structural_path,
+            findings.c.validation, findings.c.detectors, assets.c.locator, assets.c.coverage,
+            sources.c.id.label("source_id"), sources.c.name.label("source_name"),
+            sources.c.kind.label("source_kind"), first.c.started_ms.label("first_seen_ms"),
+            suppressions.c.actor.label("suppressed_by"),
+            suppressions.c.reason.label("suppressed_reason"),
+            suppressions.c.created_ms.label("suppressed_ms"), text=text, names=names)
+            .join(first, first.c.id == findings.c.first_seen_run_id))
+        if entities is not None:
+            query = query.where(findings.c.entity.in_(entities))
+        if source_id is not None:
+            query = query.where(sources.c.id == source_id)
+        if suppressed is not None:
+            query = query.where(suppressions.c.finding_id.isnot(None) if suppressed
+                                else suppressions.c.finding_id.is_(None))
+        if finding_id is not None:
+            query = query.where(findings.c.id == finding_id)
+        query = query.order_by(first.c.started_ms.desc(), assets.c.locator,
+                               findings.c.structural_path, findings.c.entity, findings.c.id)
+        if offset:
+            query = query.offset(offset)
+        if limit is not None:
+            query = query.limit(limit)
         with self._read() as conn:
-            rows = conn.execute(
-                sa.select(findings.c.id, findings.c.entity, findings.c.score,
-                          findings.c.structural_path, findings.c.validation,
-                          findings.c.detectors, assets.c.locator, assets.c.coverage,
-                          sources.c.id.label("source_id"), sources.c.name.label("source_name"),
-                          sources.c.kind.label("source_kind"),
-                          first.c.started_ms.label("first_seen_ms"),
-                          suppressions.c.actor.label("suppressed_by"),
-                          suppressions.c.reason.label("suppressed_reason"),
-                          suppressions.c.created_ms.label("suppressed_ms"))
-                .join(assets, findings.c.asset_id == assets.c.id)
-                .join(sources, sources.c.id == assets.c.source_id)
-                .join(seen, seen.c.id == assets.c.last_seen_run_id)
-                .join(first, first.c.id == findings.c.first_seen_run_id)
-                .outerjoin(suppressions, suppressions.c.finding_id == findings.c.id)
-                .where(sources.c.kind != "upload")
-                .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
-                .where(sa.or_(latest_listing.is_(None), seen.c.started_ms >= latest_listing))
-                .where(assets.c.removed_run_id.is_(None))
-                .order_by(first.c.started_ms.desc(), assets.c.locator, findings.c.structural_path,
-                          findings.c.entity)).all()
-        return [dict(r._mapping) for r in rows]
+            return [dict(r._mapping) for r in conn.execute(query).all()]
+
+    def source_finding_groups(self, *, text: str = "",
+                              names: dict[str, str] | None = None) -> list[dict[str, Any]]:
+        """gap T121: the same findings counted in the database by data type, source and Not
+        Sensitive mark, so the Findings page's counts never load the rows."""
+        suppressed = suppressions.c.finding_id.isnot(None)
+        query = (self._source_findings_of(
+            findings.c.entity, sources.c.id.label("source_id"), sources.c.name.label("source_name"),
+            suppressed.label("suppressed"), sa.func.count().label("count"), text=text, names=names)
+            .group_by(findings.c.entity, sources.c.id, sources.c.name, suppressed))
+        with self._read() as conn:
+            return [{**dict(r._mapping), "suppressed": bool(r.suppressed)}
+                    for r in conn.execute(query).all()]
 
     # --- web W62: the Data Inventory's reads ----------------------------------------
     @staticmethod

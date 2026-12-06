@@ -97,7 +97,7 @@ def test_top_data_types_needing_action(env):  # noqa: F811
 
 # web W39: at most six types, most first, a tie by name; the category filter and the sources'
 # own needs-action status ("open") apply
-def test_top_data_types_cap_order_and_scope(env, monkeypatch):  # noqa: F811
+def test_top_data_types_cap_order_and_scope(env, monkeypatch, tmp_path):  # noqa: F811
     store, _ = env
 
     def row(entity, status, category="pi", kind="upload"):
@@ -113,9 +113,13 @@ def test_top_data_types_cap_order_and_scope(env, monkeypatch):  # noqa: F811
     assert [(t["entity"], t["count"]) for t in page["type_counts"]] == [
         ("H", 2), ("A", 1), ("B", 1), ("C", 1), ("D", 1), ("E", 1)]
     assert [t["entity"] for t in list_findings(store, "uploads", category="phi")["type_counts"]] == ["Q"]
-    sources = [row("EMAIL", "open", kind="source"), row("PHONE", "not_sensitive", kind="source")]
-    monkeypatch.setattr("pii_app.api.findings.all_rows", lambda store, scope: (sources, False))
-    assert [t["entity"] for t in list_findings(store, "sources")["type_counts"]] == ["EMAIL"]
+    monkeypatch.undo()  # gap T121: sources are counted in the database
+    scheduled(store, tmp_path)
+    page = list_findings(store, "sources", status="all")
+    marked = {r["entity"]: r["id"] for r in page["rows"]}
+    store.suppress_finding(marked["SECRET"], "test credential", "alex")
+    types = [t["entity"] for t in list_findings(store, "sources")["type_counts"]]
+    assert "SECRET" not in types and types  # a value marked Not Sensitive needs no action
 
 
 def test_upload_detail_has_its_decisions(env):  # noqa: F811
