@@ -27,7 +27,7 @@ from . import inventory
 FAMILIES: dict[str, str] = {
     "sql": "relational",
     "mongodb": "non_relational", "firebase": "non_relational",
-    "fs": "file_storage", "sftp": "file_storage", "s3": "file_storage",
+    "fs": "file_storage", "sftp": "file_storage", "s3": "file_storage", "logs": "file_storage",
     "sharepoint": "file_storage", "onedrive": "file_storage", "spserver": "file_storage",
     "gdrive": "file_storage", "highspot": "file_storage",
     "salesforce": "enterprise_apps", "hubspot": "enterprise_apps", "outreach": "enterprise_apps",

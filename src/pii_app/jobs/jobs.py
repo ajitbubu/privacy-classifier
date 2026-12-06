@@ -100,6 +100,15 @@ class FsSource(_Strict):
     max_file_bytes: int | None = Field(default=None, ge=1)
 
 
+class LogsSource(_Strict):
+    """gap T144 (infra T9, R16): a folder of log files (connectors/logs.py), each read from where
+    its last read ended; rotated names and gzip archives read as logs."""
+    kind: Literal["logs"]
+    root: str
+    include: list[str] = Field(default_factory=lambda: ["**"])
+    exclude: list[str] = Field(default_factory=list)
+
+
 class SqlSource(_Strict):
     """A database (connectors/sql.py). The SQLAlchemy URL holds a password, so it
     lives in a mounted secret file, never in the job file."""
@@ -736,7 +745,8 @@ class Job(_Strict):
     source: (FsSource | SqlSource | Db2iSource | S3Source | SftpSource | SharePointSource
              | OneDriveSource | M365MailSource | SharePointServerSource | SalesforceSource
              | GoogleDriveSource | MongoSource | HubSpotSource | OutreachSource | SlackSource | HighspotSource
-             | FirebaseSource | S4HanaSource | SuccessFactorsSource | SapRfcSource) = Field(
+             | FirebaseSource | S4HanaSource | SuccessFactorsSource | SapRfcSource
+             | LogsSource) = Field(
                  discriminator="kind")
     alerts: list[Annotated[WebhookAlert | SyslogAlert | EmailAlert, Field(discriminator="kind")]] = (
         Field(default_factory=list))
@@ -1070,6 +1080,13 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
             refresh_token_secret=source.refresh_token_secret, folder_id=source.folder_id,
             drive_id=source.drive_id, subject=source.subject, include=source.include,
             exclude=source.exclude, api_url=source.api_url, token_url=source.token_url)
+    if source.kind == "logs":  # gap T144
+        from ..connectors.logs import LogsConnector
+
+        logs = LogsConnector(source.root, include=source.include, exclude=source.exclude)
+        if keyring is not None:  # the checkpoint's digests
+            logs.mac, logs.key_id = keyring.mac, keyring.active
+        return logs
     connector = FsConnector(source.root, source.include, source.exclude,
                             record_patterns=[rule.include for rule in source.copybooks],
                             max_file_bytes=source.max_file_bytes)
@@ -1623,9 +1640,15 @@ def reads_rows(connector: Any, ref: AssetRef) -> bool:
 
 
 def asset_documents(connector: Any, ref: AssetRef, settings: Settings,
-                    pipeline: Pipeline) -> tuple[Any, str | None, dict[str, Any]]:
+                    pipeline: Pipeline, checkpoint: dict[str, Any] | None = None,
+                    ) -> tuple[Any, str | None, dict[str, Any]]:
     """(documents, coverage or None, extra metadata) of one listed asset, as a run reads it.
-    Shared with the review export (gap T28d2)."""
+    Shared with the review export (gap T28d2). checkpoint: a log file's, from its last read
+    (gap T144); without one a log is read from its start."""
+    if getattr(connector, "kind", None) == "logs":  # gap T144: from where its last read ended
+        from ..connectors.logs import LogParts
+
+        return LogParts(connector, ref, checkpoint), None, {}
     if reads_rows(connector, ref):  # rows, not bytes (connectors/sql.py)
         return cast(tuple[Any, str | None, dict[str, Any]], connector.scan(ref))
     if "copybook" in ref.metadata:  # mainframe records, read a record at a time (mainframe.py)
@@ -1692,12 +1715,14 @@ def _scan_parts(store: Store, lease: Any, parts: Parts, pipeline: Pipeline,
         for name in parts.counted:
             counts[name] += part.extra[name]
         partial = not part.last or narrowed
+        # gap T144: a log read from its last offset still holds what earlier reads found
+        holds = partial or parts.appended
         tier = tier_for(internal)
-        if partial and previous is not None and previous.tier in TIER_ORDER \
+        if holds and previous is not None and previous.tier in TIER_ORDER \
                 and TIER_ORDER.index(previous.tier) < TIER_ORDER.index(tier):
             tier = previous.tier  # as a sample: earlier findings stay until the read is whole
         column_entities = {column: sorted(kept) for column, kept in columns.items()}
-        if partial and held and "column_names" in base:
+        if holds and held and "column_names" in base:
             for column, kept in previous.asset_metadata.get("column_entities", {}).items():
                 if column in base["column_names"]:
                     column_entities[column] = sorted(set(column_entities.get(column, []))
@@ -1709,14 +1734,14 @@ def _scan_parts(store: Store, lease: Any, parts: Parts, pipeline: Pipeline,
         if retention:
             metadata["retention_rows"] = retention
         kept_entities = entities | (_held_entities(store, previous)
-                                    if rules and partial and previous is not None else set())
+                                    if rules and holds and previous is not None else set())
         metadata = _with_retention(metadata, rules, kept_entities, now_ms, not partial)
         coverage = parts.coverage() if part.last \
             else f"reading:{part.number}/{max(parts.expected, part.number)}"
         result = store.record_asset(lease, AssetRecord(
             locator=locator, asset_digest=ref.digest, scan_config_hash=recorded_hash,
             coverage=coverage, tier=tier, metadata=metadata,
-        ), stored, looked_for=looked_for)
+        ), stored, looked_for=looked_for, carried=parts.appended)
         seen: set[tuple[Any, ...]] = set()  # a value is new in one part only (record_asset)
         for item in stored:
             key = (item.structural_path, item.entity,
@@ -1783,7 +1808,11 @@ def _scan_asset(store: Store, lease: Any, connector: Any, pipeline: Pipeline, ke
     # databases change in place (gap O1); a file they list is skipped when unchanged (gap T54b)
     resample = getattr(connector, "resample", False) and reads_rows(connector, ref)
     if not read or (unchanged and not full_rescan and not holds_child_age and not resample):
-        metadata = _with_retention({**ref.metadata, **_created(previous, connector, ref, rules)},
+        # gap T144: a log file's checkpoint stays, so its next read starts where its last ended
+        kept = {k: v for k, v in previous.asset_metadata.items() if k.startswith("log")} \
+            if getattr(connector, "kind", None) == "logs" else {}
+        metadata = _with_retention({**kept, **ref.metadata,
+                                    **_created(previous, connector, ref, rules)},
                                    rules, _held_entities(store, previous), now_ms,
                                    complete_read(previous.coverage))
         store.record_asset(lease, AssetRecord(
@@ -1798,7 +1827,13 @@ def _scan_asset(store: Store, lease: Any, connector: Any, pipeline: Pipeline, ke
     coverage, metadata = "full", ref.metadata
     try:
         stored: list[Any] = []
-        documents, scanned, extra = asset_documents(connector, ref, settings, pipeline)
+        # gap T144: a log file goes on from its last read's checkpoint, when that read was with
+        # these settings, for every data type, and did not fail
+        checkpoint = previous.asset_metadata.get("log") if (
+            previous is not None and looked_for is None
+            and previous.scan_config_hash == config_hash
+            and not previous.coverage.startswith("failed")) else None
+        documents, scanned, extra = asset_documents(connector, ref, settings, pipeline, checkpoint)
         if isinstance(documents, Parts):  # gap T115: too large for one read
             return _scan_parts(store, lease, documents, pipeline, keyring, ref, locator,
                                config_hash, previous, rules, now_ms, looked_for)

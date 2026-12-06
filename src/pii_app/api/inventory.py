@@ -106,6 +106,8 @@ def derive(locator: str, metadata: dict[str, Any], source_kind: str) -> tuple[st
         return "record_file", "structured"
     if source_kind == "m365mail":
         return "message", "semi_structured"
+    if source_kind == "logs":  # gap T144: app.log.1, app.log.2.gz are read as their log's type
+        return "file", SHAPES.get(str(metadata.get("suffix") or ""), "unknown")
     name = locator.rsplit("/", 1)[-1].lower()
     extension = name[name.rfind("."):] if "." in name else ""
     if extension in (".eml", ".msg"):

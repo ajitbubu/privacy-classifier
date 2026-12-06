@@ -95,6 +95,8 @@ def check_ledger_job(job: Job) -> None:
     fields = [name for name, value in (
         # gap T128 (infra R29): bulk discovery stays read only, no copy written after it
         ("transform.after_each_run", job.transform is not None and job.transform.after_each_run),
+        # gap T144: a log file's offset is kept per object by plain runs; not in a ledger run yet
+        ("source.kind", job.source.kind == "logs"),
         ) if value]
     if fields:
         raise JobConfigError("ledger_unsupported", fields)
@@ -243,7 +245,10 @@ class _TaskStore:
                 "first_seen": self._before is None}
 
     def record_asset(self, lease: Any, asset: AssetRecord, stored: list[Any] | None,
-                     events: Any = None, looked_for: set[str] | None = None) -> dict[str, Any]:
+                     events: Any = None, looked_for: set[str] | None = None,
+                     carried: bool = False) -> dict[str, Any]:
+        if carried:  # gap T144: only a log read from its offset, which a ledger run refuses
+            raise LedgerError("ledger_unsupported")
         if asset.coverage.startswith("reading:"):  # gap T115: a part, not the last
             if self._before is _UNREAD and "column_names" in asset.metadata:
                 self._before = self._store.asset_state(lease.source_id, asset.locator)

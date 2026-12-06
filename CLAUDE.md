@@ -234,6 +234,11 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     1 MiB, CollectionParts, each part committed; mixed `_id` types refused; gap T115) | metadata_only (field paths);
     each document a JSON line through the JSONL extraction (field paths, never an id);
     binary values left out; URL from a secret file; no drift alerts or retention by field
+  - logs.py (gap T144): a folder of log files (job kind `logs`, job file only), each read from its
+    last offset (identity, offset and keyed digests of its first bytes and the bytes before the
+    offset, committed with its findings; earlier findings carried forward); rotated, truncated or
+    replaced files read again from the start; rotated names and gzip archives; a half-written line
+    waits (partial:log_line_incomplete, complete); not in ledger runs
   - s3.py (`s3` extra): S3 and S3-compatible stores; etag skip; JSON key file or the
     default credential chain; a large object streamed in one GET, If-Match its ETag (gap T116);
     a plain read If-Match its listed ETag too (gap T120)

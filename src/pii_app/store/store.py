@@ -827,7 +827,8 @@ RESIDENCY_MAX = 100
 # web W62: coverage values that mean every value that could hold a finding was read (a table
 # whose binary columns were skipped counts: its findings come from text columns, all read).
 # jobs/diff.complete_read and the inventory's SQL both use this one tuple.
-COMPLETE_COVERAGES = ("full", "partial:binary_columns_skipped")
+# gap T144: a log with every whole line read; the line still being written is read next time
+COMPLETE_COVERAGES = ("full", "partial:binary_columns_skipped", "partial:log_line_incomplete")
 
 # web W7 (migration 0024): a file still streaming into a draft scan. Renewed as its bytes
 # arrive; one not renewed for UPLOAD_RESERVATION_TTL_MS is abandoned and counts for nothing.
@@ -1914,6 +1915,7 @@ class Store:
         stored: list[StoredFinding] | None,
         events: list[tuple[str, dict[str, Any]]] | None = None,
         looked_for: set[str] | None = None,
+        carried: bool = False,
     ) -> dict[str, Any]:
         """Persist one asset's outcome in one fenced transaction: the asset row,
         its findings (upserted by identity; retired-key rows rewritten to the
@@ -1921,31 +1923,34 @@ class Store:
         re-read (skipped or failed): its existing findings are carried forward.
         web W113: looked_for is the data types this read looked for (None: all). A finding of
         another type that the asset's last read held is carried forward, never taken as gone.
+        gap T144: carried, this read goes on from the asset's last one (a log from its offset):
+        every finding that read held is carried forward.
         Returns {"asset_id", "new_finding_ids", "new_keys"}; new_keys holds the
         (structural_path, entity, digest) of each newly inserted finding."""
         with self.engine.begin() as conn:
             self._fence(conn, lease)
-            return self._record_asset(conn, lease, asset, stored, events, looked_for)
+            return self._record_asset(conn, lease, asset, stored, events, looked_for, carried)
 
     def _record_asset(self, conn: sa.Connection, lease: Lease, asset: AssetRecord,
                       stored: list[StoredFinding] | None,
                       events: list[tuple[str, dict[str, Any]]] | None,
-                      looked_for: set[str] | None) -> dict[str, Any]:
+                      looked_for: set[str] | None, carried: bool = False) -> dict[str, Any]:
         """record_asset's writes, in the caller's fenced transaction (gap T114: a task commit)."""
         now_run = lease.run_id
         held_run = None
-        if stored is not None and looked_for is not None:
+        if stored is not None and (looked_for is not None or carried):
             held_run = conn.execute(
                 sa.select(assets.c.id, assets.c.last_scanned_run_id)
                 .where(assets.c.source_id == lease.source_id)
                 .where(assets.c.locator == asset.locator)).first()
         asset_id = self._upsert_asset(conn, lease, asset, scanned=stored is not None)
         if held_run is not None and held_run.last_scanned_run_id is not None:
-            conn.execute(findings.update()
-                         .where(findings.c.asset_id == held_run.id)
-                         .where(findings.c.last_seen_run_id == held_run.last_scanned_run_id)
-                         .where(findings.c.entity.notin_(sorted(looked_for or ())))
-                         .values(last_seen_run_id=now_run))
+            update = (findings.update()
+                      .where(findings.c.asset_id == held_run.id)
+                      .where(findings.c.last_seen_run_id == held_run.last_scanned_run_id))
+            if not carried:
+                update = update.where(findings.c.entity.notin_(sorted(looked_for or ())))
+            conn.execute(update.values(last_seen_run_id=now_run))
 
         # The batched path, as uploads use it: one row per value with the highest score
         # of its occurrences (gap T48), and validation refreshed on every read.
