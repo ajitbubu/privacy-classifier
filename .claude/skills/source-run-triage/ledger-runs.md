@@ -1,7 +1,8 @@
 # A ledger run misbehaves
 
 Ledger runs (gap T114, PostgreSQL only): `privacy-scan run --job a.yaml --ledger` queues a
-discovery task; `python -m pii_app.worker --role all` workers claim tasks (SKIP LOCKED) and the
+discovery task (so do a plain `run` and `serve` of a job with `ledger: true`, file shares and S3
+only, gap T130, and `serve --ledger` for every job, gap T129); `python -m pii_app.worker --role all` workers claim tasks (SKIP LOCKED) and the
 run finishes when no task is ready or claimed.
 
 1. Task counts by status: `Store.task_counts(run_id)` (ready, claimed, done, failed, dead).

@@ -359,7 +359,7 @@ def ops_main(argv: list[str]) -> None:
                     write(sys.stdout)
                 return
 
-            if args.ledger:  # gap T114
+            if args.ledger or (job.ledger and not args.changes):  # gap T114, T130
                 outcome = _ledger_start(store, job)
             elif args.changes:  # gap T117 S9c
                 outcome = _job_runner(store)(job, delta=True)
@@ -687,18 +687,26 @@ def _serve(job_paths: list[str], store_url: str, ledger: bool = False) -> None:
     # The job schema allows `watch` on folder sources only (Job._watch_needs_folder).
     watchers = {job.name: ChangeWatcher(job.source.root) for job in loaded
                 if job.watch and isinstance(job.source, FsSource)}
-    if ledger:  # gap T129: what a ledger run refuses fails here, before any key or model
+    queued = {job.name for job in loaded if ledger or job.ledger}  # gap T129, T130
+    if queued:  # what a ledger run refuses fails here, before any key or model
         from .jobs.ledger import check_ledger_job
 
         for job in loaded:
-            check_ledger_job(job)
+            if job.name in queued:
+                check_ledger_job(job)
     store = Store(store_url)
     try:
-        if ledger:
+        if queued:
             store.require_ledger()
         pipeline = _pipeline()  # loaded once, for the full runs and the changes runs alike
         runner = _job_runner(store, pipeline)
-        full = _ledger_starter(store, pipeline) if ledger else runner
+        full = runner
+        if queued:
+            start = _ledger_starter(store, pipeline)
+
+            def full(job: Any, started_by: str | None = None) -> Any:
+                run = start if job.name in queued else runner
+                return run(job, started_by=started_by)
         stop = threading.Event()
         for signum in (signal.SIGTERM, signal.SIGINT):
             signal.signal(signum, stop_handler(stop))

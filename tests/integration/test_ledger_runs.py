@@ -1005,25 +1005,34 @@ def test_serve_ledger_queues_a_scan_now_as_the_askers_run(store, share):
     assert store.control_run(asked.id, "stop", "admin@example.com") in ("stop_requested", "stopped")
 
 
-def test_cli_serve_ledger_queues_the_run_then_exits_cleanly(store, share, tmp_path):
+def cli_env(tmp_path):
     import secrets
-    import signal
-    import subprocess
-    import sys
 
     ring = tmp_path / "ring.json"
     ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
     key = tmp_path / "ledger.key"
     key.write_text(secrets.token_hex(32))
     key.chmod(0o600)
-    job_file = tmp_path / "job.yaml"
-    job_file.write_text(f"version: 1\nname: queued\ninterval_minutes: 60\n"
-                        f"source: {{kind: fs, root: '{share}'}}\n")
+    return {**os.environ, "PII_STORE_URL": URL, "PII_HMAC_KEYRING": str(ring),
+            "PII_LEDGER_KEY_FILE": str(key), "PII_NER_PROVIDER": "none", "PII_OCR": "off"}
+
+
+def job_file(tmp_path, name, root, extra=""):
+    path = tmp_path / f"{name}.yaml"
+    path.write_text(f"version: 1\nname: {name}\ninterval_minutes: 60\n"
+                    f"source: {{kind: fs, root: '{root}'}}\n{extra}")
+    return path
+
+
+def test_cli_serve_ledger_queues_the_run_then_exits_cleanly(store, share, tmp_path):
+    import signal
+    import subprocess
+    import sys
+
     proc = subprocess.Popen(
-        [sys.executable, "-m", "pii_app.cli", "serve", "--job", str(job_file), "--ledger"],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        env={**os.environ, "PII_STORE_URL": URL, "PII_HMAC_KEYRING": str(ring),
-             "PII_LEDGER_KEY_FILE": str(key), "PII_NER_PROVIDER": "none", "PII_OCR": "off"})
+        [sys.executable, "-m", "pii_app.cli", "serve", "--job",
+         str(job_file(tmp_path, "queued", share)), "--ledger"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=cli_env(tmp_path))
     try:
         line = json.loads(proc.stdout.readline())
         assert (line["job"], line["status"]) == ("queued", "queued")
@@ -1034,3 +1043,44 @@ def test_cli_serve_ledger_queues_the_run_then_exits_cleanly(store, share, tmp_pa
     with store.engine.connect() as conn:
         kinds = [r.kind for r in conn.execute(sa.select(store_mod.tasks.c.kind))]
     assert kinds == ["discover"]  # queued for the workers, nothing read by serve
+
+
+# gap T130 (infra R29): distributed mode chosen per job. A job with `ledger: true` is queued by a
+# plain `run` and by `serve`; the other jobs of the same serve still run in it, as before.
+def test_cli_run_of_a_ledger_job_queues_it(store, share, tmp_path):
+    import subprocess
+    import sys
+
+    done = subprocess.run(
+        [sys.executable, "-m", "pii_app.cli", "run", "--job",
+         str(job_file(tmp_path, "queued", share, "ledger: true\n"))],
+        capture_output=True, text=True, env=cli_env(tmp_path), timeout=120)
+    assert done.returncode == 0 and json.loads(done.stdout)["status"] == "queued"
+    drain(worker(store))
+    assert latest(store, "queued").status == "completed"
+
+
+def test_cli_serve_queues_only_the_ledger_jobs(store, share, tmp_path):
+    import signal
+    import subprocess
+    import sys
+
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "a.txt").write_text("call +1 415 555 0199\n")
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "pii_app.cli", "serve",
+         "--job", str(job_file(tmp_path, "queued", share, "ledger: true\n")),
+         "--job", str(job_file(tmp_path, "plain", other))],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=cli_env(tmp_path))
+    try:
+        lines = [json.loads(proc.stdout.readline()) for _ in range(2)]
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(timeout=30) == 0
+    finally:
+        proc.kill()
+    assert {(line["job"], line["status"]) for line in lines} == {
+        ("queued", "queued"), ("plain", "completed")}
+    with store.engine.connect() as conn:
+        kinds = [r.kind for r in conn.execute(sa.select(store_mod.tasks.c.kind))]
+    assert kinds == ["discover"]  # only the ledger job's run is in the ledger

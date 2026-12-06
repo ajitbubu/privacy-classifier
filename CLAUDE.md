@@ -433,7 +433,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   privacy-scan run --job job.yaml --changes
 - One run shared by many workers (gap T114; PostgreSQL and PII_LEDGER_KEY_FILE): privacy-scan run --job a.yaml --ledger,
   then python -m pii_app.worker --role all on each machine (jobs/ledger.py); on a schedule: privacy-scan serve --job a.yaml --ledger
-  (gap T129: due full runs queued for the workers, watch and change-feed runs kept in serve)
+  (gap T129: due full runs queued for the workers, watch and change-feed runs kept in serve); or per job,
+  `ledger: true` in the job file (gap T130, fs and s3 only): plain run and serve queue that job's full runs
 - Inventory report: privacy-scan report --job job.yaml [--format html|jsonl|summary] [--out file]
 - Operations: privacy-scan runs --job job.yaml | privacy-scan sources test --job job.yaml
 - Where the data is, before a large scan (gap T111): privacy-scan sources estate --job a.yaml [--job b.yaml] (listing counts and bytes; reads no content)

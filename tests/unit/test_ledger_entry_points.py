@@ -99,3 +99,57 @@ def test_serve_ledger_refuses_a_job_copied_after_each_run(tmp_path, monkeypatch,
                   transform={"target_url_secret": str(tmp_path / "target.url"),
                              "after_each_run": True})
     assert code == 2 and "ledger_unsupported transform.after_each_run" in capsys.readouterr().err
+
+
+# gap T130 (infra R29): distributed mode chosen per job. `ledger: true` (file shares and S3 first)
+# sends `run` and `serve` of that job to the ledger, which needs PostgreSQL; its changes runs stay
+# plain; any other source kind is refused in the job file
+def _cli(tmp_path, monkeypatch, argv, **extra):
+    import json
+    import secrets
+
+    from pii_app.cli import main
+
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    monkeypatch.setenv("PII_STORE_URL", url)
+    monkeypatch.setenv("PII_NER_PROVIDER", "none")
+    monkeypatch.setenv("PII_HMAC_KEYRING", str(ring))
+    job = tmp_path / "job.yaml"
+    job.write_text(yaml.safe_dump({"version": 1, "name": "share", "interval_minutes": 60,
+                                   "source": {"kind": "fs", "root": str(tmp_path)}, **extra}))
+    monkeypatch.setattr(sys, "argv", ["privacy-scan", *argv, "--job", str(job)])
+    with pytest.raises(SystemExit) as exit_info:
+        main()
+    return exit_info.value.code
+
+
+def test_run_of_a_ledger_job_goes_to_the_ledger(tmp_path, monkeypatch, capsys):
+    assert _cli(tmp_path, monkeypatch, ["run"], ledger=True) == 3
+    assert "ledger_needs_postgres" in capsys.readouterr().err
+
+
+def test_serve_of_a_ledger_job_goes_to_the_ledger(tmp_path, monkeypatch, capsys):
+    assert _cli(tmp_path, monkeypatch, ["serve"], ledger=True) == 3
+    assert "ledger_needs_postgres" in capsys.readouterr().err
+
+
+def test_a_changes_run_of_a_ledger_job_stays_plain(tmp_path, monkeypatch, capsys):
+    assert _cli(tmp_path, monkeypatch, ["run", "--changes"], ledger=True) != 0
+    err = capsys.readouterr().err
+    assert "job_changes_off" in err and "ledger_needs_postgres" not in err
+
+
+def test_ledger_true_is_only_for_file_shares_and_s3(tmp_path, monkeypatch, capsys):
+    (tmp_path / "source.url").write_text("sqlite:///source.db")
+    code = _cli(tmp_path, monkeypatch, ["run"], ledger=True,
+                source={"kind": "sql", "url_secret": str(tmp_path / "source.url")})
+    assert code == 2 and "job_invalid" in capsys.readouterr().err
+    from pii_app.jobs.jobs import Job
+
+    for kind, source in (("fs", {"kind": "fs", "root": str(tmp_path)}),
+                         ("s3", {"kind": "s3", "bucket": "invented-bucket"})):
+        assert Job.model_validate({"version": 1, "name": kind, "source": source,
+                                   "ledger": True}).ledger

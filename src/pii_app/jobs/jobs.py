@@ -721,6 +721,9 @@ class TransformConfig(_Strict):
         return self
 
 
+# gap T130 (infra R29): the sources a job may move to distributed mode with `ledger: true`, the first
+# rollout (the user's choice: file shares and S3, the most data, their ledger runs tested)
+LEDGER_KINDS = ("fs", "s3")
 DELTA_KINDS = ("sharepoint", "onedrive", "m365mail", "gdrive")  # gap T117 S9c: sources with a change feed
 
 
@@ -755,6 +758,10 @@ class Job(_Strict):
     # job asks (the user's choice). A full run takes the first checkpoint.
     changes: Literal["none", "delta"] = "none"
     changes_every_minutes: int | None = Field(default=None, ge=5, le=10080)
+    # gap T130 (infra R29): distributed mode, chosen per job: `run` and `serve` queue this job's
+    # full runs in the task ledger for the workers (PostgreSQL and PII_LEDGER_KEY_FILE); its
+    # changes runs stay plain. Off by default: every other job runs as before.
+    ledger: bool = False
 
     @model_validator(mode="after")
     def _watch_needs_folder(self) -> Self:
@@ -764,6 +771,8 @@ class Job(_Strict):
             raise ValueError("changes: delta is only for " + ", ".join(DELTA_KINDS))
         if self.changes == "delta" and self.changes_every_minutes is None:
             raise ValueError("changes: delta needs changes_every_minutes")
+        if self.ledger and self.source.kind not in LEDGER_KINDS:  # gap T130
+            raise ValueError("ledger: true is only for " + ", ".join(LEDGER_KINDS))
         if self.transform is not None and self.source.kind != "sql":
             raise ValueError("transform is only for SQL sources")
         return self
