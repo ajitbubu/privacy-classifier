@@ -377,7 +377,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   PII_LEDGER_KEY_FILE (jobs/tasks.py), never stored plain; a task told to wait by its provider is
   deferred (not_before, tasks.deferrals, migration 0041; gap T117); a Pause or Stop gives out no
   more tasks, then pauses the run (Resume goes on as the same run) or cancels the rest (gap T118);
-  a ledger run's alerts are enqueued as it ends and sent by the worker that ended it (gap T122)
+  a ledger run's alerts are enqueued as it ends and sent by the worker that ended it (gap T122);
+  its retention rules judge every object against the date the run started (gap T123)
 - store/migrations/: Alembic schema versions
 
 ### Other

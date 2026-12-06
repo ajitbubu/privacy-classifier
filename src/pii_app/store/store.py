@@ -160,7 +160,7 @@ def _ledger_summary(found: Any, versions: Any) -> dict[str, Any]:
     cancelled are counted apart, never as failures (gap T118)."""
     counts: dict[str, int] = {}
     failures: dict[str, int] = {}
-    new = 0
+    new = exceeding = 0
     for task in found:
         if task.kind != "read":
             continue
@@ -177,10 +177,14 @@ def _ledger_summary(found: Any, versions: Any) -> dict[str, Any]:
         if outcome.get("failure"):
             failures[outcome["failure"]] = failures.get(outcome["failure"], 0) + 1
         new += int(outcome.get("new", 0))
+        exceeding += bool(outcome.get("exceeds_retention"))
     ledger_versions = (versions or {}).get("ledger", {})
-    return {"assets": counts, "failures": failures, "new_findings": new,
-            "full_rescan": bool(ledger_versions.get("full_rescan", False)),
-            "ledger": {"tasks": len(found)}}
+    summary: dict[str, Any] = {"assets": counts, "failures": failures, "new_findings": new,
+                               "full_rescan": bool(ledger_versions.get("full_rescan", False)),
+                               "ledger": {"tasks": len(found)}}
+    if ledger_versions.get("retention"):  # gap T123: as run_job's summary says it
+        summary["retention"] = {"assets_exceeding": exceeding}
+    return summary
 
 
 leases = sa.Table(

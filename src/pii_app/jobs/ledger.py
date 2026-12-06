@@ -29,8 +29,9 @@ A worker reads a run only with the detection settings the run started with (scan
 so every object of a run is read alike; another's claim fails with ledger_config_mismatch.
 Alerts (gap T122): each object's commit keeps its new findings by data type and tier and any
 schema drift; the run's last transaction enqueues the events run_job would (compose_events), and
-the worker that ended it delivers them. Not in ledger runs yet (refused, ledger_unsupported):
-retention rules, transforms, change watches, change feeds (changes: delta) and copybooks. Saved sources (web UI) keep running in the upload worker.
+the worker that ended it delivers them. Retention rules (gap T123): every worker judges the run's
+objects against the date the run started, recorded with its versions. Not in ledger runs yet
+(refused, ledger_unsupported): transforms, change watches, change feeds and copybooks. Saved sources (web UI) keep running in the upload worker.
 """
 
 import logging
@@ -77,7 +78,6 @@ MAX_DEFERRALS = 12  # gap T117: then the object is recorded throttled, never wai
 def check_ledger_job(job: Job) -> None:
     """What a ledger run cannot honour yet is refused by field, never dropped."""
     fields = [name for name, value in (
-        ("retention_rules_ref", job.retention_rules_ref),
         ("transform", job.transform), ("watch", job.watch),
         ("changes", job.changes == "delta"),  # gap T117 S9c: plain runs only
         ("source.copybooks", getattr(job.source, "copybooks", None))) if value]
@@ -93,12 +93,16 @@ def start_ledger_run(job: Job, *, store: Store, pipeline: Pipeline, keyring: Key
     if ledger_key is None:
         raise JobConfigError("ledger_key_not_configured")
     check_ledger_job(job)
+    if job.retention_rules_ref:  # gap T123: unreadable rules stop the run before it starts
+        _rules(job)
     source_id = store.ensure_source(job.name, job.source.kind)
     completed_before = store.count_runs(source_id, ("completed", "partial"))
     full_rescan = completed_before % job.full_rescan_every == job.full_rescan_every - 1
     config_hash = scan_config_hash(pipeline, settings)
     versions = {**run_versions(pipeline, keyring, config_hash),
-                "ledger": {"full_rescan": full_rescan, "first_run": completed_before == 0},
+                # gap T123: the run's date for retention, the same for every worker
+                "ledger": {"full_rescan": full_rescan, "first_run": completed_before == 0,
+                           "now_ms": store.clock(), "retention": bool(job.retention_rules_ref)},
                 "baseline": baseline_manifest(job, keyring, config_hash, store.clock())}  # gap T120
     run_id, lease = store.start_run(source_id, job.model_dump(mode="json"), versions,
                                     stale_after_ms=int(config.stale_after_seconds * 1000))
@@ -110,6 +114,16 @@ def start_ledger_run(job: Job, *, store: Store, pipeline: Pipeline, keyring: Key
         drain(store, source_id, job.name, [build_sink(a) for a in job.alerts],
               int(config.claim_ttl_seconds * 1000))
     return RunOutcome(run_id, "queued", {}, EXIT_OK)
+
+
+def _rules(job: Job) -> Any:
+    """gap T123: the job's retention rules, as run_job loads them (a broken file is its code)."""
+    from ..policy.retention_policy import RetentionConfigError, load_rules
+
+    try:
+        return load_rules(str(job.retention_rules_ref))
+    except RetentionConfigError as exc:
+        raise JobConfigError(exc.code, exc.fields) from None
 
 
 def compose_events(snapshot: dict[str, Any], versions: dict[str, Any] | None, run_id: str,
@@ -163,6 +177,8 @@ class _RunContext:
     config_hash: str
     full_rescan: bool
     budget: Budget  # gap T117: the provider budget every worker of the run shares
+    rules: Any = None  # gap T123: the job's retention rules and the run's date
+    now_ms: int = 0
 
 
 class _Deferral(Exception):
@@ -213,6 +229,8 @@ class _TaskStore:
             {"result": "failed", "failure": asset.coverage.split(":", 1)[1]} if failed
             else {"result": "skipped_unchanged"} if stored is None
             else {"result": "scanned", "found": self._found + len(stored)})
+        if any(item.get("status") == "exceeds" for item in asset.metadata.get("retention", [])):
+            outcome["exceeds_retention"] = True  # gap T123: counted in the run's summary
         return self._store.commit_task(self._claim, asset, stored, events, looked_for,
                                        outcome={**outcome, "new": self._new,
                                                 "new_by": self._new_by,
@@ -290,10 +308,16 @@ class LedgerWorker:
         if claim.run_id not in self._contexts:
             snapshot, versions = self.store.run_job_state(claim.run_id)
             job = Job.model_validate(snapshot)
+            ledger_versions = versions.get("ledger", {})
+            rules = _rules(job) if job.retention_rules_ref else None
+            now_ms = int(ledger_versions.get("now_ms", 0))
+            connector = build_connector(job, self.keyring)
+            if rules and hasattr(connector, "retention_rules"):  # gap T123, as run_job
+                connector.retention_rules, connector.now_ms = rules, now_ms
             self._contexts[claim.run_id] = _RunContext(
-                build_connector(job, self.keyring), str(versions["scan_config_hash"]),
-                bool(versions.get("ledger", {}).get("full_rescan", False)),
-                source_budget(job, self.store))
+                connector, str(versions["scan_config_hash"]),
+                bool(ledger_versions.get("full_rescan", False)),
+                source_budget(job, self.store), rules, now_ms)
         return self._contexts[claim.run_id]
 
     def _do(self, claim: TaskClaim) -> None:
@@ -369,7 +393,8 @@ class LedgerWorker:
         try:
             _scan_asset(_TaskStore(self.store, claim, context.budget),  # type: ignore[arg-type]
                         claim.lease, context.connector, self.pipeline, self.keyring,
-                        self.settings, ref, locator, context.config_hash, context.full_rescan)
+                        self.settings, ref, locator, context.config_hash, context.full_rescan,
+                        context.rules, context.now_ms)
         except _Deferral as deferral:
             self.store.defer_task(claim, "throttled", deferral.until_ms)
         except SourceError as exc:  # the source went away: this object later, or another worker

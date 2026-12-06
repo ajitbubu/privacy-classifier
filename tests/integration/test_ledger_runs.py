@@ -190,8 +190,7 @@ def test_a_worker_with_other_detection_settings_reads_nothing(store, share):
 
 
 def test_jobs_a_ledger_run_cannot_honour_yet_are_refused(store, share):
-    for extra, field in (({"interval_minutes": 15, "watch": True}, "watch"),
-                         ({"retention_rules_ref": "/run/rules.yaml"}, "retention_rules_ref")):
+    for extra, field in (({"interval_minutes": 15, "watch": True}, "watch"),):
         with pytest.raises(JobConfigError) as error:
             start(store, job("queued", share, **extra))
         assert (error.value.code, error.value.fields) == ("ledger_unsupported", [field])
@@ -652,3 +651,56 @@ def test_compose_events_reads_drift_and_new_tables_from_outcomes():
     assert first["schema_drift"]["new_table_asset_ids"] == []  # a first run's tables are not new
     no_alerts = job("db", "/data").model_dump(mode="json")
     assert ledger.compose_events(no_alerts, {}, "r1", "completed", {}, found) == []
+
+
+# gap T123: retention rules in ledger runs. Every worker judges the run's objects against the date
+# the run started (recorded with its versions), and the summary counts those past their limit.
+MAIL_RULE = "version: 1\nrules:\n  - name: mail-1y\n    keep_days: 365\n    clock: mtime\n" \
+            "    entities: [EMAIL]\n"
+
+
+def retention_of(store, name):
+    source_id = store.ensure_source(name, "fs")
+    return {a.locator: {r["rule"]: r["status"] for r in a.asset_metadata.get("retention", [])}
+            for a in store.assets_for_source(source_id)}
+
+
+def test_a_ledger_run_judges_retention_as_a_run_does(store, share, tmp_path):
+    import time as clock
+
+    rules = tmp_path / "rules.yaml"
+    rules.write_text(MAIL_RULE)
+    old = clock.time() - 400 * 86_400
+    os.utime(share / "notes.txt", (old, old))  # holds an email, older than a year
+    store.clock.now = int(clock.time() * 1000)
+    direct = run_job(job("direct", share, retention_rules_ref=str(rules)), store=store,
+                     pipeline=Pipeline(), keyring=KEYRING, settings=SETTINGS, config=CONFIG)
+    queued = start(store, job("queued", share, retention_rules_ref=str(rules)))
+    drain(worker(store, "w1"), worker(store, "w2"))
+    run = run_row(store, queued.run_id)
+    assert direct.summary["retention"] == {"assets_exceeding": 1}
+    assert run.summary["retention"] == direct.summary["retention"]
+    assert retention_of(store, "queued") == retention_of(store, "direct")
+    assert retention_of(store, "queued")["notes.txt"] == {"mail-1y": "exceeds"}
+
+
+def test_every_worker_uses_the_date_the_run_started(store, share, tmp_path):
+    import time as clock
+
+    rules = tmp_path / "rules.yaml"
+    rules.write_text(MAIL_RULE)
+    near = clock.time() - 360 * 86_400  # five days inside the limit when the run starts
+    os.utime(share / "notes.txt", (near, near))
+    store.clock.now = int(clock.time() * 1000)
+    start(store, job("queued", share, retention_rules_ref=str(rules)))
+    store.clock.now += 30 * 86_400_000  # the workers read a month later
+    drain(worker(store))
+    assert retention_of(store, "queued")["notes.txt"] == {"mail-1y": "within"}
+
+
+def test_unreadable_rules_stop_a_ledger_run_before_it_starts(store, share, tmp_path):
+    with pytest.raises(JobConfigError) as error:
+        start(store, job("queued", share, retention_rules_ref=str(tmp_path / "missing.yaml")))
+    assert error.value.code.startswith("retention_rules")
+    assert store.source_id("queued") is None or store.runs_for_source(
+        store.source_id("queued"), 5) == []
