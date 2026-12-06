@@ -107,6 +107,9 @@ class LogsSource(_Strict):
     root: str
     include: list[str] = Field(default_factory=lambda: ["**"])
     exclude: list[str] = Field(default_factory=list)
+    # gap T145 (infra R16): live files (app.log) or rotated ones (app.log.1, .gz), so live traffic
+    # and the backfill are two jobs, each with its own source and lease; all by default
+    files: Literal["all", "live", "rotated"] = "all"
 
 
 class SqlSource(_Strict):
@@ -1083,7 +1086,8 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
     if source.kind == "logs":  # gap T144
         from ..connectors.logs import LogsConnector
 
-        logs = LogsConnector(source.root, include=source.include, exclude=source.exclude)
+        logs = LogsConnector(source.root, include=source.include, exclude=source.exclude,
+                             files=source.files)
         if keyring is not None:  # the checkpoint's digests
             logs.mac, logs.key_id = keyring.mac, keyring.active
         return logs

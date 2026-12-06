@@ -11,7 +11,8 @@ at its start or before the offset) is read again from its start, and its last pa
 it no longer holds. A line still being written (no newline yet) waits for the next read; the
 object's coverage says so (partial:log_line_incomplete). A run killed part way resumes at the
 last part it committed (gap T143). Rotated names (app.log.1, app.log-20261206, access_log) are
-read as logs; a gzip archive (.gz) is a final file, read whole, and a read killed part way
+read as logs (a job may take only live files or only rotated ones, gap T145: live traffic and
+the backfill as two jobs, each holding its own source); a gzip archive (.gz) is a final file, read whole, and a read killed part way
 decompresses it again up to the offset without reading those bytes again. Each line goes through
 the extraction of its type: text (.log, .txt) or JSON lines (.jsonl, with field paths).
 """
@@ -63,8 +64,10 @@ class LogsConnector(FsConnector):
     kind = "logs"
 
     def __init__(self, root: str, include: list[str] | None = None,
-                 exclude: list[str] | None = None):
+                 exclude: list[str] | None = None, files: str = "all"):
         super().__init__(root, include=include, exclude=exclude)
+        # gap T145: live files (app.log), rotated ones (app.log.1, app.log.2.gz), or both
+        self.files = files
         self.mac: Callable[[str, str], str] | None = None
         self.key_id: str | None = None
 
@@ -77,6 +80,9 @@ class LogsConnector(FsConnector):
             self.stats["skipped_unsupported"] += 1
             return None
         name, compressed = named
+        live = (name, compressed) == (path.name, False)
+        if self.files != "all" and live != (self.files == "live"):
+            return None  # the other job's (gap T145): not this one's, never counted
         stat = path.stat(follow_symlinks=False)
         return AssetRef(
             locator=relative, filename=name, digest=f"{stat.st_size}:{stat.st_mtime_ns}",

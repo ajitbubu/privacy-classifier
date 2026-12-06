@@ -318,3 +318,46 @@ def test_a_logs_whole_life_leaves_no_gap(env):
         handle.write(records(230, 260))
     check(260)
     assert current(env, j) == set(range(260))
+
+
+def kinds_job(env, files):
+    return job(env, files=files)
+
+
+# gap T145 (infra R16: "separate baseline backfill from live traffic and reserve capacity for both"):
+# one folder as two jobs, its live files and its rotated ones; the live job reads while the
+# backfill holds its own source, and a file rotated from one to the other leaves no gap.
+def test_live_files_and_rotated_ones_are_two_jobs_with_no_gap(env):
+    root = env["root"]
+    log = root / "app.log"
+    log.write_bytes(records(0, 100))
+    (root / "app.log.1").write_bytes(records(100, 150))
+    (root / "app.log.2.gz").write_bytes(gzip.compress(records(150, 200)))
+    live, backfill = kinds_job(env, "live"), kinds_job(env, "rotated")
+    assert sorted(r.locator for r in LogsConnector(str(root), files="live").list_assets()) \
+        == ["app.log"]
+    assert sorted(r.locator for r in LogsConnector(str(root), files="rotated").list_assets()) \
+        == ["app.log.1", "app.log.2.gz"]
+    store = env["store"]
+    held_by_backfill = store.start_run(store.ensure_source(backfill.name, "logs"), {}, {},
+                                       stale_after_ms=60_000)[1]
+    assert held_by_backfill is not None  # a backfill run holds its source
+    assert run(env, backfill).status == "skipped_locked"
+    append(log, records(200, 220))
+    assert run(env, live).status == "completed"  # live goes on meanwhile
+    assert current(env, live) == set(range(0, 100)) | set(range(200, 220))
+    store.finish_run(held_by_backfill, "completed", {})
+    os.rename(log, root / "app.log.3")  # rotated out of the live job's files into the backfill's
+    log.write_bytes(records(220, 240))
+    run(env, live)
+    run(env, backfill)
+    assert current(env, live) | current(env, backfill) == set(range(240))
+    assert current(env, backfill) == set(range(220))  # app.log.3 whole, written while live
+    assert current(env, live) == set(range(220, 240))  # the new app.log
+
+
+# gap T145: all files by default; another value is refused.
+def test_files_defaults_to_all_and_refuses_others(env):
+    assert job(env).source.files == "all"
+    with pytest.raises(ValidationError):
+        kinds_job(env, "some")

@@ -238,7 +238,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     last offset (identity, offset and keyed digests of its first bytes and the bytes before the
     offset, committed with its findings; earlier findings carried forward); rotated, truncated or
     replaced files read again from the start; rotated names and gzip archives; a half-written line
-    waits (partial:log_line_incomplete, complete); not in ledger runs
+    waits (partial:log_line_incomplete, complete); not in ledger runs; `files: live | rotated`
+    makes live traffic and the backfill two jobs, each its own lease (gap T145)
   - s3.py (`s3` extra): S3 and S3-compatible stores; etag skip; JSON key file or the
     default credential chain; a large object streamed in one GET, If-Match its ETag (gap T116);
     a plain read If-Match its listed ETag too (gap T120)
