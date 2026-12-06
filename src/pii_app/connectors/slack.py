@@ -39,7 +39,7 @@ from typing import Any, cast
 
 from ..extract.core import MAX_BYTES
 from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret
-from .http import Http, HttpStatus, check_endpoint
+from .http import Http, HttpStatus, capped, check_endpoint
 
 API_URL = "https://slack.com/api"
 FILES_URL = "https://files.slack.com"
@@ -229,6 +229,17 @@ class SlackConnector:
     def _download(self, ref: AssetRef) -> bytes:
         if ref.metadata.get("size_bytes", 0) > MAX_BYTES:
             raise AssetReadError("file_size_limit")  # not downloaded
+        data = capped(self.stream(ref))
+        if len(data) > MAX_BYTES:
+            raise AssetReadError("file_size_limit")  # larger than listed
+        return data
+
+    def stream(self, ref: AssetRef) -> Iterator[bytes]:
+        """gap T135 (infra T5): a shared file's bytes a block at a time; past MAX_BYTES, a file
+        of a streamed type is read in parts through the encrypted spool (jobs/files.py). A
+        channel's month is built here from its messages, never streamed."""
+        if ref.metadata.get("kind") != "file":
+            raise AssetReadError("read_failed")
         url = str(ref.metadata.get("url", ""))
         files = urllib.parse.urlsplit(self.files_url)
         parts = urllib.parse.urlsplit(url)
@@ -236,12 +247,9 @@ class SlackConnector:
             raise AssetReadError("read_failed")  # the token goes to Slack's file host only
         request = urllib.request.Request(url, headers={"Authorization": f"Bearer {self._bearer()}"})
         try:
-            data = self._http.send(request)
+            yield from self._http.stream(request)
         except HttpStatus as exc:
             raise _read_error(exc) from None
-        if len(data) > MAX_BYTES:
-            raise AssetReadError("file_size_limit")  # larger than listed
-        return data
 
 
 def _source_code(exc: HttpStatus | SlackError) -> str:

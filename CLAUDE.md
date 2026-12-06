@@ -256,7 +256,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     one asset per object read as a table (sql.rows_result); sampled = newest by
     LastModifiedDate + oldest by CreatedDate (SOQL has no random order); the token only to
     the login host; needs internet (no air gap). With `files: true`, Files (the latest
-    ContentVersion) as documents, skipped when unchanged (T54b; jobs.reads_rows decides per asset)
+    ContentVersion) as documents, skipped when unchanged (T54b; jobs.reads_rows decides per asset);
+    a large File streamed (gap T135)
   - hubspot.py (gap T97): CRM records through the CRM v3 API, a private app's access token (to
     api_url under /crm/v3/ only); one asset per object type (standard + custom) read as a table
     (sql.rows_result); objects without a scope not listed, none readable is hubspot_forbidden;
@@ -272,7 +273,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   - slack.py (gap T99): the channels the customer's internal app was added to (bot token; never
     joins, never DMs; channels it is not in counted); one JSONL document per channel per month
     (message text only, threads after their parent, a count line first); closed months skipped
-    after one read, the open month every run; shared files as files (files_url host only);
+    after one read, the open month every run; shared files as files (files_url host only; a large
+    one streamed, gap T135);
     locators carry channel ids, never names; engine spec §1.2 changed for it
   - highspot.py (gap T100): the downloadable files of the spots the API user may view; no public
     API reference, so built to a working open-source client's shapes (HTTP Basic key/secret on the
