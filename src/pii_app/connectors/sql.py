@@ -298,6 +298,25 @@ def _estimate(conn: sa.Connection, table: sa.Table) -> tuple[int | None, bool]:
     return int(row[0]), True
 
 
+def _data_bytes(conn: sa.Connection, table: sa.Table) -> int | None:
+    """gap T139: the bytes a table's rows take by its catalogue, indexes left out: PostgreSQL's
+    pg_table_size (TOAST included), MySQL's and MariaDB's data_length. None for a view, a
+    partitioned parent and every other database (their figures need rights a reader rarely has)."""
+    if conn.dialect.name in MYSQL:
+        query = sa.text("SELECT data_length FROM information_schema.tables "
+                        "WHERE table_schema = COALESCE(:schema, DATABASE()) "
+                        "AND table_name = :name AND table_type = 'BASE TABLE'")
+        value = conn.execute(query, {"schema": table.schema, "name": table.name}).scalar()
+        return None if value is None else int(value)
+    if conn.dialect.name != "postgresql":
+        return None
+    name = conn.dialect.identifier_preparer.format_table(table)  # looked up, never executed
+    query = sa.text("SELECT pg_table_size(c.oid) FROM pg_class c "
+                    "WHERE c.oid = to_regclass(:name) AND c.relkind IN ('r', 'm')")
+    value = conn.execute(query, {"name": name}).scalar()
+    return None if value is None else int(value)
+
+
 def _hana_estimate(conn: sa.Connection, table: sa.Table) -> tuple[int | None, bool]:
     """gap T104: the record count HANA keeps for a table (summed over its partitions), and
     whether it is a column table, the only kind TABLESAMPLE reads. None for a view, or when
@@ -518,6 +537,16 @@ class SqlConnector:
                 conn.execute(sa.select(*table.columns).limit(1)).all()
         except sa.exc.SQLAlchemyError:
             raise AssetReadError("sql_read_failed") from None
+
+    def catalogue(self, ref: AssetRef) -> dict[str, int | None]:
+        """gap T139 (`sources estate`): one table's figures from the catalogue, no row read: the
+        row estimate a sampled scan uses and the bytes its rows take; None where it has none."""
+        table = self._table(ref)
+        try:
+            with self.engine().connect() as conn:
+                return {"rows": _estimate(conn, table)[0], "bytes": _data_bytes(conn, table)}
+        except sa.exc.SQLAlchemyError:
+            raise AssetReadError("sql_catalog_unreadable") from None
 
     def read(self, ref: AssetRef) -> bytes:
         raise AssetReadError("sql_tables_are_read_as_rows")

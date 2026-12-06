@@ -173,6 +173,22 @@ class MongoConnector:
         except Exception as exc:
             raise _read_error(exc) from None
 
+    def catalogue(self, ref: AssetRef) -> dict[str, int | None]:
+        """gap T139 (`sources estate`): one collection's figures from its statistics, no document
+        read: estimated_document_count and the documents' uncompressed bytes ($collStats
+        storageStats.size, every shard's added; indexes left out)."""
+        collection = self._collection(ref)
+        try:
+            rows = int(collection.estimated_document_count())
+            stats = list(collection.aggregate([{"$collStats": {"storageStats": {}}}]))
+        except SourceError:
+            raise
+        except Exception as exc:
+            raise _read_error(exc) from None
+        sizes = [s["storageStats"]["size"] for s in stats
+                 if isinstance(s.get("storageStats", {}).get("size"), int)]
+        return {"rows": rows, "bytes": sum(sizes) if sizes else None}
+
     def read(self, ref: AssetRef) -> bytes:
         raise AssetReadError("collections_are_read_as_documents")
 

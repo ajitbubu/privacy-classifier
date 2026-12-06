@@ -8,7 +8,7 @@ import sys
 import sqlalchemy as sa
 import yaml
 
-from pii_app.connectors.base import AssetRef, SourceError
+from pii_app.connectors.base import AssetReadError, AssetRef, SourceError
 from pii_app.jobs import estate
 from pii_app.jobs.jobs import EXIT_PARTIAL, Job, build_connector
 
@@ -52,6 +52,9 @@ def test_tables_are_counted_but_carry_no_listed_size(tmp_path):
     assert row["objects"] == 2 and row["shapes"] == {"table": 2}
     assert row["extensions"] == {} and row["sized"] == 0 and row["size_bytes"] == 0
     assert estate.total([row])["unsized"] == 2  # a floor: tables have no listed size
+    # gap T139: SQLite keeps no catalogue figures: both tables asked, neither answered, none guessed
+    assert row["catalogue"] == {"asked": 2, "with_rows": 0, "rows": 0, "with_bytes": 0,
+                                "bytes": 0, "unreadable": 0}
 
 
 class Failing:
@@ -85,7 +88,10 @@ def test_the_total_adds_listed_bytes_in_decimal_terabytes():
     rows = [{"complete": True, "objects": 4, "sized": 4, "size_bytes": 1_500_000_000_000},
             {"complete": True, "objects": 2, "sized": 1, "size_bytes": 500_000_000_000}]
     assert estate.total(rows) == {"sources": 2, "complete": True, "objects": 6, "sized": 5,
-                                  "size_bytes": 2_000_000_000_000, "size_tb": 2.0, "unsized": 1}
+                                  "size_bytes": 2_000_000_000_000, "size_tb": 2.0, "unsized": 1,
+                                  "catalogue": {"asked": 0, "with_rows": 0, "rows": 0,
+                                                "with_bytes": 0, "bytes": 0, "unreadable": 0,
+                                                "tb": 0.0}}  # gap T139: added up apart
 
 
 def run_cli(monkeypatch, capsys, *args):
@@ -131,3 +137,42 @@ def test_a_mailbox_listing_counts_messages():
             yield AssetRef("box/1", "1.eml", "d", {"message_id": "m1"})
     row = estate.measure(Mail(), "m365mail")
     assert row["shapes"] == {"message": 1} and row["extensions"] == {}
+
+
+class Catalogued:
+    """Two tables and a collection a catalogue has figures for (one it cannot answer for), and a
+    file."""
+
+    def list_assets(self):
+        yield AssetRef("crm.customers", "customers.sqltable", "d", {"kind": "table"})
+        yield AssetRef("crm.audit", "audit.sqltable", "d", {"kind": "table"})
+        yield AssetRef("app.users", "users.mongodb", "d", {"kind": "collection"})
+        yield AssetRef("a.csv", "a.csv", "d", {"size_bytes": 5})
+
+    def catalogue(self, ref):
+        if ref.locator == "crm.audit":
+            raise AssetReadError("sql_catalog_unreadable")
+        return {"crm.customers": {"rows": 1_000, "bytes": 65_536},
+                "app.users": {"rows": 40, "bytes": None}}[ref.locator]
+
+
+# gap T139: catalogue figures for tables and collections, added up apart from listed bytes.
+def test_tables_and_collections_get_catalogue_figures_kept_apart():
+    row = estate.measure(Catalogued(), "sql")
+    assert row["catalogue"] == {"asked": 3, "with_rows": 2, "rows": 1_040, "with_bytes": 1,
+                                "bytes": 65_536, "unreadable": 1}
+    assert row["sized"] == 1 and row["size_bytes"] == 5  # listing bytes only
+    both = estate.total([row, row])
+    assert both["size_bytes"] == 10 and both["unsized"] == 6
+    assert both["catalogue"] == {"asked": 6, "with_rows": 4, "rows": 2_080, "with_bytes": 2,
+                                 "bytes": 131_072, "unreadable": 2, "tb": 0.0}
+
+
+# gap T139: a source that fails while its catalogue is asked ends the listing as it would.
+def test_a_source_failure_while_asking_the_catalogue_ends_the_listing():
+    class Gone(Catalogued):
+        def catalogue(self, ref):
+            raise SourceError("sql_unreachable")
+
+    row = estate.measure(Gone(), "sql")
+    assert not row["complete"] and row["error"] == "sql_unreachable" and row["objects"] == 1
