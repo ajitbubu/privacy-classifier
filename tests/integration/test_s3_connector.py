@@ -227,3 +227,45 @@ def test_a_read_takes_only_the_version_listed(s3):  # gap T120: versioned_object
     with pytest.raises(AssetReadError) as error:  # replaced since listing: read next run
         connector.read(ref)
     assert error.value.code == "asset_changed"
+
+
+def test_an_object_read_in_parts_keeps_the_date_it_records(env, tmp_path, monkeypatch):
+    """gap T137 (infra T5): the doc_created clock of an object streamed through the spool: the
+    creation date an XLSX records, read from the spooled copy before its text."""
+    import io
+    import tempfile
+    from datetime import UTC, datetime
+
+    import openpyxl
+
+    from pii_app.extract import core
+    from pii_app.jobs import files
+
+    monkeypatch.setattr(core, "MAX_BYTES", 4_000)
+    monkeypatch.setattr(core, "MAX_CHARS", 1_000)
+    monkeypatch.setattr(files, "PART_CHARS", 3_000)
+    spools = tmp_path / "spools"
+    spools.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(spools))
+    book = openpyxl.Workbook()
+    for n in range(400):
+        book.active.append([f"Person {n}", f"person{n}@example.com"])
+    book.properties.created = datetime(2010, 1, 1)
+    body = io.BytesIO()
+    book.save(body)
+    env["s3"].put_object(Bucket="hr-docs", Key="exports/old.xlsx", Body=body.getvalue())
+    rules = tmp_path / "doc-rules.yaml"
+    rules.write_text("version: 1\nrules:\n  - name: docs-1y\n    keep_days: 365\n"
+                     "    clock: doc_created\n")
+    dated = Job.model_validate({"version": 1, "name": "hr", "full_rescan_every": 1000,
+                                "retention_rules_ref": str(rules),
+                                "source": {"kind": "s3", "bucket": "hr-docs", "prefix": "exports/"}})
+    assert run(env, dated).status == "completed"
+    source_id = env["store"].ensure_source("hr", "s3")
+    asset = next(a for a in env["store"].assets_for_source(source_id)
+                 if a.locator.endswith("old.xlsx"))
+    meta = asset.asset_metadata
+    assert meta["read_streamed"] and meta["read_in_parts"] > 1
+    assert meta["created_ms"] == int(datetime(2010, 1, 1, tzinfo=UTC).timestamp() * 1000)
+    assert {r["rule"]: r for r in meta["retention"]}["docs-1y"]["status"] == "exceeds"
+    assert list(spools.iterdir()) == []

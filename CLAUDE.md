@@ -186,6 +186,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   one fenced transaction per asset); a file past MAX_BYTES of a streamed type is read and
   committed in parts (jobs/files.py FileParts, gap T116): a local file in place, a remote one
   (a connector's stream(ref)) through extract/spool.py, AES-GCM under a key held only in memory
+  A file read in parts keeps the creation date it records for the doc_created clock (gap T137).
   Every full run records its baseline (gap T120: keyed scope digest, settings, cutoff, consistency
   method: versioned_object S3, baseline_plus_changes with `changes: delta`, else best_effort)
 - jobs/scheduler.py: runs many jobs in one process so the model loads once; for jobs

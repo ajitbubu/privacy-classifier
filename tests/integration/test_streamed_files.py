@@ -158,3 +158,68 @@ def test_a_file_past_ten_mib_is_read_in_bounded_memory(env):
     assert asset.coverage == "full" and asset.asset_metadata["read_in_parts"] >= 10
     assert len({f.value_digest for f in found if f.entity == "EMAIL"}) == 3_000
     assert peak < 150_000_000, peak  # a part at a time, never the whole file
+
+
+# gap T137 (infra T5): the doc_created clock of a file read in parts. A PDF or XLSX past one
+# read's limit keeps the creation date it records, read from the file opened as the read opens
+# it (in place here; the encrypted spool for a remote file); an unchanged one read before the
+# date was kept is opened once more for the date only, its text never extracted.
+DOC_RULES = "version: 1\nrules:\n  - name: docs-1y\n    keep_days: 365\n    clock: doc_created\n"
+
+
+def big_xlsx(path, created):
+    import openpyxl
+
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.append(["name", "email"])
+    for n in range(400):
+        sheet.append([f"Person {n}", f"person{n}@example.com"])
+    book.properties.created = created
+    book.save(path)
+
+
+def dated_job(env, tmp_path):
+    rules = tmp_path / "doc-rules.yaml"
+    rules.write_text(DOC_RULES)
+    return Job.model_validate({"version": 1, "name": f"f{uuid.uuid4().hex[:6]}",
+                               "full_rescan_every": 1000, "retention_rules_ref": str(rules),
+                               "source": {"kind": "fs", "root": str(env["root"])}})
+
+
+def test_a_file_read_in_parts_keeps_the_date_it_records(env, monkeypatch, tmp_path):
+    from datetime import UTC, datetime
+
+    small_limits(monkeypatch)
+    big_xlsx(env["root"] / "old.xlsx", datetime(2010, 1, 1))
+    j = dated_job(env, tmp_path)
+    assert run(env, j).status == "completed"
+    asset, rows = held(env, j, "old.xlsx")
+    assert asset.asset_metadata["read_streamed"] and asset.asset_metadata["read_in_parts"] > 1
+    assert asset.asset_metadata["created_ms"] == int(datetime(2010, 1, 1, tzinfo=UTC).timestamp() * 1000)
+    retention = {r["rule"]: r for r in asset.asset_metadata["retention"]}
+    assert retention["docs-1y"]["status"] == "exceeds"
+    assert sum(1 for f in rows if f.entity == "EMAIL") == 400  # the text read whole after the date
+
+
+def test_an_unchanged_file_read_in_parts_before_is_opened_for_its_date_only(
+        env, monkeypatch, tmp_path):
+    from datetime import datetime
+
+    small_limits(monkeypatch)
+    big_xlsx(env["root"] / "old.xlsx", datetime(2010, 1, 1))
+    j = dated_job(env, tmp_path)
+    monkeypatch.setattr(files, "CREATED_READERS", {})  # a read from before the date was kept
+    run(env, j)
+    asset, _ = held(env, j, "old.xlsx")
+    assert "created_ms" not in asset.asset_metadata
+    assert {r["rule"]: r for r in asset.asset_metadata["retention"]}["docs-1y"]["status"] \
+        == "clock_unavailable"
+    monkeypatch.undo()
+    small_limits(monkeypatch)
+    monkeypatch.setattr(core, "extract_stream", lambda *a, **k: pytest.fail("text extracted"))
+    second = run(env, j)
+    assert second.summary["assets"] == {"skipped_unchanged": 1}
+    asset, _ = held(env, j, "old.xlsx")
+    assert asset.asset_metadata["created_ms"] is not None
+    assert {r["rule"]: r for r in asset.asset_metadata["retention"]}["docs-1y"]["status"] == "exceeds"

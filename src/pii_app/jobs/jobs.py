@@ -1748,8 +1748,10 @@ def _created(previous: Any, connector: Any, ref: AssetRef, rules: Any) -> dict[s
             or "copybook" in ref.metadata or not _records_created(ref.filename):
         return {}
     try:
+        if streams(connector, ref):  # gap T137: past one read's limit, from the file opened alike
+            return {"created_ms": FileParts(connector, ref, Settings(), None).created_ms()}
         return {"created_ms": created_ms(connector.read(ref), ref.filename)}
-    except AssetReadError:
+    except (AssetReadError, ScanError):
         return {}  # clock_unavailable this run; the next run tries again
 
 

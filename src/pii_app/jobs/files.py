@@ -17,6 +17,8 @@ from typing import Any
 
 from ..connectors.base import AssetRef, Part, Parts
 from ..extract import core
+from ..extract.properties import READERS as CREATED_READERS
+from ..extract.properties import created_ms
 from ..extract.spool import spooled
 from ..schema import Document
 from ..settings import Settings
@@ -43,6 +45,8 @@ class FileParts(Parts):
         self.size = int(ref.metadata["size_bytes"])
         self.local = hasattr(connector, "open")
         self.snapshot = not self.local
+        self.records_created = Path(ref.filename).suffix.lower() in CREATED_READERS
+        self.created: int | None = None
 
     @property
     def expected(self) -> int:
@@ -52,7 +56,15 @@ class FileParts(Parts):
         return "full"
 
     def metadata(self) -> dict[str, Any]:
-        return {"read_streamed": True}
+        # gap T137: the date a PDF or XLSX records, for the doc_created clock, as one read keeps it
+        return {"read_streamed": True, **({"created_ms": self.created} if self.records_created
+                                          else {})}
+
+    def created_ms(self) -> int | None:
+        """gap T137: only the date the file records (an unchanged file read before it was kept):
+        the file opened as a read opens it, its text never extracted."""
+        with self._opened() as (handle, _size):
+            return created_ms(handle, self.ref.filename)
 
     @contextmanager
     def _opened(self) -> Iterator[tuple[Any, int]]:
@@ -67,6 +79,8 @@ class FileParts(Parts):
     def __iter__(self) -> Iterator[Part]:
         settings = self.settings
         with self._opened() as (handle, size):
+            if self.records_created:  # gap T137: before the text; the handle is left at its start
+                self.created = created_ms(handle, self.ref.filename)
             batch: list[Document] = []
             chars = number = 0
             for document in core.extract_stream(
