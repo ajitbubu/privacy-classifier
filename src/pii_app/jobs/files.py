@@ -38,7 +38,6 @@ class FileParts(Parts):
     """gap T116: one large file's documents, a part at a time. A remote file is downloaded once
     into the spool, so its parts are one version of it (a snapshot); a local file is read as it
     is while the parts go."""
-    refused = "file_size_limit"
 
     def __init__(self, connector: Any, ref: AssetRef, settings: Settings, ocr_engine: Any):
         self.connector, self.ref, self.settings, self.ocr_engine = connector, ref, settings, ocr_engine

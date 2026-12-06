@@ -70,7 +70,6 @@ class Parts:
     object is never read as a snapshot."""
     counted: tuple[str, ...] = ()  # the parts' extra counters summed for the whole object
     snapshot = False  # whether every part reads one version of the object (gap T116: a spool)
-    refused: str = ""  # the code an object too large for one read had before (the review export)
 
     @property
     def expected(self) -> int:

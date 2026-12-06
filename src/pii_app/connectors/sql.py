@@ -661,7 +661,6 @@ class TableParts(Parts):
     extra: dict[str, Any]
     raw: set[str] = field(default_factory=set)  # columns found holding bytes, left out from then on
     counted = ("rows_read", "null_cells")
-    refused = "sql_table_too_large"
 
     @property
     def size(self) -> int:

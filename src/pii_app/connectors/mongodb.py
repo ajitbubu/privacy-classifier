@@ -253,7 +253,6 @@ class CollectionParts(Parts):
     total: int  # estimated_document_count
     bracket: str
     counted = ("documents_read", "binary_fields_skipped")
-    refused = "collection_too_large"
 
     def __post_init__(self) -> None:
         self.per_part = 0
