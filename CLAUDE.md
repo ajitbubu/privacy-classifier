@@ -367,6 +367,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 ### Persistence
 - store/store.py: owns every write (SQLAlchemy Core; SQLite WAL or Postgres via
   PII_STORE_URL). Lease generations fence writers; a stale writer gets LeaseLost.
+  One object's findings go in statements of at most FINDINGS_BATCH rows, in its one transaction (gap T119).
   The task ledger (gap T114, PostgreSQL only, table tasks, migration 0039): claims with SKIP LOCKED,
   commits fenced on the claim's generation and the run's lease; raw object references sealed under
   PII_LEDGER_KEY_FILE (jobs/tasks.py), never stored plain; a task told to wait by its provider is

@@ -54,6 +54,9 @@ NEEDS_REVIEW = "default:needs_review"
 
 
 IN_CHUNK = 400  # web W135: ids per IN (...), well under SQLite's bound on parameters
+# gap T119 (infra R22): rows per INSERT or UPDATE of one object's findings; the statements
+# share the object's one transaction, so it is still written whole or not at all
+FINDINGS_BATCH = 1000
 
 
 def _chunks(ids: list[str]) -> list[list[str]]:
@@ -1933,9 +1936,10 @@ class Store:
                          run_id: str,
                          inserted: set[tuple[Any, ...]] | None = None) -> dict[tuple[Any, ...], str]:
         """_upsert_finding for a whole batch: one row per distinct value (detectors
-        merged), existing rows read with one IN query per 500 digests, then one
-        bulk UPDATE and one bulk INSERT. A value only stored under a retired key
-        (rare: after key rotation) takes the per-item path. Returns finding ids
+        merged), existing rows read with one IN query per 500 digests, then bulk
+        UPDATEs and INSERTs of at most FINDINGS_BATCH rows each (gap T119). A value
+        only stored under a retired key (rare: after key rotation) takes the
+        per-item path. Returns finding ids
         by _finding_key; `inserted` collects the keys of rows created here.
         A row's validation is refreshed on every read: a settled outcome of any
         occurrence wins over "needs review", so a rule change (RESOLUTION_VERSION)
@@ -2004,17 +2008,18 @@ class Store:
                     first_seen_run_id=run_id, last_seen_run_id=run_id, score=scores.get(key)))
                 if inserted is not None:
                     inserted.add(key)
-        if updates:
-            conn.execute(findings.update().where(findings.c.id == sa.bindparam("b_id"))
-                         .values(value_digest=sa.bindparam("value_digest"),
-                                 key_id=sa.bindparam("key_id"),
-                                 detectors=sa.bindparam("detectors"),
-                                 internal_label=sa.bindparam("internal_label"),
-                                 last_seen_run_id=sa.bindparam("last_seen_run_id"),
-                                 score=sa.bindparam("score"),
-                                 validation=sa.bindparam("validation")), updates)
-        if inserts:
-            conn.execute(findings.insert(), inserts)
+        refresh = (findings.update().where(findings.c.id == sa.bindparam("b_id"))
+                   .values(value_digest=sa.bindparam("value_digest"),
+                           key_id=sa.bindparam("key_id"),
+                           detectors=sa.bindparam("detectors"),
+                           internal_label=sa.bindparam("internal_label"),
+                           last_seen_run_id=sa.bindparam("last_seen_run_id"),
+                           score=sa.bindparam("score"),
+                           validation=sa.bindparam("validation")))
+        for start in range(0, len(updates), FINDINGS_BATCH):  # gap T119
+            conn.execute(refresh, updates[start:start + FINDINGS_BATCH])
+        for start in range(0, len(inserts), FINDINGS_BATCH):
+            conn.execute(findings.insert(), inserts[start:start + FINDINGS_BATCH])
         return ids
 
     def findings_for_source(self, source_id: str) -> list[Any]:
