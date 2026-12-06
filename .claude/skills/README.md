@@ -3,6 +3,11 @@
 One skill per job, each in one of the nine categories below. A skill that starts to cover two
 categories should be split.
 
+Each skill is a hub and spokes (progressive disclosure): `SKILL.md` is about 20-30 lines with
+the rules that always hold and a table matching the situation to one file; the spoke files beside
+it hold the steps. Read only the spoke the situation needs. When adding a spoke, link it from the
+hub's table; keep hubs short.
+
 | Category | Skill | Use it to |
 |---|---|---|
 | Library & API Reference | `detection-core` | change detectors, labels, merge, resolution, normalization or writers safely |
