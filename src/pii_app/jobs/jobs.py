@@ -1121,6 +1121,31 @@ def run_versions(pipeline: Pipeline, keyring: KeyRing, config_hash: str) -> dict
     }
 
 
+# gap T120 (infra R2, R23): how far a full read of each kind is one consistent baseline.
+# versioned_object: each object read is the version listed (S3: one GET If-Match its ETag);
+# baseline_plus_changes: a full run plus the change feed from a checkpoint taken before it lists
+# (job `changes: delta`); best_effort: no snapshot, an object changed while the run reads may be
+# read in either state, and the next run reads it again. None of the kinds is a snapshot yet.
+VERSIONED_KINDS = ("s3",)
+
+
+def consistency_of(job: "Job") -> str:
+    if job.changes == "delta":
+        return "baseline_plus_changes"
+    return "versioned_object" if job.source.kind in VERSIONED_KINDS else "best_effort"
+
+
+def baseline_manifest(job: "Job", keyring: KeyRing, config_hash: str,
+                      cutoff_ms: int) -> dict[str, Any]:
+    """gap T120 (infra R2): what a full run's baseline is: its source scope (a keyed digest of
+    the source settings, never names or paths), the detection settings it reads with, its
+    cutoff (when it started, before it listed) and its consistency method. Recorded with the
+    run's versions; a ledger run's workers read with the job as the run recorded it."""
+    scope = json.dumps(job.source.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    return {"scope": keyring.mac("baseline-scope", scope), "key_id": keyring.active,
+            "config": config_hash, "cutoff_ms": cutoff_ms, "consistency": consistency_of(job)}
+
+
 def tier_for(labels: Iterable[str]) -> str:
     labels = set(labels)
     for tier in TIER_ORDER[:-1]:
@@ -1262,6 +1287,8 @@ def _run_job(
         full_rescan = True  # web W113: "only what changed" switched off for this scan
     chosen_options = options.model_dump(exclude_defaults=True) if options is not None else None
 
+    if only is None and not delta:  # gap T120: a full run is a baseline
+        versions["baseline"] = baseline_manifest(job, keyring, config_hash, store.clock())
     run_id, lease = store.start_run(
         source_id, job.model_dump(mode="json"), versions,
         stale_after_ms=int(config.stale_after_seconds * 1000),

@@ -107,12 +107,16 @@ class S3Connector:
         client = self.client()
         from botocore.exceptions import BotoCoreError, ClientError
 
+        etag = ref.digest.split(":", 1)[0]  # gap T120: only the version listed, as stream()
         try:
             response = client.get_object(
-                Bucket=self.bucket, Key=self.prefix + ref.locator, Range=f"bytes=0-{MAX_BYTES}")
+                Bucket=self.bucket, Key=self.prefix + ref.locator, Range=f"bytes=0-{MAX_BYTES}",
+                **({"IfMatch": etag} if etag else {}))
             return cast(bytes, response["Body"].read(MAX_BYTES + 1))
         except ClientError as exc:
             code = _code(exc)
+            if code in ("PreconditionFailed", "412"):
+                raise AssetReadError("asset_changed") from None
             if code in ("NoSuchKey", "404"):
                 raise AssetReadError("asset_vanished") from None
             if code in _DENIED:

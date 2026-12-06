@@ -54,6 +54,7 @@ from .jobs import (
     RunnerConfig,
     RunOutcome,
     _scan_asset,
+    baseline_manifest,
     build_connector,
     run_versions,
     scan_config_hash,
@@ -90,8 +91,10 @@ def start_ledger_run(job: Job, *, store: Store, pipeline: Pipeline, keyring: Key
     source_id = store.ensure_source(job.name, job.source.kind)
     completed_before = store.count_runs(source_id, ("completed", "partial"))
     full_rescan = completed_before % job.full_rescan_every == job.full_rescan_every - 1
-    versions = {**run_versions(pipeline, keyring, scan_config_hash(pipeline, settings)),
-                "ledger": {"full_rescan": full_rescan}}
+    config_hash = scan_config_hash(pipeline, settings)
+    versions = {**run_versions(pipeline, keyring, config_hash),
+                "ledger": {"full_rescan": full_rescan},
+                "baseline": baseline_manifest(job, keyring, config_hash, store.clock())}  # gap T120
     run_id, lease = store.start_run(source_id, job.model_dump(mode="json"), versions,
                                     stale_after_ms=int(config.stale_after_seconds * 1000))
     if lease is None:

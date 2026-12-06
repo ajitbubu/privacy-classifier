@@ -463,6 +463,16 @@ def test_a_changes_run_reads_what_changed_and_marks_what_is_gone(delta_run, grap
                            "Payroll/secret.txt": True}
 
 
+def test_a_delta_jobs_full_run_is_its_baseline_and_a_changes_run_is_not(delta_run, graph):
+    store, run = delta_run  # gap T120 (infra R2, R23)
+    run()
+    run(delta=True)
+    changes, full = store.runs_for_source(store.ensure_source("hr-site", "sharepoint"), 5)
+    assert full.versions["baseline"]["consistency"] == "baseline_plus_changes"
+    assert full.versions["baseline"]["cutoff_ms"] == full.started_ms
+    assert "baseline" not in changes.versions
+
+
 def test_a_renamed_folder_is_listed_again_and_its_old_paths_are_gone(delta_run, graph):
     store, run = delta_run
     run()

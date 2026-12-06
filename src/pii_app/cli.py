@@ -320,7 +320,11 @@ def ops_main(argv: list[str]) -> None:
                 print(json.dumps({"job": job.name, "runs": [
                     {"run_id": row.id, "status": row.status, "started": _utc(row.started_ms),
                      "finished": _utc(row.finished_ms), "error_code": row.error_code,
-                     "summary": row.summary} for row in rows]}, indent=2))
+                     "summary": row.summary,
+                     # gap T120: a full run's scope digest, cutoff and consistency method
+                     **({"baseline": row.versions["baseline"]}
+                        if "baseline" in (row.versions or {}) else {})} for row in rows]},
+                    indent=2))
                 return
 
             if args.command == "report":

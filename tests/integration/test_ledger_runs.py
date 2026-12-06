@@ -454,6 +454,27 @@ def test_a_paused_ledger_run_keeps_its_tasks_and_resumes_as_the_same_run(store, 
     assert run.status == "completed" and run.summary["assets"] == {"scanned": 4}
 
 
+def test_a_resumed_ledger_run_keeps_the_baseline_it_started_with(store, share):
+    """gap T120 (infra R2): scope, settings and cutoff recorded at the start hold through a
+    Pause and Resume; workers read with the job as the run recorded it."""
+    from pii_app.jobs.jobs import baseline_manifest
+
+    queued = start(store, job("queued", share))
+    first = run_row(store, queued.run_id).versions["baseline"]
+    w = worker(store)
+    w.step()
+    store.control_run(queued.run_id, "pause", "rev")
+    drain(w)
+    store.control_run(queued.run_id, "resume", "rev")
+    drain(w)
+    row = run_row(store, queued.run_id)
+    assert row.status == "completed" and row.versions["baseline"] == first
+    assert first["cutoff_ms"] == row.started_ms and first["consistency"] == "best_effort"
+    snapshot, _versions = store.run_job_state(queued.run_id)
+    recorded = baseline_manifest(Job.model_validate(snapshot), w.keyring, first["config"], 0)
+    assert recorded["scope"] == first["scope"]
+
+
 def test_a_claim_in_hand_ends_its_object_before_the_run_settles(store, share):
     queued = start(store, job("queued", share))
     w = worker(store)

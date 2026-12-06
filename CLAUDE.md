@@ -186,6 +186,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   one fenced transaction per asset); a file past MAX_BYTES of a streamed type is read and
   committed in parts (jobs/files.py FileParts, gap T116): a local file in place, a remote one
   (a connector's stream(ref)) through extract/spool.py, AES-GCM under a key held only in memory
+  Every full run records its baseline (gap T120: keyed scope digest, settings, cutoff, consistency
+  method: versioned_object S3, baseline_plus_changes with `changes: delta`, else best_effort)
 - jobs/scheduler.py: runs many jobs in one process so the model loads once; for jobs
   with `watch: true`, also runs "changes" runs between full runs; due jobs (and the worker's due saved
   sources) go by data class hot, warm, cold, then the risk tier found, then most overdue, and an
@@ -228,7 +230,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     each document a JSON line through the JSONL extraction (field paths, never an id);
     binary values left out; URL from a secret file; no drift alerts or retention by field
   - s3.py (`s3` extra): S3 and S3-compatible stores; etag skip; JSON key file or the
-    default credential chain; a large object streamed in one GET, If-Match its ETag (gap T116)
+    default credential chain; a large object streamed in one GET, If-Match its ETag (gap T116);
+    a plain read If-Match its listed ETag too (gap T120)
   - sftp.py (`sftp` extra): host key pinned by a known_hosts secret; no symlinks; a large
     file streamed with read's checks (gap T116)
   - sharepoint.py: Microsoft Graph, client credentials; Retry-After on 429/503; the

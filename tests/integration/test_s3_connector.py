@@ -216,3 +216,14 @@ def test_a_stream_reads_only_the_version_listed(s3):
     with pytest.raises(AssetReadError) as error:
         b"".join(connector.stream(ref))
     assert error.value.code in ("asset_vanished", "asset_changed")
+
+
+def test_a_read_takes_only_the_version_listed(s3):  # gap T120: versioned_object
+    connector = S3Connector("hr-docs", "exports/")
+    ref = next(r for r in connector.list_assets() if r.locator == "staff.csv")
+    assert connector.read(ref) == b"name,email\nAsha,asha@example.com\n"
+    s3.put_object(Bucket="hr-docs", Key="exports/staff.csv",
+                  Body=b"name,email\nRavi,ravi@example.com\n")
+    with pytest.raises(AssetReadError) as error:  # replaced since listing: read next run
+        connector.read(ref)
+    assert error.value.code == "asset_changed"
