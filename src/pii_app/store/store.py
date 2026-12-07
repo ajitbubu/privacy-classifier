@@ -270,6 +270,10 @@ tasks = sa.Table(
     sa.Column("deferrals", sa.Integer, nullable=False, server_default="0"),
     sa.UniqueConstraint("run_id", "object_key", name="uq_tasks_run_object"),
     sa.Index("ix_tasks_status_run", "status", "run_id", "not_before_ms"),
+    # migration 0046 (gap T114): the ready tasks in claim order, a partial index
+    sa.Index("ix_tasks_ready_order", "created_ms", "id",
+             postgresql_where=sa.text("status = 'ready'"),
+             sqlite_where=sa.text("status = 'ready'")),
 )
 
 # gap T117 (migration 0041): a SaaS provider's budget, shared by every worker: until when the
@@ -888,6 +892,15 @@ class ApprovalStale(StoreError):
         self.dimensions = dimensions
 
 
+def _task_rows(run_id: str, items: list[dict[str, Any]], now: int) -> list[dict[str, Any]]:
+    """New ready ledger tasks' rows (gap T114): each item's id, kind, object_key and optionally
+    locator (masked) and ref_sealed."""
+    return [{"id": item["id"], "run_id": run_id, "kind": item["kind"],
+             "object_key": item["object_key"], "locator": item.get("locator"),
+             "ref_sealed": item.get("ref_sealed"), "status": "ready", "generation": 0,
+             "attempts": 0, "not_before_ms": 0, "created_ms": now} for item in items]
+
+
 class LeaseLost(StoreError):
     """This run no longer holds its source's lease. It must stop writing."""
 
@@ -1200,10 +1213,14 @@ class Store:
     def start_run(
         self, source_id: str, job_snapshot: dict[str, Any], versions: dict[str, Any], stale_after_ms: int,
         kind: str | None = None, started_by: str | None = None,
+        first_tasks: list[dict[str, Any]] | None = None,
     ) -> tuple[str, Lease | None]:
         """Create a run and try to take the source's lease. Returns (run_id,
         lease); lease is None when a live run holds it (run is skipped_locked).
-        A stale holder's run is marked abandoned before the lease moves."""
+        A stale holder's run is marked abandoned before the lease moves (running, or a paused
+        ledger run, which can no longer resume), its ledger tasks cancelled. first_tasks: a
+        ledger run's first tasks (its discovery), added in the same transaction, so a run is
+        never left holding its source with no task (gap T114)."""
         now = self.clock()
         run_id = str(uuid.uuid4())
         with self.engine.begin() as conn:
@@ -1244,17 +1261,21 @@ class Store:
                 conn.execute(
                     runs.update()
                     .where(runs.c.id == current.holder_run_id)
-                    .where(runs.c.status == "running")
+                    .where(runs.c.status.in_(("running", "paused")))
                     .values(status="abandoned", finished_ms=now, error_code="heartbeat_stale")
                 )
-                conn.execute(run_credentials.delete().where(  # gap T117 S9b
-                    run_credentials.c.run_id == current.holder_run_id))
+                # gap T114, T117 S9b: its tasks (and their sealed references) and its shared
+                # credential go with it; the lease has already moved to this run
+                self._cancel_ledger_tasks(conn, current.holder_run_id, source_id, now,
+                                          "run_abandoned")
                 self._keep_summaries(conn, [source_id])  # gap T131: what the abandoned run read
             conn.execute(runs.insert().values(
                 id=run_id, source_id=source_id, status="running",
                 lease_generation=generation, started_ms=now,
                 job_snapshot=job_snapshot, versions=versions, kind=kind, started_by=started_by,
             ))
+            if first_tasks:
+                conn.execute(tasks.insert().values(_task_rows(run_id, first_tasks, now)))
             return run_id, Lease(source_id, run_id, generation)
 
     def _fence(self, conn: sa.Connection, lease: Lease) -> None:
@@ -1317,10 +1338,13 @@ class Store:
         if self.engine.dialect.name != "postgresql":
             raise StoreError("ledger_needs_postgres")
 
-    def add_tasks(self, lease: Lease, items: list[dict[str, Any]]) -> int:
-        """New ready tasks for the lease's run, fenced on it. Each item: id, kind, object_key and
-        optionally locator (masked) and ref_sealed. A task whose object_key the run already has
-        is left out (a repeated listing adds nothing). Returns how many were added."""
+    def add_tasks(self, lease: Lease, items: list[dict[str, Any]],
+                  claim: TaskClaim | None = None) -> int:
+        """New ready tasks for the lease's run, fenced on it, and on the claim of the discovery
+        adding them when given (a replaced discovery adds nothing; gap T114). Each item: id,
+        kind, object_key and optionally locator (masked) and ref_sealed. A task whose object_key
+        the run already has is left out (a repeated listing adds nothing). Returns how many were
+        added."""
         self.require_ledger()
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
@@ -1328,11 +1352,11 @@ class Store:
             return 0
         now = self.clock()
         with self.engine.begin() as conn:
-            self._fence(conn, lease)
-            rows = [{"id": item["id"], "run_id": lease.run_id, "kind": item["kind"],
-                     "object_key": item["object_key"], "locator": item.get("locator"),
-                     "ref_sealed": item.get("ref_sealed"), "status": "ready", "generation": 0,
-                     "attempts": 0, "not_before_ms": 0, "created_ms": now} for item in items]
+            if claim is not None:
+                self._fence_task(conn, claim)
+            else:
+                self._fence(conn, lease)
+            rows = _task_rows(lease.run_id, items, now)
             added = conn.execute(pg_insert(tasks).values(rows).on_conflict_do_nothing(
                 constraint="uq_tasks_run_object").returning(tasks.c.id)).all()
         return len(added)  # rowcount is -1 for a many-row insert on psycopg
@@ -1366,16 +1390,30 @@ class Store:
                     row.ref_sealed, row.locator, int(row.deferrals)))
         return claimed
 
-    def _fence_task(self, conn: sa.Connection, claim: TaskClaim) -> None:
+    def _fence_task(self, conn: sa.Connection, claim: TaskClaim, shared: bool = False) -> None:
         """The claim is still this task's and its run still holds the source (both renewed);
-        else LeaseLost, and the transaction writes nothing."""
+        else LeaseLost, and the transaction writes nothing. shared: the lease is checked under a
+        shared row lock, not renewed (an object's commit): every worker of a run commits against
+        the one lease row, and an exclusive lock held for a whole commit made their commits wait
+        on each other. The lease cannot move while the commit holds it; the claim's heartbeat
+        renews it (gap T114)."""
         updated = conn.execute(
             tasks.update().where(tasks.c.id == claim.task_id)
             .where(tasks.c.generation == claim.generation).where(tasks.c.status == "claimed")
             .values(heartbeat_ms=self.clock())).rowcount
         if updated != 1:
             raise LeaseLost()
-        self._fence(conn, claim.lease)
+        if not shared:
+            self._fence(conn, claim.lease)
+            return
+        lease = claim.lease
+        held = conn.execute(
+            sa.select(leases.c.source_id).where(leases.c.source_id == lease.source_id)
+            .where(leases.c.generation == lease.generation)
+            .where(leases.c.holder_run_id == lease.run_id)
+            .with_for_update(read=True)).scalar()
+        if held is None:
+            raise LeaseLost()
 
     def heartbeat_task(self, claim: TaskClaim) -> None:
         self.require_ledger()
@@ -1394,7 +1432,7 @@ class Store:
         of a table read in parts (gap T115), written under the claim; the task stays claimed."""
         self.require_ledger()
         with self.engine.begin() as conn:
-            self._fence_task(conn, claim)
+            self._fence_task(conn, claim, shared=True)
             result = self._record_asset(conn, claim.lease, asset, stored, events, looked_for)
             if done:
                 kept = None
@@ -1405,7 +1443,8 @@ class Store:
                     kept = {**outcome, "new": outcome.get("new", 0) + len(result["new_keys"]),
                             "new_by": by_label, "asset_id": result["asset_id"]}
                 conn.execute(tasks.update().where(tasks.c.id == claim.task_id).values(
-                    status="done", finished_ms=self.clock(), claimed_by=None, outcome=kept))
+                    status="done", finished_ms=self.clock(), claimed_by=None, outcome=kept,
+                    ref_sealed=None))  # gap T114: an ended task keeps no raw reference
         return result
 
     def finish_task(self, claim: TaskClaim, outcome: dict[str, Any] | None = None) -> None:
@@ -1415,7 +1454,8 @@ class Store:
         with self.engine.begin() as conn:
             self._fence_task(conn, claim)
             conn.execute(tasks.update().where(tasks.c.id == claim.task_id).values(
-                status="done", finished_ms=self.clock(), claimed_by=None, outcome=outcome))
+                status="done", finished_ms=self.clock(), claimed_by=None, outcome=outcome,
+                ref_sealed=None))
 
     def fail_task(self, claim: TaskClaim, code: str, retry_after_ms: int | None = None,
                   max_attempts: int = 3) -> None:
@@ -1435,7 +1475,8 @@ class Store:
                 {"status": "ready", "not_before_ms": now + retry_after_ms, "claimed_by": None,
                  "heartbeat_ms": None, "error_code": code}
                 if retry_after_ms is not None else
-                {"status": "failed", "finished_ms": now, "claimed_by": None, "error_code": code})
+                {"status": "failed", "finished_ms": now, "claimed_by": None, "error_code": code,
+                 "ref_sealed": None})
             conn.execute(tasks.update().where(tasks.c.id == claim.task_id).values(**values))
             if retry_after_ms is None:
                 self._hold_failed_object(conn, claim.task_id, code)
@@ -1555,7 +1596,8 @@ class Store:
                 conn.execute(tasks.update().where(tasks.c.id == row.id).values(
                     status="dead" if dead else "ready", claimed_by=None, heartbeat_ms=None,
                     finished_ms=now if dead else None,
-                    error_code="task_attempts_exhausted" if dead else "task_worker_lost"))
+                    error_code="task_attempts_exhausted" if dead else "task_worker_lost",
+                    **({"ref_sealed": None} if dead else {})))
                 if dead:
                     self._hold_failed_object(conn, row.id, "task_attempts_exhausted")
                 out["dead" if dead else "ready"] += 1
@@ -1571,6 +1613,8 @@ class Store:
             self._fence_task(conn, claim)
             conn.execute(tasks.update().where(tasks.c.id == claim.task_id).values(
                 status="failed", finished_ms=now, claimed_by=None, error_code=code))
+            # what the listing added before it failed is never read: cancelled, unsealed
+            self._cancel_open_tasks(conn, claim.run_id, now, "run_failed")
             self._close_ledger_run(conn, claim.lease, "failed", {"error": code}, code,
                                    [("run_failed", {"run_id": claim.run_id, "error": code})])
 
@@ -1654,6 +1698,12 @@ class Store:
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
         with self.engine.begin() as conn:
+            # the run's row held (FOR SHARE) while its credential is: a run that ended keeps no
+            # credential, and one ending waits for this block, then removes it (gap T117 S9b)
+            status = conn.execute(sa.select(runs.c.status).where(runs.c.id == run_id)
+                                  .with_for_update(read=True)).scalar()
+            if status not in ("running", "paused"):
+                raise LeaseLost()
             conn.execute(pg_insert(run_credentials).values(
                 identity=identity, run_id=run_id, version=0, access_sealed=None,
                 access_expires_ms=0, refresh_sealed=None, updated_ms=self.clock())
@@ -1807,7 +1857,9 @@ class Store:
                                          runs.c.source_id, sources.c.name, runs.c.summary,
                                          runs.c.versions, runs.c.lease_generation)
                                .join(sources, runs.c.source_id == sources.c.id)
-                               .where(runs.c.id == run_id)).one_or_none()
+                               .where(runs.c.id == run_id)
+                               # locked first (runs, then leases), in finish_ledger_runs' order
+                               .with_for_update(of=runs)).one_or_none()
             if row is None:
                 raise ValueError("run_not_found")
             if only_owner and row.started_by != actor:
@@ -1881,15 +1933,21 @@ class Store:
             raise ValueError("run_not_controllable")
 
     @staticmethod
-    def _cancel_ledger_tasks(conn: sa.Connection, run_id: str, source_id: str, now: int) -> None:
-        """gap T118: a stopped ledger run's tasks not yet done cancelled, its shared credential
-        removed and its lease let go if it still holds it. Nothing for a run without tasks."""
-        cancelled = conn.execute(tasks.update().where(tasks.c.run_id == run_id)
-                                 .where(tasks.c.status.in_(("ready", "claimed")))
-                                 .values(status="cancelled", finished_ms=now, claimed_by=None,
-                                         error_code="run_stopped")).rowcount
-        if not cancelled:
-            return
+    def _cancel_open_tasks(conn: sa.Connection, run_id: str, now: int, code: str) -> int:
+        """A ledger run's tasks not yet done cancelled with code, their sealed references
+        dropped (gap T114). Returns how many."""
+        return int(conn.execute(tasks.update().where(tasks.c.run_id == run_id)
+                                .where(tasks.c.status.in_(("ready", "claimed")))
+                                .values(status="cancelled", finished_ms=now, claimed_by=None,
+                                        error_code=code, ref_sealed=None)).rowcount)
+
+    @classmethod
+    def _cancel_ledger_tasks(cls, conn: sa.Connection, run_id: str, source_id: str, now: int,
+                             code: str = "run_stopped") -> None:
+        """gap T118: a stopped (or abandoned) ledger run's tasks not yet done cancelled, its
+        shared credential removed and its lease let go if it still holds it; the credential
+        goes even when no task was left (gap T117 S9b)."""
+        cls._cancel_open_tasks(conn, run_id, now, code)
         conn.execute(run_credentials.delete().where(run_credentials.c.run_id == run_id))
         conn.execute(leases.update().where(leases.c.source_id == source_id)
                      .where(leases.c.holder_run_id == run_id)
@@ -2395,6 +2453,12 @@ class Store:
         ids = sorted(set(ids))
         if not ids:
             return {}
+        if self.engine.dialect.name == "postgresql":
+            # one writer at a time per source (rows locked in id order): else a writer that
+            # counted first could commit last, and its older figures stay (SQLite writes one
+            # transaction at a time already)
+            conn.execute(sa.select(sources.c.id).where(sources.c.id.in_(ids))
+                         .order_by(sources.c.id).with_for_update())
         counted = self._count_sources(conn, ids)
         now = self.clock()
         # One upsert, not a delete then an insert: two writers keeping one source's figures at

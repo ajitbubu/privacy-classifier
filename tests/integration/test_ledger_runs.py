@@ -573,6 +573,31 @@ def test_a_run_queued_behind_busy_workers_keeps_its_source(store, share):
 # gap T117 S9b (the scale plan's S9b, infra R13): a rotating OAuth credential is the run's. Its
 # workers share one access token, refreshed one at a time under the store's lock from the newest
 # refresh token, so no worker refreshes from a token another already ended.
+def running(store, name):
+    """A run holding its source, as the ledger's runs are."""
+    run_id, _lease = store.start_run(store.ensure_source(name, "fs"), {}, {},
+                                     stale_after_ms=60_000)
+    return run_id
+
+
+def test_a_run_that_ended_keeps_no_shared_credential(store):
+    """gap T117 S9b: a worker still refreshing after its run ended writes no credential row: the
+    run's end removed the others, and this one would stay for good."""
+    from pii_app.connectors.tokens import Grant
+    from pii_app.jobs.credentials import SharedTokens
+    from pii_app.store.store import LeaseLost
+
+    run_id = running(store, "ended")
+    with store.engine.begin() as conn:
+        conn.execute(store_mod.runs.update().where(store_mod.runs.c.id == run_id)
+                     .values(status="stopped"))
+    with pytest.raises(LeaseLost):
+        SharedTokens(store, KEY, run_id).access_token(
+            "outreach-app", lambda newest: Grant("at", 7200, "rt"))
+    with store.engine.connect() as conn:
+        assert conn.execute(sa.select(store_mod.run_credentials)).all() == []
+
+
 def test_workers_of_a_run_refresh_a_rotating_credential_one_at_a_time(store):
     import threading
     import time as clock_time
@@ -591,7 +616,7 @@ def test_workers_of_a_run_refresh_a_rotating_credential_one_at_a_time(store):
         provider["refresh"] = f"rt-{n}"
         return Grant(f"at-{n}", 7200, f"rt-{n}")
 
-    run_id = "00000000-0000-0000-0000-00000000beef"
+    run_id = running(store, "rotating")
     one, two = SharedTokens(store, KEY, run_id), SharedTokens(store, KEY, run_id)
     got = {}
     threads = [threading.Thread(target=lambda k=k, w=w: got.__setitem__(
@@ -607,7 +632,7 @@ def test_workers_of_a_run_refresh_a_rotating_credential_one_at_a_time(store):
     assert provider["calls"] == ["rt-1", "rt-2"]
     store.clock.now += 7_200_000 - 59_000  # ends within a minute: refreshed first
     assert two.access_token("outreach-app", refresh) == "at-4"
-    other = SharedTokens(store, KEY, "another-run")  # another run starts from its own token
+    other = SharedTokens(store, KEY, running(store, "another"))  # its own token
     assert other.access_token("outreach-app", lambda newest: Grant("other", 7200, None)) == "other"
     with store.engine.connect() as conn:
         rows = conn.execute(sa.select(store_mod.run_credentials)).all()
@@ -746,9 +771,13 @@ def test_a_paused_ledger_run_whose_source_was_taken_cannot_resume(store, share):
     store.clock.now += 10 * 60_000  # the paused run's lease went stale
     later = start(store, job("queued", share))
     assert later.status == "queued"
-    with pytest.raises(ValueError, match="run_not_resumable"):
+    # gap T114: it can never resume, so it ends abandoned, its tasks cancelled and unsealed
+    assert run_row(store, queued.run_id).status == "abandoned"
+    left = [t for t in task_rows(store, queued.run_id, "read") if t.status != "done"]
+    assert left and {(t.status, t.error_code, t.ref_sealed) for t in left} == {
+        ("cancelled", "run_abandoned", None)}
+    with pytest.raises(ValueError, match="run_not_controllable"):
         store.control_run(queued.run_id, "resume", "rev")
-    assert store.control_run(queued.run_id, "stop", "rev") == "stopped"
     assert [c.run_id for c in store.claim_tasks("w3")] == [later.run_id]  # its lease untouched
 
 

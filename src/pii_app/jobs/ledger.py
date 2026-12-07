@@ -127,13 +127,14 @@ def start_ledger_run(job: Job, *, store: Store, pipeline: Pipeline, keyring: Key
                 "ledger": {"full_rescan": full_rescan, "first_run": completed_before == 0,
                            "now_ms": store.clock(), "retention": bool(job.retention_rules_ref)},
                 "baseline": baseline_manifest(job, keyring, config_hash, store.clock())}  # gap T120
+    # gap T114: the discovery is added with the run, in one transaction
     run_id, lease = store.start_run(source_id, job.model_dump(mode="json"), versions,
                                     stale_after_ms=int(config.stale_after_seconds * 1000),
-                                    started_by=started_by)
+                                    started_by=started_by,
+                                    first_tasks=[{"id": str(uuid.uuid4()), "kind": "discover",
+                                                  "object_key": DISCOVER_KEY}])
     if lease is None:
         return RunOutcome(run_id, "skipped_locked", {}, EXIT_OK)
-    store.add_tasks(lease, [{"id": str(uuid.uuid4()), "kind": "discover",
-                             "object_key": DISCOVER_KEY}])
     if job.alerts:  # gap T122: what earlier runs left pending goes first, as run_job sends it
         drain(store, source_id, job.name, [build_sink(a) for a in job.alerts],
               int(config.claim_ttl_seconds * 1000))
@@ -475,7 +476,7 @@ class LedgerWorker:
                         "object_key": object_key(self.key, claim.run_id, ref.locator),
                         "locator": mask_locator(ref.locator, self.keyring.fingerprint),
                         "ref_sealed": seal_ref(self.key, claim.run_id, task_id, ref)})
-                self.store.add_tasks(claim.lease, items)
+                self.store.add_tasks(claim.lease, items, claim)
                 cursor = page.cursor
                 if cursor is None:
                     break
