@@ -187,6 +187,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   one fenced transaction per asset); a file past MAX_BYTES of a streamed type is read and
   committed in parts (jobs/files.py FileParts, gap T116): a local file in place, a remote one
   (a connector's stream(ref)) through extract/spool.py, AES-GCM under a key held only in memory
+  (under PII_SPOOL_DIR when set: deploy/compose.yaml puts it on the store's disk; a spool that
+  cannot be written fails the file as spool_unavailable)
   A read in parts that stopped part way is read again by the next run (gap T143).
   A file read in parts keeps the creation date it records for the doc_created clock (gap T137).
   Every full run records its baseline (gap T120: keyed scope digest, settings, cutoff, consistency

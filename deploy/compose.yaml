@@ -32,6 +32,8 @@ x-app: &app
   environment:
     PII_STORE_URL: sqlite:////var/lib/pii/store.db
     PII_DATA_DIR: /var/lib/pii/data
+    # gap T116: a large remote file's encrypted spool, on the store's disk (/tmp is memory)
+    PII_SPOOL_DIR: /var/lib/pii/spool
     PII_STORAGE_KEY_FILE: /run/secrets/storage_key
     PII_HMAC_KEYRING: /run/secrets/hmac_keyring
     PII_API_KEYS_FILE: /run/secrets/api_keys
@@ -62,6 +64,7 @@ x-scanner: &scanner
   environment:
     PII_STORE_URL: sqlite:////var/lib/pii/store.db
     PII_HMAC_KEYRING: /run/secrets/hmac_keyring
+    PII_SPOOL_DIR: /var/lib/pii/spool  # gap T116: on the store's disk (/tmp is memory)
     PII_NER_PROVIDER: ${PII_NER_PROVIDER:?set PII_NER_PROVIDER (gliner2 or none)}
     PII_MODEL_PATH: /models
     PII_MODEL_ADAPTER_PATH: ${PII_ADAPTER_DIR:+/adapter}
