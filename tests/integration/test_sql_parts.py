@@ -5,6 +5,7 @@ last part retires what no part saw again. Runs on SQLite always and on PostgreSQ
 Oracle and SQL Server when their PII_TEST_*_URL is set (see test_sql_connector.py). Invented
 values only."""
 
+import datetime
 import tracemalloc
 
 import pytest
@@ -233,3 +234,32 @@ def test_a_table_past_a_million_cells_is_read_in_bounded_memory(env, db_url, mon
         with engine.begin() as conn:
             conn.execute(sa.text(f"DROP TABLE IF EXISTS {quoted(db_url, 'big')}"))
         engine.dispose()
+
+
+def test_a_table_read_in_parts_counts_its_rows_for_a_column_retention_rule(env, db_url, monkeypatch):  # noqa: F811
+    """A column-clock retention rule on a table read in parts: each part's dated rows are
+    summed, and the part counters (rows read) are kept beside them (gap T115)."""
+    engine = admin_engine(db_url)
+    with engine.begin() as conn:
+        conn.execute(sa.text(f"DELETE FROM {quoted(db_url, 'kyc')}"))
+        for i in range(1, 41):
+            conn.execute(sa.text(f'INSERT INTO {quoted(db_url, "kyc")} (id, aadhaar_no, '
+                                 f'{quoted(db_url, "customerEmail")}, created_at) '
+                                 "VALUES (:i, 'none', :e, :c)"),
+                         {"i": i, "e": f"u{i}@example.com",
+                          "c": datetime.datetime(2001, 1, 1) if i <= 10
+                          else datetime.datetime.now()})
+    engine.dispose()
+    settle(db_url)
+    rules = env["tmp"] / "rules.yaml"
+    rules.write_text("version: 1\nrules:\n  - name: kyc-1y\n    keep_days: 365\n"
+                     "    clock: column:created_at\n")
+    monkeypatch.setattr(sql_mod, "MAX_CELLS", 44)  # several parts of the 40 rows
+    j = job(env, mode="full", include=["kyc"])
+    j = j.model_copy(update={"retention_rules_ref": str(rules)})
+    outcome = run(env, j)
+    assert outcome.status == "completed" and outcome.summary["failures"] == {}
+    kyc = assets(env, j)[0]["kyc"]
+    assert kyc.asset_metadata["read_in_parts"] > 1
+    assert kyc.asset_metadata["rows_read"] == 40
+    assert kyc.asset_metadata["retention_rows"] == {"kyc-1y": {"rows_over": 10, "rows_dated": 40}}

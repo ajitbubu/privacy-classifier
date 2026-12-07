@@ -1712,9 +1712,9 @@ def _scan_parts(store: Store, lease: Any, parts: Parts, pipeline: Pipeline,
         base = {**ref.metadata, **parts.metadata()}
         for column, kept in _column_entities(stored, base, mask).items():
             columns.setdefault(column, set()).update(kept)
-        for rule, counts in part.extra.pop("retention_rows", {}).items():
+        for rule, rule_counts in part.extra.pop("retention_rows", {}).items():
             summed = retention.setdefault(rule, {})
-            for name, count in counts.items():
+            for name, count in rule_counts.items():
                 summed[name] = summed.get(name, 0) + count
         for name in parts.counted:
             counts[name] += part.extra[name]
