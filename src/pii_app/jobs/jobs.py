@@ -1466,9 +1466,12 @@ def _run_job(
             summary["schema_drift"] = {"tables_changed": len(drifted), "new_tables": len(new_tables)}
         if changes is not None:  # gap T117 S9c
             removed = store.remove_assets(lease, _gone(store, source_id, changes, handled))
-            store.save_change_checkpoint(lease, changes.state)
             status = "changes_partial" if failures else "changes"
             summary["changes"] = {"read": len(changes.refs), "removed": removed}
+            if failures:  # what failed or waited is delivered again by the next changes run,
+                summary["changes"]["checkpoint_kept"] = True  # not left for the next full run
+            else:
+                store.save_change_checkpoint(lease, changes.state)
         elif only is None:
             status = "partial" if failures else "completed"
             if link is not None:

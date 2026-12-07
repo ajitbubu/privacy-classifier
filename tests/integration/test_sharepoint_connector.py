@@ -485,6 +485,12 @@ def test_a_renamed_folder_is_listed_again_and_its_old_paths_are_gone(delta_run, 
     assert held(store) == {"notes.txt": True, "Payroll/staff.csv": False,
                            "Payroll/secret.txt": False, "Pay 2026/staff.csv": True,
                            "Pay 2026/secret.txt": True}
+    # gap T117 S9c: what failed is delivered again by the next changes run, so the checkpoint
+    # stays where it was (a changes run that read everything moves it; the test above)
+    assert changes.summary["changes"]["checkpoint_kept"] is True
+    source_id = store.ensure_source("hr-site", "sharepoint")
+    assert store.change_checkpoint(source_id)["delta"].endswith("token=t0")
+    assert run(delta=True).status == "changes_partial"  # the same changes, read again
 
 
 def test_a_folder_listed_twice_in_one_feed_is_as_its_last_entry_says(delta_run, graph):
