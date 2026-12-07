@@ -46,3 +46,41 @@ def test_the_counters_are_64_bit(url):  # noqa: F811
         for name in names:
             assert isinstance(types[name], sa.BigInteger), (table, name)
     engine.dispose()
+
+
+# gap T141: a store that holds runs migrates. SQLite rebuilds a table to change a column's type
+# (copy, DROP, rename); with foreign keys on, the DROP of runs failed whenever a row referred to a
+# run (an alert, a task, a scan), so every real SQLite store stayed at 0044 and the code refused it.
+# Back down past 0043 (which rebuilds assets, referred to by findings) and up again the same way.
+def test_a_store_holding_runs_and_findings_migrates_up_and_down(tmp_path):
+    held_url = f"sqlite:///{tmp_path}/held.db"
+    store_mod.migrate(held_url, "0044")
+    engine = sa.create_engine(held_url)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+        conn.exec_driver_sql(
+            "insert into sources (id, name, kind, created_ms) values ('s', 'share', 'fs', 1)")
+        conn.exec_driver_sql(
+            "insert into runs (id, source_id, status, lease_generation, started_ms, job_snapshot,"
+            " versions, kind) values ('r', 's', 'completed', 1, 1, '{}', '{}', 'full')")
+        conn.exec_driver_sql(
+            "insert into alert_events (id, run_id, kind, payload, status, attempts, created_ms)"
+            " values ('a', 'r', 'new_findings', '{}', 'pending', 0, 1)")
+        conn.exec_driver_sql(
+            "insert into assets (id, source_id, locator, coverage, tier, asset_metadata,"
+            " last_seen_run_id) values ('x', 's', 'a.txt', 'full', 'CONFIDENTIAL', '{}', 'r')")
+        conn.exec_driver_sql(
+            "insert into findings (id, asset_id, structural_path, entity, normalization_version,"
+            " value_digest, key_id, detectors, internal_label, validation, first_seen_run_id,"
+            " last_seen_run_id) values ('f', 'x', '', 'EMAIL', '1', 'd', 'k', '[]', 'CONFIDENTIAL',"
+            " 'format_valid', 'r', 'r')")
+    engine.dispose()
+    assert store_mod.migrate(held_url) == store_mod._head_revision()
+    assert store_mod.migrate(held_url, "0042") == "0042"
+    assert store_mod.migrate(held_url) == store_mod._head_revision()
+    engine = sa.create_engine(held_url)
+    with engine.connect() as conn:  # every row kept, every reference whole
+        assert conn.exec_driver_sql("select count(*) from alert_events").scalar_one() == 1
+        assert conn.exec_driver_sql("select count(*) from findings").scalar_one() == 1
+        assert conn.exec_driver_sql("PRAGMA foreign_key_check").first() is None
+    engine.dispose()

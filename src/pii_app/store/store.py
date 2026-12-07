@@ -986,33 +986,55 @@ def migrate(url: str, revision: str = "head") -> str:
     Redesign E-O1: an older revision rolls the schema back (`privacy-scan migrate --to`), so a
     release can be reverted without the app refusing to start. Returns the revision reached;
     an unknown revision is migration_revision_unknown."""
+    engine = create_store_engine(url)
+    sqlite = engine.dialect.name == "sqlite"
+    try:
+        with engine.connect() as connection:
+            if sqlite:
+                # A batch migration rebuilds a table (copy, DROP, rename); with foreign keys on, the
+                # DROP of a table other rows refer to fails, so a store holding runs could not
+                # migrate. The pragma takes effect only outside a transaction; every reference is
+                # checked before the migration commits (gap T141).
+                connection.connection.driver_connection.execute(  # type: ignore[union-attr]
+                    "PRAGMA foreign_keys=OFF")
+            try:
+                with connection.begin():
+                    target = _migrate_in(connection, url, revision)
+                    if sqlite and connection.exec_driver_sql(
+                            "PRAGMA foreign_key_check").first() is not None:
+                        raise StoreError("migration_foreign_keys_broken")
+            finally:
+                if sqlite:
+                    connection.connection.driver_connection.execute(  # type: ignore[union-attr]
+                        "PRAGMA foreign_keys=ON")
+        return target
+    finally:
+        engine.dispose()
+
+
+def _migrate_in(connection: sa.Connection, url: str, revision: str) -> str:
     from alembic import command
     from alembic.runtime.migration import MigrationContext
     from alembic.script import ScriptDirectory
     from alembic.util import CommandError
 
-    engine = create_store_engine(url)
+    config = _alembic_config(url)
+    config.attributes["connection"] = connection
+    script = ScriptDirectory.from_config(config)
+    target = script.get_current_head() if revision == "head" else revision
     try:
-        with engine.begin() as connection:
-            config = _alembic_config(url)
-            config.attributes["connection"] = connection
-            script = ScriptDirectory.from_config(config)
-            target = script.get_current_head() if revision == "head" else revision
-            try:
-                if target is None or script.get_revision(target) is None:
-                    raise StoreError("migration_revision_unknown")
-            except CommandError:
-                raise StoreError("migration_revision_unknown") from None
-            current = MigrationContext.configure(connection).get_current_revision()
-            older = current is not None and target != current and target in {
-                r.revision for r in script.walk_revisions(base="base", head=current)}
-            if older:
-                command.downgrade(config, target)
-            else:
-                command.upgrade(config, target)
-        return target
-    finally:
-        engine.dispose()
+        if target is None or script.get_revision(target) is None:
+            raise StoreError("migration_revision_unknown")
+    except CommandError:
+        raise StoreError("migration_revision_unknown") from None
+    current = MigrationContext.configure(connection).get_current_revision()
+    older = current is not None and target != current and target in {
+        r.revision for r in script.walk_revisions(base="base", head=current)}
+    if older:
+        command.downgrade(config, target)
+    else:
+        command.upgrade(config, target)
+    return target
 
 
 def _head_revision() -> str:
