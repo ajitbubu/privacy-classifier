@@ -224,6 +224,8 @@ export function Findings() {
   // gap T132 (infra T10): pages by row, not offset: each page asks for the rows after the last
   // row of the page before it, so a row marked meanwhile shifts no page. cursors[i] is page i+1's.
   const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
+  // Set when a page's place was gone and the list started again (review fix, gap T132).
+  const [restarted, setRestarted] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   // web W74 (the canvas's S2 Findings): the review queue, the breakdown, the redaction log
   const [view, setView] = useState<"queue" | "breakdown" | "log">("queue");
@@ -232,9 +234,12 @@ export function Findings() {
   const { data, error, refresh } = usePoll(() => api.findings(query), 30_000, [JSON.stringify(query)]);
 
   // A filter change starts again at the first page.
-  useEffect(() => { setCursors([undefined]); }, [scope, tab, category, pack, source, q]);
+  useEffect(() => { setCursors([undefined]); setRestarted(false); }, [scope, tab, category, pack, source, q]);
   // A row that is gone (its files deleted) cannot mark a place: start again at the first page.
-  useEffect(() => { if (error?.code === "after_not_found") setCursors([undefined]); }, [error]);
+  // Said so, not done silently (review fix, gap T132).
+  useEffect(() => {
+    if (error?.code === "after_not_found") { setCursors([undefined]); setRestarted(true); }
+  }, [error]);
   const firstScope = useRef(scope);
   useEffect(() => {
     if (scope === firstScope.current) return;  // not on the first render: keep a linked filter
@@ -259,8 +264,10 @@ export function Findings() {
   const pages = data ? Math.max(1, Math.ceil(data.total / PAGE)) : 1;
   const page = cursors.length;
   const offset = (page - 1) * PAGE;
-  const previous = () => setCursors((c) => (c.length > 1 ? c.slice(0, -1) : c));
-  const next = () => { if (data?.next_after) setCursors((c) => [...c, data.next_after ?? undefined]); };
+  const previous = () => { setRestarted(false); setCursors((c) => (c.length > 1 ? c.slice(0, -1) : c)); };
+  const next = () => {
+    if (data?.next_after) { setRestarted(false); setCursors((c) => [...c, data.next_after ?? undefined]); }
+  };
   const pageWindow = [page - 1, page, page + 1]
     .filter((n) => n >= 1 && n <= pages && (n <= page || Boolean(data?.next_after)));
   const catLabel = category ? CATEGORY_SHORT[category as OverviewCategory] ?? category : null;
@@ -388,7 +395,16 @@ export function Findings() {
             <h2 id="list-title" className="section-title">{TABS[scope].find((t) => t.id === tab)?.label}</h2>
             <span className="fd-list-note">{filterNote ? `Filtered by ${filterNote}` : "Newest first"}</span>
           </div>
-          {data && rows.length === 0 ? (
+          {restarted && <p role="status" className="fd-list-note section-pad-x">
+            The rows that page started after are gone, so the list starts again at the first page.</p>}
+          {data && rows.length === 0 && page > 1 ? (
+            // review fix (gap T132): a later page emptied meanwhile is not a dead end
+            <div className="fd-empty">
+              <p className="fd-empty-title">No more findings</p>
+              <p className="fd-empty-text">The findings after the last page you saw were marked or removed meanwhile.</p>
+              <Button variant="outline" onClick={previous}>Previous Page</Button>
+            </div>
+          ) : data && rows.length === 0 ? (
             <div className="fd-empty">
               <p className="fd-empty-title">{found === 0 && !filtered ? "Nothing found yet" : "No findings match these filters"}</p>
               <p className="fd-empty-text">{found === 0 && !filtered
@@ -447,7 +463,7 @@ export function Findings() {
                               aria-current={n === page ? "page" : undefined}
                               onClick={n < page ? previous : n > page ? next : undefined}>{n}</Button>
                     ))}
-                    <Button variant="ghost" size="icon" aria-label="Next page" disabled={!data.next_after || offset + PAGE >= data.total}
+                    <Button variant="ghost" size="icon" aria-label="Next page" disabled={!data.next_after}
                             onClick={next}><ChevronRight aria-hidden="true" /></Button>
                   </nav>
                 </div>

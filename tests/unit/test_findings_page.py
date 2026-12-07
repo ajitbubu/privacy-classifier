@@ -138,8 +138,8 @@ def test_no_value_in_rows_or_export(env, tmp_path):  # noqa: F811
     scanned(store, storage, [PHONE_AND_EMAIL])
     scheduled(store, tmp_path)
     text = json.dumps([list_findings(store, s, status="all") for s in ("uploads", "sources")])
-    text += export_csv(store, "uploads", "all", None, None, None, "")
-    text += export_csv(store, "sources", "all", None, None, None, "")
+    text += "".join(export_csv(store, "uploads", "all", None, None, None, ""))
+    text += "".join(export_csv(store, "sources", "all", None, None, None, ""))
     for value in VALUES:
         assert value not in text
 
@@ -151,13 +151,13 @@ def test_export_neutralises_formulas(env, monkeypatch):  # noqa: F811
            "location": "+evil.txt", "locus": "@x", "found_ms": 1, "packs": ["GDPR"],
            "source_id": "s", "type_name": "Email", "kind": "upload"}
     monkeypatch.setattr("pii_app.api.findings.all_rows", lambda store, scope: ([row], False))
-    [header, line] = export_csv(store, "uploads", "all", None, None, None, "").splitlines()
+    [header, line] = "".join(export_csv(store, "uploads", "all", None, None, None, "")).splitlines()
     assert header.startswith("scope,status,reason,data_type")
     assert "'=cmd|1" in line and "'+evil.txt" in line and "'@x" in line
     # web W60: the shared guard also catches a leading tab or carriage return
     row.update(source_name="\tcmd", location="\revil.txt")
     [record] = list(csv.reader(io.StringIO(
-        export_csv(store, "uploads", "all", None, None, None, "")), strict=True))[1:]
+        "".join(export_csv(store, "uploads", "all", None, None, None, ""))), strict=True))[1:]
     assert "'\tcmd" in record and "'\revil.txt" in record
 
 

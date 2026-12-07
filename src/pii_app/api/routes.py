@@ -1334,8 +1334,9 @@ def get_findings_export(scope: FindingScope = "uploads", status: FindingStatus =
                         source: str | None = Query(default=None, max_length=64),
                         q: str = Query(default="", max_length=200),
                         up: Uploads = Depends(uploads)) -> Response:
-    body = export_csv(up.store, scope, status, category, pack, source, q)
-    return Response(body, media_type="text/csv; charset=utf-8", headers={
+    # streamed a page at a time (review fix, gap T121); the first page is read before it starts
+    lines = export_csv(up.store, scope, status, category, pack, source, q)
+    return StreamingResponse(lines, media_type="text/csv; charset=utf-8", headers={
         "Content-Disposition": f'attachment; filename="findings-{scope}.csv"'})
 
 

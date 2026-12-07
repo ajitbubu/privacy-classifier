@@ -13,6 +13,8 @@ value has no stored shape, so its row carries the data type's example shape and 
 import csv
 import io
 from collections import Counter
+from collections.abc import Iterator
+from functools import cached_property
 from typing import Any, Literal
 
 from ..policy.catalog import (
@@ -107,10 +109,22 @@ class _SourceQuery:
 
     def __init__(self, store: Store, query: str):
         self.store, self.text = store, query.lower()
-        self.groups = self.every = store.source_finding_groups()  # every: the search ignored
-        self.names = {g["entity"]: type_name(g["entity"]) for g in self.every}
-        if self.text:
-            self.groups = store.source_finding_groups(text=self.text, names=self.names)
+
+    # Counted only when asked for (review fix, gap T121): one finding's detail and an export
+    # with no search, category or pack filter never run the GROUP BY.
+    @cached_property
+    def every(self) -> list[dict[str, Any]]:  # the search ignored
+        return self.store.source_finding_groups()
+
+    @cached_property
+    def names(self) -> dict[str, str]:
+        return {g["entity"]: type_name(g["entity"]) for g in self.every}
+
+    @cached_property
+    def groups(self) -> list[dict[str, Any]]:
+        if not self.text:
+            return self.every
+        return self.store.source_finding_groups(text=self.text, names=self.names)
 
     def entities(self, category: str | None, pack: set[str] | None) -> list[str] | None:
         if category is None and pack is None:
@@ -125,7 +139,8 @@ class _SourceQuery:
         if status not in ("all", "needs_action", *SOURCE_STATUSES):
             return []
         return [_source_row(item) for item in self.store.source_findings(
-            text=self.text, names=self.names, entities=self.entities(category, pack),
+            text=self.text, names=self.names if self.text else None,
+            entities=self.entities(category, pack),
             source_id=source or None, suppressed=suppressed, finding_id=finding_id,
             offset=offset, limit=limit, after=after)]
 
@@ -194,13 +209,14 @@ def list_findings(store: Store, scope: Scope, status: str = "needs_action",
         if after not in place:
             raise LookupError("after_not_found")
         matching = [r for r in matching if place[r["id"]] > place[after]]
-    return _page(scope, statuses, by_status, by_category, by_type, names, total, offset,
-                 limit, matching[offset:offset + limit], truncated)
+    return _page(scope, statuses, by_status, by_category, by_type, names, total,
+                 None if after is not None else offset, limit, matching[offset:offset + limit],
+                 truncated)
 
 
 def _page(scope: Scope, statuses: tuple[str, ...], by_status: Counter[str],
           by_category: dict[str, Counter[str]], by_type: Counter[str],
-          names: dict[str, str], total: int, offset: int, limit: int,
+          names: dict[str, str], total: int, offset: int | None, limit: int,
           rows: list[dict[str, Any]], truncated: bool) -> dict[str, Any]:
     return {
         "scope": scope,
@@ -213,6 +229,7 @@ def _page(scope: Scope, statuses: tuple[str, ...], by_status: Counter[str],
         "sources": [{"id": i, "name": n} for i, n in sorted(names.items(), key=lambda kv: kv[1])],
         "packs": [{"id": fw, "label": PACK_LABELS[fw]} for fw in PACK_LABELS if fw in FRAMEWORKS],
         "total": total,
+        # null on a page asked by `after` (gap T132): its place in the list is not counted
         "offset": offset,
         "limit": limit,
         "rows": rows,
@@ -249,32 +266,68 @@ def _list_sources(store: Store, status: str, category: str | None, pack: set[str
             total += g["count"]
     rows = asked.rows(status, category, pack, source, offset=offset, limit=limit, after=after)
     return _page("sources", SOURCE_STATUSES, by_status, by_category, by_type, names, total,
-                 offset, limit, rows, False)
+                 None if after is not None else offset, limit, rows, False)
 
 
 CSV_COLUMNS = ["scope", "status", "reason", "data_type", "category", "shape", "shape_is_example",
                "score", "source", "location", "locus", "found_ms", "packs"]
 
 
+EXPORT_PAGE = 1000
+
+
 def export_csv(store: Store, scope: Scope, status: str, category: str | None, pack: str | None,
-               source: str | None, query: str) -> str:
-    """Every matching row, as CSV: shapes and names only, never a value. A leading = + - @
-    is prefixed with ' so a spreadsheet does not run it as a formula."""
+               source: str | None, query: str) -> Iterator[str]:
+    """Every matching row, as CSV, a page of lines at a time: shapes and names only, never a
+    value. A leading = + - @ is prefixed with ' so a spreadsheet does not run it as a formula.
+    Sources are read EXPORT_PAGE rows at a time by keyset (review fix, gap T121, T132), so a
+    large estate is never held whole; the header comes after the first page is read, so a
+    failing query fails the request instead of starting a download."""
     pack_set = set(pack_entities(pack)) if pack else None
     if scope == "sources":  # gap T121: filtered in the database
-        rows = _SourceQuery(store, query).rows(status, category, pack_set, source)
+        asked = _SourceQuery(store, query)
+        pages = _keyset_pages(lambda after: asked.rows(status, category, pack_set, source,
+                                                       limit=EXPORT_PAGE, after=after))
     else:
-        rows, _ = all_rows(store, scope)
-    out = io.StringIO()
-    writer = csv.writer(out)
-    writer.writerow(CSV_COLUMNS)
+        pages = iter([all_rows(store, scope)[0]])
+    first = next(pages, [])
 
-    for r in rows:
-        if _matches(r, status, category, pack_set, source, query):
-            writer.writerow([csv_cell(v) for v in (
-                scope, r["status"], r["reason"], r["entity"], r["category"], r["shape"],
-                r["shape_is_example"], r["score"], r["source_name"], r["location"], r["locus"],
-                r["found_ms"], "; ".join(r["packs"]))])
+    def lines() -> Iterator[str]:
+        yield _csv_line(CSV_COLUMNS)
+        for rows in _chain(first, pages):
+            out = io.StringIO()
+            writer = csv.writer(out)
+            for r in rows:
+                if _matches(r, status, category, pack_set, source, query):
+                    writer.writerow([csv_cell(v) for v in (
+                        scope, r["status"], r["reason"], r["entity"], r["category"], r["shape"],
+                        r["shape_is_example"], r["score"], r["source_name"], r["location"],
+                        r["locus"], r["found_ms"], "; ".join(r["packs"]))])
+            if out.tell():
+                yield out.getvalue()
+    return lines()
+
+
+def _chain(first: list[dict[str, Any]],
+           rest: Iterator[list[dict[str, Any]]]) -> Iterator[list[dict[str, Any]]]:
+    yield first
+    yield from rest
+
+
+def _keyset_pages(read: Any) -> Iterator[list[dict[str, Any]]]:
+    """Pages of rows, each asked after the last row of the one before, until a short page."""
+    after: str | None = None
+    while True:
+        rows: list[dict[str, Any]] = read(after)
+        yield rows
+        if len(rows) < EXPORT_PAGE:
+            return
+        after = rows[-1]["id"]
+
+
+def _csv_line(cells: list[str]) -> str:
+    out = io.StringIO()
+    csv.writer(out).writerow(cells)
     return out.getvalue()
 
 

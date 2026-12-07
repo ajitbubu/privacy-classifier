@@ -138,7 +138,7 @@ def test_one_finding_and_the_export_are_asked_alike(store):
     detail = finding_detail(store, "sources", first["id"])
     assert detail is not None and detail["id"] == first["id"] and detail["history"][0]["what"] == "found"
     assert finding_detail(store, "sources", "no-such-id") is None
-    lines = export_csv(store, "sources", "all", None, None, None, "crm").splitlines()
+    lines = "".join(export_csv(store, "sources", "all", None, None, None, "crm")).splitlines()
     want = reference(store, "all", None, None, None, "crm")[0]
     assert len(lines) - 1 == len(want) > 0
 
@@ -202,3 +202,55 @@ def test_an_unknown_row_to_page_after_is_refused(store):
         list_findings(store, "sources", status="all", after="no-such-id")
     last = list_findings(store, "sources", status="all", limit=10_000)
     assert last["next_after"] is None
+
+
+# Review fix (gap T121): the GROUP BY runs only when counts, names or a filter need it
+def test_one_finding_and_a_plain_export_count_nothing(store, monkeypatch):
+    from pii_app.api.findings import export_csv, finding_detail
+
+    [first] = list_findings(store, "sources", status="all", limit=1)["rows"]
+    calls = []
+    real = store.source_finding_groups
+    monkeypatch.setattr(store, "source_finding_groups",
+                        lambda **kw: calls.append(kw) or real(**kw))
+    assert finding_detail(store, "sources", first["id"]) is not None
+    "".join(export_csv(store, "sources", "all", None, None, None, ""))
+    assert calls == []
+    "".join(export_csv(store, "sources", "all", "pi", None, None, ""))  # a category needs names
+    assert len(calls) == 1
+
+
+# Review fix (gap T121, T132): the export reads sources a keyset page at a time
+def test_the_export_reads_sources_a_page_at_a_time(store, monkeypatch):
+    from pii_app.api import findings as module
+
+    monkeypatch.setattr(module, "EXPORT_PAGE", 3)
+    want = reference(store, "all", None, None, None, "")[0]
+    asked = []
+    real = store.source_findings
+    monkeypatch.setattr(store, "source_findings",
+                        lambda **kw: asked.append((kw["limit"], kw["after"])) or real(**kw))
+    lines = "".join(module.export_csv(store, "sources", "all", None, None, None, "")).splitlines()
+    assert len(lines) - 1 == len(want) > 6
+    assert all(limit == 3 for limit, _ in asked) and asked[0][1] is None
+    assert len(asked) == len(want) // 3 + 1 and len({a for _, a in asked}) == len(asked)
+
+
+def test_the_export_reads_its_first_page_before_it_starts(store, monkeypatch):
+    """A query that fails fails the request, not a download already under way."""
+    from pii_app.api.findings import export_csv
+
+    def broken(**kw):
+        raise RuntimeError("database gone")
+
+    monkeypatch.setattr(store, "source_findings", broken)
+    with pytest.raises(RuntimeError):
+        export_csv(store, "sources", "all", None, None, None, "")
+
+
+# Review fix (gap T132): a page asked by `after` does not claim an offset it never counted
+def test_a_keyset_page_has_no_offset(store):
+    first = list_findings(store, "sources", status="all", limit=2)
+    assert first["offset"] == 0
+    later = list_findings(store, "sources", status="all", limit=2, after=first["next_after"])
+    assert later["offset"] is None
