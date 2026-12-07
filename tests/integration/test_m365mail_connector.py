@@ -320,3 +320,22 @@ def test_expired_mail_feeds_wait_for_a_full_run(mail_run, graph):
     assert (expired.status, expired.summary["error"]) == ("failed", "m365mail_changes_expired")
     assert store.change_checkpoint(store.ensure_source("hr-mail", "m365mail")) is None
     assert all(mail_held(store).values())
+
+
+# gap T117 S9c2: a feed's link is kept without its mailbox's address, whatever case Graph gives
+# it in and as a path segment or a key; a link that still names it is never kept.
+def test_a_feeds_link_is_kept_without_its_mailbox_in_any_form(graph):
+    from pii_app.connectors.base import SourceError
+
+    c = connector(graph)
+    base = f"http://127.0.0.1:{graph.port}/v1.0"
+    for given in (f"{base}/users/HR@Contoso.Example/mailFolders/delta?t=1",
+                  f"{base}/users/hr%40contoso.example/mailFolders/delta?t=1",
+                  f"{base}/users('HR%40contoso.example')/mailFolders/delta?t=1"):
+        kept = c._strip(given, "hr@contoso.example")
+        assert "contoso" not in kept.lower()
+        restored = c._restore(kept, "hr@contoso.example")
+        assert restored.lower().replace("%40", "@") == given.lower().replace("%40", "@")
+    with pytest.raises(SourceError) as error:  # named again in its query: never kept
+        c._strip(f"{base}/users/x/mailFolders/delta?u=HR%40contoso.example", "hr@contoso.example")
+    assert error.value.code == "m365mail_changes_failed"

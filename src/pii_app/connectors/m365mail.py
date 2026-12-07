@@ -23,6 +23,7 @@ message is one asset, read whole as MIME (Graph's /messages/{id}/$value) and sca
   of its links, never stored. A mailbox added to the job since is listed by the next full run.
 """
 
+import re
 import urllib.parse
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
@@ -109,15 +110,23 @@ class M365MailConnector(SharePointConnector):
         assert self.name_digest is not None
         return self.name_digest(f"mailbox\0{mailbox.lower()}")
 
-    @staticmethod
-    def _strip(link: str, mailbox: str) -> str:
-        """A feed's link as kept: the mailbox's address taken out (put back by _restore)."""
-        for form in (urllib.parse.quote(mailbox, safe=""), urllib.parse.quote(mailbox), mailbox):
-            link = link.replace(f"/users/{form}/", "/users/{mailbox}/")
+    def _strip(self, link: str, mailbox: str) -> str:
+        """A feed's link as kept: the mailbox's address taken out (put back by _restore), in any
+        case and as a path segment or a key (/users('...')/); a link that still names it is
+        never kept (gap T117 S9c2: no address in the checkpoint)."""
+        forms = {urllib.parse.quote(mailbox, safe=""), urllib.parse.quote(mailbox), mailbox}
+        for form in sorted(forms, key=len, reverse=True):
+            link = re.sub(rf"/users/{re.escape(form)}/", "/users/{mailbox}/", link, flags=re.I)
+            link = re.sub(rf"/users\('{re.escape(form)}'\)/", "/users('{mailbox}')/", link,
+                          flags=re.I)
+        if mailbox.lower() in urllib.parse.unquote(link).lower():
+            raise SourceError(f"{self.code}_changes_failed")
         return link
 
     def _restore(self, link: str, mailbox: str) -> str:
-        url = link.replace("/users/{mailbox}/", f"/users/{urllib.parse.quote(mailbox, safe='')}/")
+        quoted = urllib.parse.quote(mailbox, safe="")
+        url = link.replace("/users/{mailbox}/", f"/users/{quoted}/").replace(
+            "/users('{mailbox}')/", f"/users('{quoted}')/")
         self._same_host(url)
         return url
 
@@ -139,7 +148,8 @@ class M365MailConnector(SharePointConnector):
             except _Status as exc:
                 if exc.status == 410:  # the link is too old
                     raise SourceError(f"{self.code}_changes_expired") from None
-                if exc.status == 404 and "/mailFolders/" in next_url and "/messages/" in next_url:
+                lowered = next_url.lower()
+                if exc.status == 404 and "/mailfolders/" in lowered and "/messages/" in lowered:
                     yield ("folder_gone", None)
                     return
                 raise SourceError(self._source_code(exc, "m365mail_mailbox_missing")) from None
