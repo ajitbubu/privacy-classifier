@@ -336,6 +336,61 @@ def test_a_throttled_object_waits_in_the_ledger_and_is_read_after(store, share, 
     assert run.summary["new_findings"] > 0
 
 
+def test_an_object_whose_source_stays_away_fails_after_its_attempts(store, share, monkeypatch):
+    """gap T114: a read whose source went away is tried again a minute later, each try an
+    attempt; after max_attempts it fails, and the run ends instead of retrying for good."""
+    from pii_app.connectors.base import SourceError
+    from pii_app.connectors.fs import FsConnector
+
+    real = FsConnector.read
+
+    def read(self, ref):
+        if ref.filename == "people.csv":
+            raise SourceError("fs_unavailable")
+        return real(self, ref)
+
+    monkeypatch.setattr(FsConnector, "read", read)
+    queued = start(store, job("queued", share))
+    for _ in range(5):
+        drain(worker(store))
+        store.clock.now += 61_000
+    [row] = [r for r in task_rows(store, queued.run_id, "read") if r.error_code == "fs_unavailable"]
+    assert (row.status, row.attempts) == ("failed", 3)
+    run = latest(store, "queued")
+    assert run is not None and run.summary["failures"] == {"fs_unavailable": 1}
+
+
+def test_an_object_whose_read_fails_for_good_is_failed_never_gone(store, share, monkeypatch):
+    """gap T114: a read task that fails for good (its source away past its attempts, or its
+    worker lost past them) records its object under the run as run_job does: failed, listed,
+    its earlier findings kept; never asset_not_listed."""
+    from pii_app.connectors.base import SourceError
+    from pii_app.connectors.fs import FsConnector
+
+    start(store, job("queued", share))
+    drain(worker(store))
+    real = FsConnector.read
+
+    def read(self, ref):
+        if ref.filename == "people.csv":
+            raise SourceError("fs_unavailable")
+        return real(self, ref)
+
+    monkeypatch.setattr(FsConnector, "read", read)
+    with open(share / "people.csv", "a") as handle:
+        handle.write("\n")  # changed, so the next run reads it
+    start(store, job("queued", share))
+    for _ in range(5):
+        drain(worker(store))
+        store.clock.now += 61_000
+    source_id = store.source_id("queued")
+    people = [a for a in store.assets_for_source(source_id) if a.locator.endswith("people.csv")]
+    assert [a.coverage for a in people] == ["failed:fs_unavailable"]
+    assert people[0].id not in store.unlisted_asset_ids(source_id)
+    held = [f for f in store.findings_for_source(source_id) if f.asset_id == people[0].id]
+    assert held  # what the first run found there is kept
+
+
 def test_an_object_still_throttled_after_the_last_deferral_is_recorded_throttled(
         store, share, monkeypatch):
     monkeypatch.setattr(ledger, "MAX_DEFERRALS", 2)

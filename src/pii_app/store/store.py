@@ -1401,19 +1401,46 @@ class Store:
             conn.execute(tasks.update().where(tasks.c.id == claim.task_id).values(
                 status="done", finished_ms=self.clock(), claimed_by=None, outcome=outcome))
 
-    def fail_task(self, claim: TaskClaim, code: str, retry_after_ms: int | None = None) -> None:
+    def fail_task(self, claim: TaskClaim, code: str, retry_after_ms: int | None = None,
+                  max_attempts: int = 3) -> None:
         """A task that could not be done: ready again after retry_after_ms (a throttled source),
-        or failed with its code (counted against the run, never as nothing found)."""
+        or failed with its code (counted against the run, never as nothing found). A retry is an
+        attempt: once max_attempts claims have tried it, it fails, so a source that stays away
+        cannot hold a run open for good (gap T114)."""
         self.require_ledger()
         now = self.clock()
         with self.engine.begin() as conn:
             self._fence_task(conn, claim)
+            if retry_after_ms is not None and conn.execute(
+                    sa.select(tasks.c.attempts).where(tasks.c.id == claim.task_id)
+            ).scalar_one() >= max_attempts:
+                retry_after_ms = None
             values: dict[str, Any] = (
                 {"status": "ready", "not_before_ms": now + retry_after_ms, "claimed_by": None,
                  "heartbeat_ms": None, "error_code": code}
                 if retry_after_ms is not None else
                 {"status": "failed", "finished_ms": now, "claimed_by": None, "error_code": code})
             conn.execute(tasks.update().where(tasks.c.id == claim.task_id).values(**values))
+            if retry_after_ms is None:
+                self._hold_failed_object(conn, claim.task_id, code)
+
+    def _hold_failed_object(self, conn: sa.Connection, task_id: str, code: str) -> None:
+        """A read task that failed for good records its object under the run as failed:<code>,
+        as run_job records a failed read: listed by this run, its earlier findings kept (and
+        unverified), never taken to be gone (gap T114)."""
+        task = conn.execute(sa.select(tasks.c.run_id, tasks.c.kind, tasks.c.locator)
+                            .where(tasks.c.id == task_id)).one()
+        if task.kind != "read" or task.locator is None:
+            return
+        source_id = conn.execute(sa.select(runs.c.source_id)
+                                 .where(runs.c.id == task.run_id)).scalar_one()
+        values = {"coverage": f"failed:{code}", "last_seen_run_id": task.run_id,
+                  "removed_run_id": None}
+        if conn.execute(assets.update().where(assets.c.source_id == source_id)
+                        .where(assets.c.locator == task.locator).values(**values)).rowcount == 0:
+            conn.execute(assets.insert().values(
+                id=str(uuid.uuid4()), source_id=source_id, locator=task.locator,
+                tier="UNDETERMINED", asset_metadata={}, **values))
 
     def defer_task(self, claim: TaskClaim, code: str, until_ms: int) -> None:
         """gap T117: a task whose provider asked to be left alone: ready again at until_ms, holding
@@ -1512,6 +1539,8 @@ class Store:
                     status="dead" if dead else "ready", claimed_by=None, heartbeat_ms=None,
                     finished_ms=now if dead else None,
                     error_code="task_attempts_exhausted" if dead else "task_worker_lost"))
+                if dead:
+                    self._hold_failed_object(conn, row.id, "task_attempts_exhausted")
                 out["dead" if dead else "ready"] += 1
         return out
 

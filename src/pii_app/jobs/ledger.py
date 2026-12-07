@@ -480,4 +480,5 @@ class LedgerWorker:
         except _Deferral as deferral:
             self.store.defer_task(claim, "throttled", deferral.until_ms)
         except SourceError as exc:  # the source went away: this object later, or another worker
-            self.store.fail_task(claim, exc.code, retry_after_ms=60_000)
+            self.store.fail_task(claim, exc.code, retry_after_ms=60_000,
+                                 max_attempts=self.max_attempts)
