@@ -308,23 +308,28 @@ def _estimate(conn: sa.Connection, table: sa.Table) -> tuple[int | None, bool]:
 def _replica_lag(conn: sa.Connection) -> float | None:
     """gap T142 (infra R10): how many seconds the data a replica has applied is behind its primary,
     None when the connection is not a replica. PostgreSQL: none behind once everything received is
-    replayed (an idle primary sends nothing, so a caught-up standby is 0, not its idle time), else
-    the time since the last transaction replayed; MySQL and MariaDB: Seconds_Behind_Source
-    (_Master). Replication that is stopped or has replayed nothing yet is lagging without end."""
+    replayed while its WAL receiver is connected (an idle primary sends nothing, so a caught-up
+    standby is 0, not its idle time; a receiver that lost its primary has replayed all it got and
+    is behind all the same), else the time since the last transaction replayed; MySQL and
+    MariaDB: Seconds_Behind_Source (_Master), the most behind of its channels. Replication that is
+    stopped or has replayed nothing yet is lagging without end."""
     if conn.dialect.name == "postgresql":
+        # a reader without pg_read_all_stats sees the receiver's row with its status NULL
         row = conn.execute(sa.text(
-            "SELECT pg_is_in_recovery(), CASE WHEN pg_last_wal_receive_lsn() IS NOT DISTINCT FROM "
-            "pg_last_wal_replay_lsn() THEN 0 ELSE "
-            "EXTRACT(EPOCH FROM now() - pg_last_xact_replay_timestamp()) END")).first()
+            "SELECT pg_is_in_recovery(), CASE WHEN pg_last_wal_receive_lsn() IS NOT NULL "
+            "AND pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn() AND EXISTS ("
+            "SELECT 1 FROM pg_stat_wal_receiver WHERE status IS NULL OR status = 'streaming') "
+            "THEN 0 ELSE EXTRACT(EPOCH FROM now() - pg_last_xact_replay_timestamp()) END")).first()
         if row is None or not row[0]:
             return None
         return math.inf if row[1] is None else max(0.0, float(row[1]))
     if conn.dialect.name in MYSQL:
-        status = conn.execute(sa.text("SHOW REPLICA STATUS")).mappings().first()
-        if status is None:
+        channels = conn.execute(sa.text("SHOW REPLICA STATUS")).mappings().all()
+        if not channels:
             return None
-        value = status.get("Seconds_Behind_Source", status.get("Seconds_Behind_Master"))
-        return math.inf if value is None else float(value)
+        lags = [status.get("Seconds_Behind_Source", status.get("Seconds_Behind_Master"))
+                for status in channels]
+        return math.inf if any(value is None for value in lags) else max(float(v) for v in lags)
     raise SourceError("sql_replica_lag_unsupported")
 
 

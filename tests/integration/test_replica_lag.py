@@ -155,3 +155,71 @@ def test_a_real_standby_is_read_while_caught_up_and_refused_while_behind(env, db
             conn.execute(sa.text("DROP TABLE IF EXISTS replicated"))
         primary.dispose()
         standby.dispose()
+
+
+# gap T142: a standby whose WAL receiver lost its primary has replayed all it received, so the
+# two positions match; it is behind all the same, by the time since it last replayed.
+@pytest.mark.skipif(not (REPLICA and PRIMARY), reason="PII_TEST_POSTGRES_REPLICA_URL not set")
+def test_a_standby_that_lost_its_primary_is_behind():
+    primary, standby = sa.create_engine(PRIMARY), sa.create_engine(REPLICA)
+    with primary.begin() as conn:
+        conn.execute(sa.text("CREATE TABLE IF NOT EXISTS heartbeat (n INTEGER)"))
+        conn.execute(sa.text("INSERT INTO heartbeat VALUES (1)"))
+    with standby.connect() as conn:
+        conninfo = conn.execute(sa.text("SHOW primary_conninfo")).scalar()
+    try:
+        for _ in range(50):  # caught up: everything received is replayed
+            with standby.connect() as conn:
+                if conn.execute(sa.text("SELECT to_regclass('heartbeat')")).scalar() \
+                        and sql_mod._replica_lag(conn) == 0:
+                    break
+            time.sleep(0.2)
+        with standby.connect() as conn:
+            assert sql_mod._replica_lag(conn) == 0  # connected and idle: none behind
+        with standby.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            conn.execute(sa.text("ALTER SYSTEM SET primary_conninfo = ''"))
+            conn.execute(sa.text("SELECT pg_reload_conf()"))
+        for _ in range(50):  # the receiver stops
+            with standby.connect() as conn:
+                if not conn.execute(sa.text("SELECT count(*) FROM pg_stat_wal_receiver")).scalar():
+                    break
+            time.sleep(0.2)
+        time.sleep(1.5)
+        with standby.connect() as conn:
+            assert sql_mod._replica_lag(conn) > 1
+    finally:
+        with standby.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            quoted = conninfo.replace("'", "''")  # ALTER SYSTEM takes no bound parameter
+            conn.execute(sa.text(f"ALTER SYSTEM SET primary_conninfo = '{quoted}'"))
+            conn.execute(sa.text("SELECT pg_reload_conf()"))
+        with primary.begin() as conn:
+            conn.execute(sa.text("DROP TABLE IF EXISTS heartbeat"))
+        primary.dispose()
+        standby.dispose()
+
+
+# gap T142: MySQL and MariaDB with several replication channels: the most behind of them.
+def test_the_most_behind_channel_is_the_lag():
+    class Rows:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def mappings(self):
+            return self
+
+        def all(self):
+            return self.rows
+
+    class Conn:
+        def __init__(self, rows):
+            self.dialect = type("D", (), {"name": "mysql"})()
+            self.rows = rows
+
+        def execute(self, statement):
+            return Rows(self.rows)
+
+    assert sql_mod._replica_lag(Conn([])) is None
+    assert sql_mod._replica_lag(Conn([{"Seconds_Behind_Source": 3},
+                                      {"Seconds_Behind_Source": 40}])) == 40
+    assert sql_mod._replica_lag(Conn([{"Seconds_Behind_Master": 3},
+                                      {"Seconds_Behind_Master": None}])) == math.inf
