@@ -1413,7 +1413,8 @@ def _run_job(
                     log.info("run ended early", extra={"run_id": run_id, "status": status})
                     return _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, status, early)
             locator = mask_locator(ref.locator, keyring.fingerprint)
-            handled.add(locator)
+            if changes is not None:  # only a changes run asks (_gone); a full run's would grow
+                handled.add(locator)  # with every object it lists
             try:
                 outcome = _scan_asset(
                     store, lease, connector, pipeline, keyring, settings, ref, locator,
