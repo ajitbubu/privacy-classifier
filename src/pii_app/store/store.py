@@ -892,6 +892,11 @@ class ApprovalStale(StoreError):
         self.dimensions = dimensions
 
 
+# gap T114, T115: a finding's last_seen_run_id when only an attempt of a read in parts that was
+# begun again saw it (no run has this id; it is never current)
+RESTARTED_READ = "restarted-read"
+
+
 def _task_rows(run_id: str, items: list[dict[str, Any]], now: int) -> list[dict[str, Any]]:
     """New ready ledger tasks' rows (gap T114): each item's id, kind, object_key and optionally
     locator (masked) and ref_sealed."""
@@ -2063,6 +2068,8 @@ class Store:
                       looked_for: set[str] | None, carried: bool = False) -> dict[str, Any]:
         """record_asset's writes, in the caller's fenced transaction (gap T114: a task commit)."""
         now_run = lease.run_id
+        if stored is not None and not carried and asset.metadata.get("read_in_parts") == 1:
+            self._restart_read(conn, lease, asset.locator, looked_for)
         held_run = None
         if stored is not None and (looked_for is not None or carried):
             held_run = conn.execute(
@@ -2088,6 +2095,27 @@ class Store:
         for kind, payload in events or []:
             self._enqueue(conn, now_run, kind, payload)
         return {"asset_id": asset_id, "new_finding_ids": new_ids, "new_keys": new_keys}
+
+    @staticmethod
+    def _restart_read(conn: sa.Connection, lease: Lease, locator: str,
+                      looked_for: set[str] | None) -> None:
+        """The first part of a read in parts that this run began before (a ledger task claimed
+        again after its worker died; gap T114, T115): what the earlier attempt's parts found is
+        no longer this read's until one of its parts sees it again, so the last part retires
+        what none saw. Each such finding goes back to the run it was first seen in, or, first
+        seen in the attempt, to RESTARTED_READ: never this run, whatever the coverage says."""
+        prior = conn.execute(sa.select(assets.c.id).where(assets.c.source_id == lease.source_id)
+                             .where(assets.c.locator == locator)
+                             .where(assets.c.last_scanned_run_id == lease.run_id)).scalar()
+        if prior is None:
+            return
+        update = (findings.update().where(findings.c.asset_id == prior)
+                  .where(findings.c.last_seen_run_id == lease.run_id))
+        if looked_for is not None:  # web W113: the other types were carried, never read
+            update = update.where(findings.c.entity.in_(sorted(looked_for)))
+        conn.execute(update.values(last_seen_run_id=sa.case(
+            (findings.c.first_seen_run_id != lease.run_id, findings.c.first_seen_run_id),
+            else_=RESTARTED_READ)))
 
     def _upsert_asset(self, conn: sa.Connection, lease: Lease, asset: AssetRecord, scanned: bool) -> str:
         existing = conn.execute(
