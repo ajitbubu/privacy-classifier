@@ -252,7 +252,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     internet (no air gap); with job `changes: delta` (opt-in, changes_every_minutes; gap T117
     S9c) changes runs from Graph's drive delta between full runs: the checkpoint (delta link,
     folder ids with keyed name digests, never names; change_checkpoints, migration 0043) taken
-    by a full run, deletes marked removed at once (assets.removed_run_id), an expired link waits
+    by a full run, deletes marked removed at once (assets.removed_run_id), a changes run that ends
+    changes_partial keeps the checkpoint where it was, an expired link waits
     for the next full run (M365 mail too, gap T117 S9c2; Google Drive, S9c3); `privacy-scan run --changes` runs one
   - onedrive.py (gap T60): one user's OneDrive for Business, sharepoint.py's reading with the
     drive at /users/{user}/drive (Files.Read.All); error codes onedrive_*
@@ -390,14 +391,19 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   PII_STORE_URL). Lease generations fence writers; a stale writer gets LeaseLost.
   One object's findings go in statements of at most FINDINGS_BATCH rows, in its one transaction (gap T119).
   The Findings page's sources scope is filtered, counted (GROUP BY) and paged in SQL (gap T121), by
-  keyset: `after` a row's id, answered with `next_after` (gap T132; offset still accepted).
+  keyset: `after` a row's id, answered with `next_after` (gap T132; offset still accepted); its CSV
+  export streams a keyset page at a time.
   Each scheduled source's figures (objects read, values by type and tier, by week first found) are kept
   when a run of it ends or a reviewer's mark changes them, and read from there (store table
   source_summaries, migration 0044; gap T131): a run in progress shows in Active Scans, not the totals.
   A run's and a source's object and finding counts are 64-bit (migration 0045; gap T141).
   The task ledger (gap T114, PostgreSQL only, table tasks, migration 0039): claims with SKIP LOCKED,
   commits fenced on the claim's generation and the run's lease; raw object references sealed under
-  PII_LEDGER_KEY_FILE (jobs/tasks.py), never stored plain; a task told to wait by its provider is
+  PII_LEDGER_KEY_FILE (jobs/tasks.py), never stored plain, and dropped as the task ends; ready tasks
+  claimed through a partial index (migration 0046); a task's unexpected error is task_crashed, retried;
+  a worker reading with other settings, copybooks or key hands the task back (ledger_config_mismatch
+  only after MAX_DEFERRALS); a stale or paused holder is abandoned by the next start, its tasks
+  cancelled; a task told to wait by its provider is
   deferred (not_before, tasks.deferrals, migration 0041; gap T117); a Pause or Stop gives out no
   more tasks, then pauses the run (Resume goes on as the same run) or cancels the rest (gap T118);
   a ledger run's alerts are enqueued as it ends and sent by the worker that ended it (gap T122);
