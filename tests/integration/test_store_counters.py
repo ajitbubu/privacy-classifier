@@ -84,3 +84,35 @@ def test_a_store_holding_runs_and_findings_migrates_up_and_down(tmp_path):
         assert conn.exec_driver_sql("select count(*) from findings").scalar_one() == 1
         assert conn.exec_driver_sql("PRAGMA foreign_key_check").first() is None
     engine.dispose()
+
+
+# gap T131: two writers keep one source's figures at once (a run's end, a reviewer's mark). On
+# PostgreSQL a delete then an insert let both insert: the second failed on the source's key.
+def test_two_writers_keep_one_sources_figures_at_once(store):  # noqa: F811
+    import threading
+
+    if store.engine.dialect.name != "postgresql":
+        return  # SQLite takes one writer at a time (BEGIN IMMEDIATE)
+    source_id = store.ensure_source("estate", "fs")
+    first_kept, errors = threading.Event(), []
+
+    def second():
+        first_kept.wait(5)
+        try:
+            with store.engine.begin() as conn:
+                store._keep_summaries(conn, [source_id])
+        except Exception as exc:  # noqa: BLE001
+            errors.append(type(exc).__name__)
+
+    other = threading.Thread(target=second)
+    other.start()
+    with store.engine.begin() as conn:
+        store._keep_summaries(conn, [source_id])
+        first_kept.set()
+        other.join(0.5)  # the second waits on this transaction's row
+    other.join(5)
+    assert errors == []
+    with store.engine.connect() as conn:
+        assert conn.execute(sa.select(sa.func.count()).select_from(store_mod.source_summaries)
+                            .where(store_mod.source_summaries.c.source_id == source_id)
+                            ).scalar_one() == 1

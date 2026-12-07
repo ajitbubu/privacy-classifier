@@ -2381,9 +2381,19 @@ class Store:
             return {}
         counted = self._count_sources(conn, ids)
         now = self.clock()
-        conn.execute(source_summaries.delete().where(source_summaries.c.source_id.in_(ids)))
-        conn.execute(source_summaries.insert(), [
-            {"source_id": i, "computed_ms": now, **counted[i]} for i in ids])
+        # One upsert, not a delete then an insert: two writers keeping one source's figures at
+        # once (a run's end and a reviewer's mark) would both insert, and the second fail.
+        insert: Any
+        if self.engine.dialect.name == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert
+        else:
+            from sqlalchemy.dialects.sqlite import insert
+        statement = insert(source_summaries).values(
+            [{"source_id": i, "computed_ms": now, **counted[i]} for i in ids])
+        conn.execute(statement.on_conflict_do_update(
+            index_elements=[source_summaries.c.source_id],
+            set_={name: statement.excluded[name] for name in
+                  ("assets_scanned", "findings", "first_seen", "computed_ms")}))
         return counted
 
     def _keep_summaries_of_findings(self, conn: sa.Connection, finding_ids: list[Any]) -> None:
