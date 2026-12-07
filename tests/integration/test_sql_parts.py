@@ -7,6 +7,7 @@ values only."""
 
 import datetime
 import tracemalloc
+import warnings
 
 import pytest
 import sqlalchemy as sa
@@ -160,6 +161,38 @@ def test_the_key_is_the_primary_key_else_a_unique_key_with_no_nulls():
     assert [c.name for c in part_key(unique)] == ["code"]
     assert part_key(nullable) is None  # a NULL key is never after the last one read
     assert [c.name for c in part_key(indexed)] == ["x", "y"]
+
+
+def test_a_partial_or_expression_unique_index_is_no_key(db_url):  # noqa: F811
+    """gap T115: unique only WHERE ..., or unique on an expression, lets a column repeat: keyset
+    parts would skip rows sharing a value. Reflected from the database, as a scan sees it."""
+    engine = admin_engine(db_url)
+    if engine.dialect.name not in ("sqlite", "postgresql"):
+        engine.dispose()
+        pytest.skip("partial indexes reflected on SQLite and PostgreSQL")
+    with engine.begin() as conn:
+        for name in ("partial_u", "expr_u"):
+            conn.execute(sa.text(f"DROP TABLE IF EXISTS {name}"))
+        conn.execute(sa.text("CREATE TABLE partial_u (code VARCHAR(5) NOT NULL, "
+                             "active INTEGER NOT NULL)"))
+        conn.execute(sa.text("CREATE UNIQUE INDEX ix_partial_u ON partial_u (code) "
+                             "WHERE active = 1"))
+        conn.execute(sa.text("CREATE TABLE expr_u (code VARCHAR(5) NOT NULL, "
+                             "n VARCHAR(5) NOT NULL)"))
+        conn.execute(sa.text("CREATE UNIQUE INDEX ix_expr_u ON expr_u (lower(n), code)"))
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", sa.exc.SAWarning)  # SQLite skips expression indexes
+            meta = sa.MetaData()
+            partial = sa.Table("partial_u", meta, autoload_with=engine)
+            expression = sa.Table("expr_u", meta, autoload_with=engine)
+        assert part_key(partial) is None
+        assert part_key(expression) is None
+    finally:
+        with engine.begin() as conn:
+            for name in ("partial_u", "expr_u"):
+                conn.execute(sa.text(f"DROP TABLE IF EXISTS {name}"))
+        engine.dispose()
 
 
 def test_a_part_with_its_header_never_passes_the_cell_cap():

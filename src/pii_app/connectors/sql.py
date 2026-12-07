@@ -715,11 +715,16 @@ class SqlConnector:
 
 def part_key(table: sa.Table) -> list[Any] | None:
     """gap T115: the columns a table is read in key ranges by: its primary key, else a unique
-    key whose columns are all NOT NULL (a NULL is never greater than the last key read)."""
+    key whose columns are all NOT NULL (a NULL is never greater than the last key read). A
+    partial unique index (unique only WHERE ...) or one on expressions is no such key: its
+    columns may repeat, and rows sharing a key across a part's end would be skipped."""
     if table.primary_key.columns:
         return list(table.primary_key.columns)
     unique = [list(c.columns) for c in table.constraints if isinstance(c, sa.UniqueConstraint)]
-    unique += [list(i.columns) for i in table.indexes if i.unique]
+    unique += [list(i.columns) for i in table.indexes
+               if i.unique and len(i.expressions) == len(i.columns)
+               and not any(name.endswith("_where") and value is not None
+                           for name, value in i.dialect_kwargs.items())]
     usable = [cols for cols in unique if cols and all(not c.nullable for c in cols)]
     return min(usable, key=lambda cols: (len(cols), [c.name for c in cols])) if usable else None
 
