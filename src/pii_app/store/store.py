@@ -1432,7 +1432,7 @@ class Store:
                             .where(tasks.c.id == task_id)).one()
         if task.kind != "read" or task.locator is None:
             return
-        source_id = conn.execute(sa.select(runs.c.source_id)
+        source_id: str = conn.execute(sa.select(runs.c.source_id)
                                  .where(runs.c.id == task.run_id)).scalar_one()
         values = {"coverage": f"failed:{code}", "last_seen_run_id": task.run_id,
                   "removed_run_id": None}
@@ -1499,14 +1499,15 @@ class Store:
         return window + 60_000 - now
 
     def keep_waiting_runs(self, older_than_ms: int) -> int:
-        """gap T127: the lease of a running ledger run with a task waiting on its provider (ready,
-        its time still to come) renewed, so a run whose every task waits holds its source as a run
-        being read does. Only a live worker's loop calls it: a run whose workers all stopped goes
-        stale as before. A lease beaten within older_than_ms is left alone. Returns how many."""
+        """gap T127: the lease of a running ledger run with a task ready (waiting on its provider,
+        or due and queued behind workers busy with other runs) renewed, so a run whose tasks all
+        wait holds its source as a run being read does. Only a live worker's loop calls it: a run
+        whose workers all stopped goes stale as before. A lease beaten within older_than_ms is
+        left alone. Returns how many."""
         self.require_ledger()
         now = self.clock()
         waiting = (sa.exists().where(tasks.c.run_id == runs.c.id)
-                   .where(tasks.c.status == "ready").where(tasks.c.not_before_ms > now))
+                   .where(tasks.c.status == "ready"))
         kept = 0
         with self.engine.begin() as conn:
             rows = conn.execute(
@@ -1724,9 +1725,9 @@ class Store:
                 finished.append(row.id)
         return finished
 
-    def ledger_progress(self, run_id: str) -> None:
+    def ledger_progress(self, run_id: str) -> bool:
         """A ledger run's progress for the Scans page: objects listed (once its discovery is
-        done) and objects ended. Only while it runs."""
+        done) and objects ended. Only while it runs: False when it no longer does."""
         self.require_ledger()
         with self.engine.begin() as conn:
             found = {(str(r.kind), str(r.status)): int(r.n) for r in conn.execute(
@@ -1736,9 +1737,9 @@ class Store:
             ended = sum(n for (kind, status), n in found.items()
                         if kind == "read" and status in ("done", "failed", "dead"))
             discovered = found.get(("discover", "done"), 0) > 0
-            conn.execute(runs.update().where(runs.c.id == run_id)
-                         .where(runs.c.status == "running")
-                         .values(assets_total=listed if discovered else None, assets_done=ended))
+            return bool(conn.execute(
+                runs.update().where(runs.c.id == run_id).where(runs.c.status == "running")
+                .values(assets_total=listed if discovered else None, assets_done=ended)).rowcount)
 
     def run_job_state(self, run_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
         """The job and versions a run started with (a ledger worker reads it as they say)."""

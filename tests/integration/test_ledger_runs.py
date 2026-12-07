@@ -452,16 +452,52 @@ def test_a_waiting_run_with_no_worker_left_still_goes_stale(store, share, monkey
     assert status == "abandoned"
 
 
-def test_keep_waiting_runs_renews_only_a_waiting_run_and_only_an_old_beat(
+def test_a_worker_counts_progress_now_and_then_and_lets_go_of_ended_runs(store, share,
+                                                                         monkeypatch):
+    """gap T114: a run's progress (a count over its tasks) is written at most every
+    PROGRESS_SECONDS, not after every task; a run another worker ended is let go."""
+    now = {"t": 1000.0}
+    monkeypatch.setattr(ledger.time, "monotonic", lambda: now["t"])
+    calls = []
+    real = store.ledger_progress
+    monkeypatch.setattr(store, "ledger_progress", lambda run_id: calls.append(run_id) or real(run_id))
+    queued = start(store, job("queued", share))
+    w = worker(store)
+    w.step()  # the discovery (its pass writes progress, starting the interval)
+    calls.clear()
+    for _ in range(3):
+        w.step()  # three reads within the interval: none writes progress
+    assert calls == []
+    other = worker(store, "w2")
+    drain(other)  # another worker reads the rest and ends the run
+    now["t"] += ledger.PROGRESS_SECONDS
+    w.step()
+    assert queued.run_id not in w._contexts
+
+
+def test_keep_waiting_runs_renews_a_run_with_a_ready_task_and_only_an_old_beat(
         store, share, monkeypatch):
     throttling(monkeypatch, {"on": True})
     start(store, job("queued", share))
     drain(worker(store))  # one object deferred
-    start(store, job("due", share))  # its discovery is due now: nothing of it waits
-    assert store.keep_waiting_runs(60_000) == 0  # beaten by the deferral just now
+    start(store, job("due", share))  # its discovery due now, queued behind busy workers
+    assert store.keep_waiting_runs(60_000) == 0  # both beaten just now
     store.clock.now += 61_000
-    assert store.keep_waiting_runs(60_000) == 1
+    assert store.keep_waiting_runs(60_000) == 2  # the waiting run and the queued one
     assert store.keep_waiting_runs(60_000) == 0
+
+
+def test_a_run_queued_behind_busy_workers_keeps_its_source(store, share):
+    """gap T127: a run whose tasks are due but unclaimed (every worker busy elsewhere) is kept
+    by live workers' loops, never taken stale while it waits its turn."""
+    queued = start(store, job("queued", share))
+    busy = worker(store)
+    for _ in range(3):  # live workers loop, claiming nothing of it (busy with other runs)
+        store.clock.now += CONFIG.stale_after_seconds * 500
+        busy.store.keep_waiting_runs(int(CONFIG.heartbeat_seconds * 1000))
+    assert start(store, job("queued", share)).status == "skipped_locked"
+    drain(busy)
+    assert latest(store, "queued").id == queued.run_id
 
 # gap T117 S9b (the scale plan's S9b, infra R13): a rotating OAuth credential is the run's. Its
 # workers share one access token, refreshed one at a time under the store's lock from the newest

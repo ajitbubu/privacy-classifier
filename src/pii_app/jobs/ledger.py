@@ -321,10 +321,13 @@ class LedgerWorker:
         claims = self.store.claim_tasks(self.name, limit=1)
         for claim in claims:
             self._do(claim)
-        if time.monotonic() - self._progress_at >= PROGRESS_SECONDS or claims:
+        # Progress at most every PROGRESS_SECONDS, not after every task (each is a count over
+        # the run's tasks); a run no longer running (ended by another worker) is let go here.
+        if time.monotonic() - self._progress_at >= PROGRESS_SECONDS:
             self._progress_at = time.monotonic()
             for run_id in list(self._contexts):
-                self.store.ledger_progress(run_id)
+                if not self.store.ledger_progress(run_id):
+                    self._close(run_id)
         return bool(claims or finished or any(swept.values()))
 
     def serve(self, stop: threading.Event, idle_seconds: float = 2.0,
