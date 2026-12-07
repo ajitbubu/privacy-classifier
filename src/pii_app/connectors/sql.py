@@ -460,7 +460,8 @@ class SqlConnector:
                                        f"-c statement_timeout={int(STATEMENT_TIMEOUT_MS)}")
         try:
             engine = sa.create_engine(parsed, poolclass=sa.pool.NullPool,
-                                      connect_args=connect_args)
+                                      connect_args=connect_args,
+                                      hide_parameters=True)  # a key's values never in an error
         except (ImportError, sa.exc.NoSuchModuleError):
             raise SourceError("sql_driver_missing") from None
         dialect = engine.dialect.name
@@ -736,9 +737,12 @@ def part_key(table: sa.Table) -> list[Any] | None:
 
 def after(key: list[Any], last: tuple[Any, ...]) -> Any:
     """Rows whose key comes after `last`, written out as OR terms (a > x OR (a = x AND b > y))
-    rather than a row comparison, which SQL Server and Oracle do not take."""
-    return sa.or_(*[sa.and_(*[key[j] == last[j] for j in range(i)], key[i] > last[i])
-                    for i in range(len(key))])
+    rather than a row comparison, which SQL Server and Oracle do not take. A key of several
+    columns adds the redundant a >= x, so the database reads a range of the key's index
+    rather than the whole of it (gap T115)."""
+    terms = sa.or_(*[sa.and_(*[key[j] == last[j] for j in range(i)], key[i] > last[i])
+                     for i in range(len(key))])
+    return terms if len(key) == 1 else sa.and_(key[0] >= last[0], terms)
 
 
 @dataclass

@@ -1009,7 +1009,8 @@ def create_store_engine(url: str, busy_timeout_ms: int = 10_000) -> sa.Engine:
         raise StoreError("store_url_invalid") from None
     if backend not in ("sqlite", "postgresql"):
         raise StoreError("store_engine_unsupported")
-    engine = sa.create_engine(url, pool_pre_ping=True)
+    # paths and masked locators never in an error's text (stderr, logs)
+    engine = sa.create_engine(url, pool_pre_ping=True, hide_parameters=True)
     if backend == "sqlite":
         _configure_sqlite(engine, busy_timeout_ms)
     return engine

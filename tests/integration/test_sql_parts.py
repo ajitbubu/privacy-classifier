@@ -296,3 +296,33 @@ def test_a_table_read_in_parts_counts_its_rows_for_a_column_retention_rule(env, 
     assert kyc.asset_metadata["read_in_parts"] > 1
     assert kyc.asset_metadata["rows_read"] == 40
     assert kyc.asset_metadata["retention_rows"] == {"kyc-1y": {"rows_over": 10, "rows_dated": 40}}
+
+
+# gap T115: a key of several columns is paged with a >= on its first column too, so the database
+# reads a range of the key's index; the rows after the last key are the same.
+def test_a_composite_keys_next_part_starts_at_a_range_of_its_first_column():
+    meta = sa.MetaData()
+    t = sa.Table("t", meta, sa.Column("a", sa.Integer), sa.Column("b", sa.Integer))
+    one = str(sql_mod.after([t.c.a], (5,)).compile(compile_kwargs={"literal_binds": True}))
+    both = str(sql_mod.after([t.c.a, t.c.b], (5, 7)).compile(
+        compile_kwargs={"literal_binds": True}))
+    assert one == "t.a > 5"
+    assert both.startswith("t.a >= 5 AND (t.a > 5 OR t.a = 5 AND t.b > 7)")
+    engine = sa.create_engine("sqlite://")
+    meta.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(t.insert(), [{"a": a, "b": b} for a in range(4, 8) for b in range(6, 9)])
+        rows = conn.execute(sa.select(t).where(sql_mod.after([t.c.a, t.c.b], (5, 7)))
+                            .order_by(t.c.a, t.c.b)).all()
+    assert rows[0] == (5, 8) and len(rows) == 1 + 3 + 3
+
+
+# A failing statement's error never carries its values: a source table's key, a stored path.
+def test_database_errors_carry_no_values(tmp_path):
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    with pytest.raises(sa.exc.IntegrityError) as error, store.engine.begin() as conn:
+        conn.execute(store_mod.sources.insert().values(id="s", name=None, kind="marker-value"))
+    assert "marker-value" not in str(error.value)
+    store.close()

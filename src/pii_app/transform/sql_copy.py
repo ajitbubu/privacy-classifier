@@ -116,7 +116,8 @@ def _target_engine(secret: str) -> sa.Engine:
     if url.get_backend_name() == "postgresql":
         connect_args["options"] = f"-c statement_timeout={int(STATEMENT_TIMEOUT_MS)}"
     try:
-        engine = sa.create_engine(url, poolclass=sa.pool.NullPool, connect_args=connect_args)
+        engine = sa.create_engine(url, poolclass=sa.pool.NullPool, connect_args=connect_args,
+                                  hide_parameters=True)  # copied values never in an error
         with engine.connect() as conn:
             conn.execute(sa.text("SELECT 1"))
     except (ImportError, sa.exc.NoSuchModuleError):
