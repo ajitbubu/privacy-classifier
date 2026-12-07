@@ -100,3 +100,41 @@ def test_findings_cap_cuts_the_oldest_scans_first(env, monkeypatch):  # noqa: F8
     monkeypatch.setattr(findings, "MAX_ROWS", 100)
     page = list_findings(store, "uploads", status="all", limit=10)
     assert not page["truncated"] and page["total"] == 5
+
+
+# Review fix (web W135): the cap is a LIMIT in the database, the scans taken in the order given
+def test_the_findings_cap_is_asked_of_the_database(env):  # noqa: F811
+    store, storage = env
+    older = scanned(store, storage, [PHONE_AND_EMAIL, EMAIL_TEXT])
+    newer = scanned(store, storage, [PHONE_AND_EMAIL])
+    statements: list[str] = []
+
+    def seen(_conn, _cursor, statement, *_):
+        statements.append(statement)
+
+    sa.event.listen(store.engine, "before_cursor_execute", seen)
+    try:
+        got = store.upload_occurrences_of({older: None, newer: None}, limit=3)
+    finally:
+        sa.event.remove(store.engine, "before_cursor_execute", seen)
+    assert any("LIMIT" in s.upper() for s in statements)
+    assert list(got) == [older] and len(got[older]) == 3
+    both = store.upload_occurrences_of({newer: None, older: None}, limit=3)
+    whole = store.upload_occurrences_of({newer: None, older: None})
+    assert both == {newer: whole[newer], older: whole[older][:1]}
+
+
+# Review fix (web W135): live scans are read a batch at a time, never all values at once
+def test_results_of_reads_live_scans_a_batch_at_a_time(env, monkeypatch):  # noqa: F811
+    from pii_app.transform import results as module
+
+    store, storage = env
+    ids = [scanned(store, storage, [PHONE_AND_EMAIL]) for _ in range(5)]
+    whole = results_of(store, store.list_scans())
+    monkeypatch.setattr(module, "RESULTS_BATCH", 2)
+    asked: list[int] = []
+    real = store.outcome_values_of
+    monkeypatch.setattr(store, "outcome_values_of",
+                        lambda approvals: asked.append(len(approvals)) or real(approvals))
+    assert results_of(store, store.list_scans()) == whole and set(whole) == set(ids)
+    assert asked == [2, 2, 1]

@@ -2849,8 +2849,13 @@ class Store:
                     .outerjoin(approval_items, self._approved_item(approved))
                     .where(scan_files.c.scan_id.in_(chunk))
                     .where(occurrences.c.run_id == scan_files.c.run_id)
-                    .order_by(scan_files.c.ordinal, occurrences.c.locus,
-                              occurrences.c.locus_start)).all()
+                    # review fix (web W135): in the order given, so the cap is a SQL LIMIT
+                    # and the database never sends rows past it
+                    .order_by(sa.case({s: i for i, s in enumerate(chunk)},
+                                      value=scan_files.c.scan_id),
+                              scan_files.c.ordinal, occurrences.c.locus,
+                              occurrences.c.locus_start)
+                    .limit(left)).all()
                 by_scan: dict[str, list[dict[str, Any]]] = {}
                 for r in rows:
                     row = dict(r._mapping)

@@ -179,17 +179,24 @@ def results(store: Store, scan_id: str) -> dict[str, Any]:
 
 
 # web W135: the Overview counts every listed scan; a few queries in all, not several per scan
+RESULTS_BATCH = 25
+
+
 def results_of(store: Store, scans: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """results() for each of these scans (rows from store.list_scans), by scan id."""
+    """results() for each of these scans (rows from store.list_scans), by scan id. Live scans
+    are read RESULTS_BATCH at a time (review fix, web W135): a few queries a batch, and never
+    every scan's outcome values in memory at once."""
     out = {s["id"]: snap for s in scans if (snap := _snapshot(s)) is not None}
     live = [s for s in scans if s["id"] not in out]
-    ids = [s["id"] for s in live]
-    runs = store.current_runs(ids)
-    approvals = {i: (runs[i]["approval_id"] if i in runs else None) for i in ids}
-    files = store.list_scan_files_of(ids)
-    groups = store.outcome_counts_of(approvals)
-    values = store.outcome_values_of(approvals)
-    for s in live:
-        out[s["id"]] = _summary(s, files.get(s["id"], []), runs.get(s["id"]),
-                                groups.get(s["id"], []), values.get(s["id"], []))
+    for start in range(0, len(live), RESULTS_BATCH):
+        batch = live[start:start + RESULTS_BATCH]
+        ids = [s["id"] for s in batch]
+        runs = store.current_runs(ids)
+        approvals = {i: (runs[i]["approval_id"] if i in runs else None) for i in ids}
+        files = store.list_scan_files_of(ids)
+        groups = store.outcome_counts_of(approvals)
+        values = store.outcome_values_of(approvals)
+        for s in batch:
+            out[s["id"]] = _summary(s, files.get(s["id"], []), runs.get(s["id"]),
+                                    groups.get(s["id"], []), values.get(s["id"], []))
     return out
