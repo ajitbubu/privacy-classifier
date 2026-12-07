@@ -23,7 +23,11 @@ One asset per table (or view). Three modes:
                      column table's random rows come from TABLESAMPLE SYSTEM, a row
                      table's from a RAND() filter. Without the right to read M_TABLES
                      a table is counted, as one with no estimate is.
-  full               every row (still split into documents of MAX_CHARS).
+  full               every row (still split into documents of MAX_CHARS). A table whose
+                     rows would pass MAX_CELLS is read in parts (gap T115): key ranges
+                     of at most MAX_CELLS cells, each in its own short transaction
+                     (TableParts), when it has a primary key or a unique key on NOT
+                     NULL columns; without one it is refused, sql_table_too_large.
   metadata_only      column names only, no values read. Name matches are kept
                      in the asset's metadata as name-based candidates with tier
                      NAME_BASED_CANDIDATE; they are never findings, so reports
@@ -73,23 +77,31 @@ Safety:
 
 import fnmatch
 import hashlib
+import math
 import os
 import re
 import ssl
 import tempfile
 import threading
+import time
 import warnings
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
 from typing import Any
 
 import sqlalchemy as sa
 
 from ..extract.core import MAX_CELLS, _batched, table_segments
 from ..schema import Document, ScanError
-from .base import AssetReadError, AssetRef, SourceError, read_secret
+from .base import AssetReadError, AssetRef, Part, Parts, SourceError, read_secret
 
 STATEMENT_TIMEOUT_MS = 60_000
 EXACT_COUNT_LIMIT = 1_000_000  # above this estimate, no count(*), no sort
+# gap T142 (infra R10): a read waits this long, asking again every REPLICA_POLL_SECONDS, for a
+# replica lagging past the job's max_replica_lag_seconds, then the table fails (read next run).
+REPLICA_WAIT_SECONDS = 60
+REPLICA_POLL_SECONDS = 5
+_sleep = time.sleep
 MYSQL = ("mysql", "mariadb")  # SQLAlchemy's dialect names for MySQL and MariaDB (gap T57)
 ORACLE_OPTIONS = ("protocol", "ssl_server_dn_match")  # read here, never passed on (gap T61)
 MSSQL_OPTIONS = ("encrypt", "tls_ca")  # read here, never passed on (gap T62)
@@ -100,6 +112,9 @@ _TDS_LOCK = threading.Lock()
 _TDS_SECTIONS: dict[str, str] = {}
 _TDS_DIR: list[str] = []
 SAMPLE_OVERDRAW = 3  # TABLESAMPLE picks pages, not rows: ask for more than needed
+# gap T115: cells a part of a table read in parts holds; a tenth of the one-read cap, so a
+# worker's memory stays near 100 MB a part rather than the cap's
+PART_CELLS = 100_000
 
 # Column-name rules for metadata_only mode, matched against the name's
 # lower-case words (split on anything that is not a letter or digit).
@@ -290,6 +305,53 @@ def _estimate(conn: sa.Connection, table: sa.Table) -> tuple[int | None, bool]:
     return int(row[0]), True
 
 
+def _replica_lag(conn: sa.Connection) -> float | None:
+    """gap T142 (infra R10): how many seconds the data a replica has applied is behind its primary,
+    None when the connection is not a replica. PostgreSQL: none behind once everything received is
+    replayed while its WAL receiver is connected (an idle primary sends nothing, so a caught-up
+    standby is 0, not its idle time; a receiver that lost its primary has replayed all it got and
+    is behind all the same), else the time since the last transaction replayed; MySQL and
+    MariaDB: Seconds_Behind_Source (_Master), the most behind of its channels. Replication that is
+    stopped or has replayed nothing yet is lagging without end."""
+    if conn.dialect.name == "postgresql":
+        # a reader without pg_read_all_stats sees the receiver's row with its status NULL
+        row = conn.execute(sa.text(
+            "SELECT pg_is_in_recovery(), CASE WHEN pg_last_wal_receive_lsn() IS NOT NULL "
+            "AND pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn() AND EXISTS ("
+            "SELECT 1 FROM pg_stat_wal_receiver WHERE status IS NULL OR status = 'streaming') "
+            "THEN 0 ELSE EXTRACT(EPOCH FROM now() - pg_last_xact_replay_timestamp()) END")).first()
+        if row is None or not row[0]:
+            return None
+        return math.inf if row[1] is None else max(0.0, float(row[1]))
+    if conn.dialect.name in MYSQL:
+        channels = conn.execute(sa.text("SHOW REPLICA STATUS")).mappings().all()
+        if not channels:
+            return None
+        lags = [status.get("Seconds_Behind_Source", status.get("Seconds_Behind_Master"))
+                for status in channels]
+        return math.inf if any(value is None for value in lags) else max(float(v) for v in lags)
+    raise SourceError("sql_replica_lag_unsupported")
+
+
+def _data_bytes(conn: sa.Connection, table: sa.Table) -> int | None:
+    """gap T139: the bytes a table's rows take by its catalogue, indexes left out: PostgreSQL's
+    pg_table_size (TOAST included), MySQL's and MariaDB's data_length. None for a view, a
+    partitioned parent and every other database (their figures need rights a reader rarely has)."""
+    if conn.dialect.name in MYSQL:
+        query = sa.text("SELECT data_length FROM information_schema.tables "
+                        "WHERE table_schema = COALESCE(:schema, DATABASE()) "
+                        "AND table_name = :name AND table_type = 'BASE TABLE'")
+        value = conn.execute(query, {"schema": table.schema, "name": table.name}).scalar()
+        return None if value is None else int(value)
+    if conn.dialect.name != "postgresql":
+        return None
+    name = conn.dialect.identifier_preparer.format_table(table)  # looked up, never executed
+    query = sa.text("SELECT pg_table_size(c.oid) FROM pg_class c "
+                    "WHERE c.oid = to_regclass(:name) AND c.relkind IN ('r', 'm')")
+    value = conn.execute(query, {"name": name}).scalar()
+    return None if value is None else int(value)
+
+
 def _hana_estimate(conn: sa.Connection, table: sa.Table) -> tuple[int | None, bool]:
     """gap T104: the record count HANA keeps for a table (summed over its partitions), and
     whether it is a column table, the only kind TABLESAMPLE reads. None for a view, or when
@@ -357,8 +419,10 @@ class SqlConnector:
     def __init__(self, url_secret: str, *, schemas: list[str] | None = None,
                  include: list[str] | None = None, exclude: list[str] | None = None,
                  mode: str = "sampled", sample_rows: int = 1000,
-                 mask: Callable[[str], str] = lambda name: name):
+                 mask: Callable[[str], str] = lambda name: name,
+                 max_replica_lag_seconds: int | None = None):
         self.url_secret = url_secret
+        self.max_replica_lag_seconds = max_replica_lag_seconds  # gap T142
         self.schemas = schemas
         self.include = include or ["*"]
         self.exclude = exclude or []
@@ -396,7 +460,8 @@ class SqlConnector:
                                        f"-c statement_timeout={int(STATEMENT_TIMEOUT_MS)}")
         try:
             engine = sa.create_engine(parsed, poolclass=sa.pool.NullPool,
-                                      connect_args=connect_args)
+                                      connect_args=connect_args,
+                                      hide_parameters=True)  # a key's values never in an error
         except (ImportError, sa.exc.NoSuchModuleError):
             raise SourceError("sql_driver_missing") from None
         dialect = engine.dialect.name
@@ -502,20 +567,55 @@ class SqlConnector:
                 raise AssetReadError("sql_table_unreadable") from None
         return self._tables[ref.locator]
 
+    def replica_ready(self) -> None:
+        """gap T142 (infra R10): with max_replica_lag_seconds set, wait until the replica is within
+        it, asking every REPLICA_POLL_SECONDS for up to REPLICA_WAIT_SECONDS, then fail the table
+        (sql_replica_lagging; the next run reads it). A connection that is not a replica, or whose
+        lag cannot be read, stops the source: the job asked to read a replica, never the primary."""
+        if self.max_replica_lag_seconds is None:
+            return
+        waited = 0
+        while True:
+            try:
+                with self.engine().connect() as conn:
+                    lag = _replica_lag(conn)
+            except sa.exc.SQLAlchemyError:
+                raise SourceError("sql_replica_status_unreadable") from None
+            if lag is None:
+                raise SourceError("sql_not_a_replica")
+            if lag <= self.max_replica_lag_seconds:
+                return
+            if waited >= REPLICA_WAIT_SECONDS:
+                raise AssetReadError("sql_replica_lagging")
+            _sleep(REPLICA_POLL_SECONDS)
+            waited += REPLICA_POLL_SECONDS
+
     def probe(self, ref: AssetRef) -> None:
         """Read one row (for `sources test`)."""
         table = self._table(ref)
+        self.replica_ready()
         try:
             with self.engine().connect() as conn:
                 conn.execute(sa.select(*table.columns).limit(1)).all()
         except sa.exc.SQLAlchemyError:
             raise AssetReadError("sql_read_failed") from None
 
+    def catalogue(self, ref: AssetRef) -> dict[str, int | None]:
+        """gap T139 (`sources estate`): one table's figures from the catalogue, no row read: the
+        row estimate a sampled scan uses and the bytes its rows take; None where it has none."""
+        table = self._table(ref)
+        try:
+            with self.engine().connect() as conn:
+                return {"rows": _estimate(conn, table)[0], "bytes": _data_bytes(conn, table)}
+        except sa.exc.SQLAlchemyError:
+            raise AssetReadError("sql_catalog_unreadable") from None
+
     def read(self, ref: AssetRef) -> bytes:
         raise AssetReadError("sql_tables_are_read_as_rows")
 
-    def scan(self, ref: AssetRef) -> tuple[list[Document], str, dict[str, Any]]:
-        """(documents, coverage, extra metadata) for one table."""
+    def scan(self, ref: AssetRef) -> tuple["list[Document] | TableParts", str, dict[str, Any]]:
+        """(documents, coverage, extra metadata) for one table; for a table read in parts
+        (gap T115), its TableParts instead of the documents."""
         table = self._table(ref)
         binary = [c for c in table.columns if isinstance(c.type, (sa.types._Binary, sa.PickleType))]
         textual = [c for c in table.columns if c not in binary]
@@ -533,6 +633,7 @@ class SqlConnector:
         whole = "partial:binary_columns_skipped" if binary else "full"
         if not textual:
             return [], whole, {**extra, "rows_total": None}
+        self.replica_ready()  # gap T142
         try:
             with self.engine().connect() as conn:
                 estimate, pages = _estimate(conn, table) if self.mode == "sampled" else (None, False)
@@ -544,8 +645,12 @@ class SqlConnector:
                     total = conn.execute(sa.select(sa.func.count()).select_from(table)).scalar_one()
                 to_read = total if self.mode == "full" else min(total, self.sample_rows)
                 if to_read * len(textual) > MAX_CELLS:
-                    # Refuse before reading: the rows would be held in memory.
-                    raise ScanError("sql_table_too_large")
+                    key = part_key(table) if self.mode == "full" else None
+                    if key is None:
+                        # Refuse before reading: the rows would be held in memory.
+                        raise ScanError("sql_table_too_large")
+                    # gap T115: read in key ranges, each part committed on its own (jobs.py)
+                    return TableParts(self, table, textual, key, total, whole, extra), whole, {}
                 rows = self._rows(conn, table, textual, total, estimated, pages)
         except sa.exc.SQLAlchemyError:
             raise AssetReadError("sql_read_failed") from None
@@ -590,8 +695,9 @@ class SqlConnector:
         return sa.select(*sampled).order_by(_random(dialect)).limit(self.sample_rows)
 
     def _rows(self, conn: sa.Connection, table: sa.Table, textual: list[Any], total: int,
-              estimated: bool = False, pages: bool = False) -> list[tuple[Any, ...]]:
-        if self.mode == "full" or (not estimated and total <= self.sample_rows):
+              estimated: bool = False, pages: bool = False,
+              mode: str | None = None) -> list[tuple[Any, ...]]:
+        if (mode or self.mode) == "full" or (not estimated and total <= self.sample_rows):
             return [tuple(r) for r in conn.execute(sa.select(*textual))]
         pk = list(table.primary_key.columns)
         dialect = conn.dialect.name
@@ -611,3 +717,122 @@ class SqlConnector:
                 break
             picked.setdefault(tuple(row[width:]), tuple(row[:width]))
         return list(picked.values())
+
+
+def part_key(table: sa.Table) -> list[Any] | None:
+    """gap T115: the columns a table is read in key ranges by: its primary key, else a unique
+    key whose columns are all NOT NULL (a NULL is never greater than the last key read). A
+    partial unique index (unique only WHERE ...) or one on expressions is no such key: its
+    columns may repeat, and rows sharing a key across a part's end would be skipped."""
+    if table.primary_key.columns:
+        return list(table.primary_key.columns)
+    unique = [list(c.columns) for c in table.constraints if isinstance(c, sa.UniqueConstraint)]
+    unique += [list(i.columns) for i in table.indexes
+               if i.unique and len(i.expressions) == len(i.columns)
+               and not any(name.endswith("_where") and value is not None
+                           for name, value in i.dialect_kwargs.items())]
+    usable = [cols for cols in unique if cols and all(not c.nullable for c in cols)]
+    return min(usable, key=lambda cols: (len(cols), [c.name for c in cols])) if usable else None
+
+
+def after(key: list[Any], last: tuple[Any, ...]) -> Any:
+    """Rows whose key comes after `last`, written out as OR terms (a > x OR (a = x AND b > y))
+    rather than a row comparison, which SQL Server and Oracle do not take. A key of several
+    columns adds the redundant a >= x, so the database reads a range of the key's index
+    rather than the whole of it (gap T115)."""
+    terms = sa.or_(*[sa.and_(*[key[j] == last[j] for j in range(i)], key[i] > last[i])
+                     for i in range(len(key))])
+    return terms if len(key) == 1 else sa.and_(key[0] >= last[0], terms)
+
+
+@dataclass
+class TableParts(Parts):
+    """gap T115: a table too large for one read, read in key ranges. sample() is the sampled
+    mode's read, for the column labels; iterating gives the parts in key order, each at most
+    MAX_CELLS cells read in its own short transaction, so rows that change between parts may be
+    missed or read twice (no snapshot; the user's choice). The last part is the first that
+    returns fewer rows than a part holds (possibly none)."""
+    connector: "SqlConnector"
+    table: sa.Table
+    textual: list[Any]
+    key: list[Any]
+    total: int
+    whole: str
+    extra: dict[str, Any]
+    raw: set[str] = field(default_factory=set)  # columns found holding bytes, left out from then on
+    counted = ("rows_read", "null_cells")
+
+    @property
+    def size(self) -> int:
+        """Rows a part holds: with its header row, at most PART_CELLS cells and never more than
+        MAX_CELLS (table_segments)."""
+        return max(1, min(PART_CELLS, MAX_CELLS) // len(self.textual) - 1)
+
+    @property
+    def expected(self) -> int:
+        return max(1, -(-self.total // self.size))
+
+    def coverage(self) -> str:
+        """The table's coverage once every part is read."""
+        return "partial:binary_columns_skipped" if self.raw else self.whole
+
+    def metadata(self) -> dict[str, Any]:
+        """scan()'s extra metadata for the whole table, with the columns found holding bytes."""
+        if not self.raw:
+            return dict(self.extra)
+        mask = self.connector.mask
+        return {**self.extra, "binary_columns_skipped": sorted(
+            {*self.extra["binary_columns_skipped"], *(mask(name) for name in self.raw)})}
+
+    def sample(self) -> tuple[list[Document], dict[str, Any]]:
+        try:
+            with self.connector.engine().connect() as conn:
+                estimate, pages = _estimate(conn, self.table)
+                estimated = estimate is not None and estimate > EXACT_COUNT_LIMIT
+                rows = self.connector._rows(conn, self.table, self.textual,
+                                            estimate if estimate is not None and estimated
+                                            else self.total, estimated, pages, mode="sampled")
+        except sa.exc.SQLAlchemyError:
+            raise AssetReadError("sql_read_failed") from None
+        columns, rows = self._text_only(rows)
+        documents, _, extra = rows_result(columns, rows, self.total, False, self.whole, {},
+                                          mask=self.connector.mask, retention_rules=[], now_ms=0)
+        return documents, extra
+
+    def __iter__(self) -> Iterator[Part]:
+        width, last, number = len(self.textual), None, 0
+        while True:
+            number += 1
+            query = sa.select(*self.textual, *self.key).order_by(*self.key).limit(self.size)
+            if last is not None:
+                query = query.where(after(self.key, last))
+            self.connector.replica_ready()  # gap T142: before every part
+            try:
+                with self.connector.engine().connect() as conn:  # one short transaction a part
+                    rows = [tuple(r) for r in conn.execute(query)]
+            except sa.exc.SQLAlchemyError:
+                raise AssetReadError("sql_read_failed") from None
+            if rows:
+                last = rows[-1][width:]
+            columns, values = self._text_only([row[:width] for row in rows])
+            documents, _, extra = rows_result(
+                columns, values, self.total, False, self.whole, {}, mask=self.connector.mask,
+                retention_rules=self.connector.retention_rules, now_ms=self.connector.now_ms)
+            extra.pop("column_profile", None)
+            yield Part(number, documents, extra, len(rows) < self.size)
+            if len(rows) < self.size:
+                return
+
+    def _text_only(self, rows: list[tuple[Any, ...]]
+                   ) -> tuple[list[tuple[str, str]], list[tuple[Any, ...]]]:
+        """As scan() does (gap T57): a column found holding bytes is left out, here from the part
+        it is found in onwards, and the table is then not wholly read."""
+        names = [c.name for c in self.textual]
+        found = {names[i] for row in rows for i, value in enumerate(row)
+                 if isinstance(value, (bytes, bytearray, memoryview))} - self.raw
+        self.connector.stats["binary_columns_skipped"] += len(found)
+        self.raw |= found
+        keep = [i for i, name in enumerate(names) if name not in self.raw]
+        columns = [(self.textual[i].name, type(self.textual[i].type).__name__.upper())
+                   for i in keep]
+        return columns, [tuple(row[i] for i in keep) for row in rows]

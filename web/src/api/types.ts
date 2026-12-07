@@ -442,12 +442,17 @@ export interface FindingsPage {
   type_counts?: { entity: string; name: string; category: OverviewCategory; count: number }[];
   sources: { id: string; name: string }[];
   packs: { id: string; label: string }[];
-  total: number; offset: number; limit: number; rows: FindingRow[]; truncated: boolean;
+  /** offset is null on a page asked by `after` (gap T132): its place is not counted. */
+  total: number; offset: number | null; limit: number; rows: FindingRow[]; truncated: boolean;
+  /** gap T132: the row to ask after for the next page; null on a last page. */
+  next_after?: string | null;
 }
 
 export interface FindingQuery {
   scope: FindingScope; status: FindingTab; category?: string; pack?: string; source?: string;
   q?: string; offset?: number;
+  /** gap T132: a row's id: the page of rows after it (keyset). */
+  after?: string;
 }
 
 export interface FindingDetail extends FindingRow {

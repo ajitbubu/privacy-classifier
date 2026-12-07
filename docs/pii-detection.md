@@ -70,6 +70,12 @@ Every span is checked to lie inside its segment, or the scan fails with
 `invalid_detector_span`. A span inside a column header is reported once, from the header row,
 not again on every data row.
 
+A scheduled source's file past one read's 10 MiB, of a type read in pieces (TXT, MD, LOG, JSONL,
+CSV, XLSX, PDF, a ZIP's members; up to 2 GiB), is extracted in documents of at most 300,000
+characters and detected and committed about a million characters at a time; a remote file is
+first spooled to disk sealed under a key held only in memory (gap T116). Detection on each
+document is unchanged; other types past 10 MiB still fail with `file_size_limit`.
+
 For database tables, `scan_document_split` adds a column step (gap T46). All rows are detected
 first. Each column is then labelled from what was settled, and the review band is resolved with
 that label as a prior (`resolution/columns.py`).
@@ -254,7 +260,9 @@ settled in this order:
 
 1. context words near the span (applied in the detector, above);
 2. repetition: the same value of the same entity already accepted elsewhere in the document;
-3. the column prior: in a table, a column the column classifier labelled with this entity;
+3. the column prior: in a table, a column the column classifier labelled with this entity (a
+   table too large for one read is read in parts, and its labels come from a sample of it,
+   the sampled mode's rows, applied to every part; gap T115);
 4. the verifier model, when configured: 0.70 or more accepts, 0.30 or less drops;
 5. the external adjudicator, when one is plugged in (none ships);
 6. the policy: a **RESTRICTED** entity is accepted, anything else **stays for review**.

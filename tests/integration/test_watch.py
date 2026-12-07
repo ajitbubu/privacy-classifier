@@ -136,7 +136,8 @@ def test_an_unchanged_or_deleted_file_named_by_an_event_costs_nothing(watched):
 def test_a_failed_file_makes_the_changes_run_partial(watched):
     watched["run_one"](watched["job"])
     watched["now"][0] += MINUTE
-    (watched["root"] / "a.txt").write_bytes(b"x" * (10 * 1024 * 1024 + 1))  # over the size limit
+    # past one read's limit and no text: read in parts (gap T116), it fails no_text_extracted
+    (watched["root"] / "a.txt").write_bytes(b" \n" * (5 * 1024 * 1024 + 1))
     outcome = changes(watched, ["a.txt"])
     assert (outcome.status, outcome.exit_code) == ("changes_partial", EXIT_PARTIAL)
     assert ("a.txt", "unverified") in statuses(watched)
@@ -344,3 +345,50 @@ def test_a_watch_that_fails_to_start_leaves_the_others_running(capsys):
     assert json.loads(report.err) == {"job": "broken", "watch": "not_started",
                                       "error_type": "OSError"}
     assert "/data/private" not in report.err and report.out == ""
+
+
+# gap T129: a changes run waits while a live run holds the source (a ledger run being read, or
+# another process's run): the watcher keeps its paths, read once the source is free, never lost to
+# a skipped_locked run.
+def test_changes_wait_while_another_run_holds_the_source(watched):
+    watcher, outcomes = FakeWatcher(), []
+    scheduler = Scheduler([watched["job"]], watched["store"], watched["run_one"],
+                          on_outcome=lambda job, out: outcomes.append(out.status),
+                          watchers={"share": watcher}, run_changes=watched["run_changes"],
+                          stale_after_ms=2 * MINUTE)
+    scheduler.run_pending()
+    source_id = watched["store"].ensure_source("share", "fs")
+    _held, lease = watched["store"].start_run(source_id, {}, {}, stale_after_ms=10**9)
+    watcher.ready = {"a.txt"}
+    watched["now"][0] += MINUTE
+    assert scheduler.run_changed() == 0 and watcher.ready == {"a.txt"}  # kept, not taken
+    watched["store"].finish_run(lease, "completed", {})
+    assert scheduler.run_changed() == 1 and watcher.ready == set()
+    assert outcomes == ["completed", "changes"]  # no skipped_locked run in between
+
+
+def test_a_stale_holder_does_not_hold_changes_back(watched):
+    watcher = FakeWatcher()
+    scheduler = Scheduler([watched["job"]], watched["store"], watched["run_one"],
+                          watchers={"share": watcher}, run_changes=watched["run_changes"],
+                          stale_after_ms=2 * MINUTE)
+    scheduler.run_pending()
+    source_id = watched["store"].ensure_source("share", "fs")
+    watched["store"].start_run(source_id, {}, {}, stale_after_ms=10**9)  # then it died
+    watcher.ready = {"a.txt"}
+    watched["now"][0] += 2 * MINUTE + 1
+    assert scheduler.run_changed() == 1  # its changes run takes the stale lease, as before
+
+
+def test_a_change_feed_run_waits_while_another_run_holds_the_source(watched, monkeypatch):
+    deltas = []
+    scheduler = Scheduler([watched["job"]], watched["store"], watched["run_one"],
+                          run_delta=lambda job: deltas.append(job.name),
+                          stale_after_ms=2 * MINUTE)
+    monkeypatch.setattr(scheduler, "delta_due_ms", lambda job: 0)  # due now
+    source_id = watched["store"].ensure_source("share", "fs")
+    _held, lease = watched["store"].start_run(source_id, {}, {}, stale_after_ms=10**9)
+    assert scheduler.run_delta_due() == 0 and deltas == []
+    watched["store"].finish_run(lease, "completed", {})
+    scheduler.run_delta_due()
+    assert deltas == ["share"]

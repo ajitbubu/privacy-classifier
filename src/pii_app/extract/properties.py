@@ -11,6 +11,7 @@ import io
 import re
 import zipfile
 from datetime import UTC, datetime, timedelta, timezone
+from typing import IO
 
 CORE_PART = "docProps/core.xml"
 MAX_CORE_BYTES = 64 * 1024  # core.xml is a few hundred bytes; a bigger one is not read
@@ -48,19 +49,19 @@ def iso_date_ms(value: str) -> int | None:
     return int(moment.timestamp() * 1000)
 
 
-def _pdf_created(data: bytes) -> int | None:
+def _pdf_created(data: IO[bytes]) -> int | None:
     from pypdf import PdfReader
 
-    reader = PdfReader(io.BytesIO(data))
+    reader = PdfReader(data)
     info = reader.trailer.get("/Info")
     value = info.get_object().get("/CreationDate") if info is not None else None
     return pdf_date_ms(str(value)) if value is not None else None
 
 
-def _ooxml_created(data: bytes) -> int | None:
+def _ooxml_created(data: IO[bytes]) -> int | None:
     from defusedxml import ElementTree
 
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+    with zipfile.ZipFile(data) as archive:
         try:
             entry = archive.getinfo(CORE_PART)
         except KeyError:
@@ -75,12 +76,20 @@ def _ooxml_created(data: bytes) -> int | None:
 READERS = {".pdf": _pdf_created, ".docx": _ooxml_created, ".xlsx": _ooxml_created}
 
 
-def created_ms(data: bytes, filename: str) -> int | None:
-    """The creation date the file records, as epoch ms, or None."""
+def created_ms(data: bytes | IO[bytes], filename: str) -> int | None:
+    """The creation date the file records, as epoch ms, or None. data: the file's bytes, or
+    (gap T137) a seekable file, as a file read in parts has it (a local file, the encrypted
+    spool); it is left at its start for the extractor."""
     reader = READERS.get("." + filename.rsplit(".", 1)[-1].lower() if "." in filename else "")
     if reader is None:
         return None
+    handle = io.BytesIO(data) if isinstance(data, bytes) else data
     try:
-        return reader(data)
+        return reader(handle)
     except Exception:  # untrusted metadata: unreadable is "no clock", the scan decides the rest
         return None
+    finally:
+        if handle is not data:
+            handle.close()
+        else:
+            handle.seek(0)

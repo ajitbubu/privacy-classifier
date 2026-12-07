@@ -80,6 +80,7 @@ class Org:
             _file("0683", "0693", "Holiday video", "mp4", b"\x00" * 10),
         ]
         self.downloads: list[str] = []
+        self.short_body = False  # gap T135: a download that breaks off before its length
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -141,9 +142,13 @@ class Org:
                     data = held[match.group(1)]["data"]
                     self.send_response(200)
                     self.send_header("Content-Type", "application/octet-stream")
-                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("Content-Length",
+                                     str(len(data) + (100 if outer.short_body else 0)))
                     self.end_headers()
-                    return self.wfile.write(data)
+                    self.wfile.write(data)
+                    if outer.short_body:
+                        self.close_connection = True
+                    return None
                 return self._json(404, [{"errorCode": "NOT_FOUND"}])
 
             def log_message(self, *args):
@@ -506,3 +511,75 @@ def test_a_run_reads_files_once_until_a_new_version(org, tmp_path):
         assert org.downloads[-1] == "0684" + "0" * 14
     finally:
         store.close()
+
+
+# gap T135 (infra T5): a File past one read's limit, of a type the streaming extractor takes, is
+# read in parts through the encrypted spool; other types are still refused without a download;
+# a download that breaks off is refused, never a shorter file.
+def big_csv(rows=300):
+    return ("name,email\n" + "".join(f"Person {n},person{n}@example.com\n"
+                                     for n in range(rows))).encode()
+
+
+def test_a_large_file_is_read_in_parts_in_a_run(org, tmp_path, monkeypatch):
+    import tempfile
+
+    from pii_app.extract import core
+    from pii_app.jobs import files
+
+    for module in (core, salesforce):
+        monkeypatch.setattr(module, "MAX_BYTES", 4_000)
+    monkeypatch.setattr(core, "MAX_CHARS", 1_000)
+    monkeypatch.setattr(files, "PART_CHARS", 3_000)
+    spools = tmp_path / "spools"
+    spools.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(spools))
+    org.files += [_file("0685", "0695", "contacts", "csv", big_csv()),
+                  _file("0686", "0696", "contacts", "docx", b"PK" + b"\x00" * 5_000)]
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    store_url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(store_url)
+    store = Store(store_url)
+    job = Job.model_validate({"version": 1, "name": "crm", "source": {
+        "kind": "salesforce", **source(org), "include": ["Nothing"], "files": True,
+        "file_include": ["contacts.*"]}})
+    try:
+        outcome = run_job(job, store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                          settings=Settings(provider="none", ocr=False),
+                          config=RunnerConfig(60, 120, 300))
+        assert outcome.status == "partial" and outcome.summary["failures"] == {"file_size_limit": 1}
+        source_id = store.ensure_source("crm", "salesforce")
+        assets = {a.locator.rsplit("/", 1)[-1]: a for a in store.assets_for_source(source_id)}
+        big = assets["contacts.csv"]
+        assert big.coverage == "full" and big.asset_metadata["read_streamed"]
+        assert big.asset_metadata["read_in_parts"] > 3
+        emails = [f for f in store.findings_for_source(source_id)
+                  if f.asset_id == big.id and f.entity == "EMAIL"]
+        assert len(emails) == 300  # every row's, none lost at a part's edge
+        assert assets["contacts.docx"].coverage == "failed:file_size_limit"
+        assert org.downloads == ["0685" + "0" * 14]  # the docx was never downloaded
+        assert list(spools.iterdir()) == []
+    finally:
+        store.close()
+
+
+def test_a_file_download_that_breaks_off_is_refused(org):
+    c = connector(org, include=["Lead"], files=True)
+    claim = list(c.list_assets())[1]
+    org.short_body = True
+    with pytest.raises(SourceError):
+        c.read(claim)  # never the shorter file
+    with pytest.raises(SourceError):
+        b"".join(c.stream(claim))
+
+
+def test_an_ended_session_is_replaced_before_a_files_body_starts(org):
+    c = connector(org, include=["Lead"], files=True)
+    claim = list(c.list_assets())[1]
+    issued = org.tokens_issued
+    org.reject_next_get = True
+    assert b"".join(c.stream(claim)) == b"Claimant: claim.person@example.com\n"
+    assert org.tokens_issued == issued + 1
+    with pytest.raises(AssetReadError, match="sql_tables_are_read_as_rows"):
+        b"".join(c.stream(list(c.list_assets())[0]))  # an object is read as rows

@@ -576,3 +576,34 @@ def test_only_a_run_that_listed_assets_makes_an_asset_unlisted(store, clock):
     _, lease = start(store, source)
     store.finish_run(lease, "failed", {}, error_code="source_unreachable")
     assert store.unlisted_asset_ids(source) == gone  # a.csv is not gone
+
+
+def test_a_read_in_parts_begun_again_in_its_run_retires_what_only_the_first_attempt_saw(store):
+    """gap T114, T115: a ledger task claimed again after its worker died reads its table from the
+    first part, in the same run. What only the first attempt's parts found is not detected once
+    the read is whole; what the second attempt sees again is current."""
+    from pii_app.jobs.diff import finding_status
+
+    source_id = store.ensure_source("db", "sql")
+    old_run, old = start(store, source_id)
+    store.record_asset(old, asset("t"), [finding("before"), finding("kept")])
+    store.finish_run(old, "completed", {})
+    run_id, lease = start(store, source_id)
+
+    def part(number, last, found):
+        record = AssetRecord(locator="t", asset_digest="sz:1", scan_config_hash="c",
+                             coverage="full" if last else f"reading:{number}/2",
+                             tier="CONFIDENTIAL", metadata={"read_in_parts": number})
+        store.record_asset(lease, record, found)
+
+    part(1, False, [finding("before"), finding("attempt-only")])  # the worker died after this
+    part(1, False, [finding("kept")])  # the task claimed again: from its first part
+    part(2, True, [])
+    [held] = store.assets_for_source(source_id)
+    with store.engine.connect() as conn:
+        rows = conn.execute(sa.select(store_mod.findings)
+                            .where(store_mod.findings.c.asset_id == held.id)).all()
+    status = {r.value_digest: finding_status(r, held, set()) for r in rows}
+    assert status == {"before": "not_detected", "attempt-only": "not_detected", "kept": "current"}
+    assert {r.value_digest: r.last_seen_run_id for r in rows if r.value_digest != "kept"} == {
+        "before": old_run, "attempt-only": store_mod.RESTARTED_READ}

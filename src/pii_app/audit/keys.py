@@ -127,6 +127,24 @@ def load_source_key(path: str | None) -> SourceKey | None:
     return SourceKey(_secret_key(path, "source"))
 
 
+class LedgerKey(bytes):
+    """The task ledger's key (gap T114): raw object paths kept for workers. Never printed."""
+
+    def __repr__(self) -> str:
+        return "LedgerKey(<hidden>)"
+
+    __str__ = __repr__
+
+
+def load_ledger_key(path: str | None) -> LedgerKey | None:
+    """gap T114: the key in PII_LEDGER_KEY_FILE (same rules as the pseudonym key). Not the
+    storage key, the fingerprint key ring, the pseudonym, vault or source key. None when no
+    file is configured: ledger mode is then refused."""
+    if not path:
+        return None
+    return LedgerKey(_secret_key(path, "ledger"))
+
+
 def _read_json(path: str | None, missing_code: str) -> object:
     if not path:
         raise KeyConfigError(missing_code)
@@ -153,6 +171,12 @@ class KeyRing:
     def _digest(self, key_id: str, entity: str, normalized: str) -> str:
         message = "\x00".join((NORMALIZATION_VERSION, entity, normalized)).encode("utf-8")
         return hmac.new(self._keys[key_id], message, hashlib.sha256).hexdigest()
+
+    def mac(self, purpose: str, text: str) -> str:
+        """gap T117 S9c: a keyed digest of text for one purpose under the active key (a folder's
+        name in a change checkpoint), never the text."""
+        message = "\x00".join(("mac:v1", purpose, text)).encode("utf-8")
+        return hmac.new(self._keys[self.active], message, hashlib.sha256).hexdigest()
 
     def fingerprint(self, entity: str, value: str) -> Fingerprint:
         """Fingerprint a raw detected value under the active key and every

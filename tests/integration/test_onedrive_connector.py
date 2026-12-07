@@ -103,3 +103,29 @@ def test_a_rotated_refresh_token_is_written_back(graph, tmp_path):  # noqa: F811
     assert list(OneDriveConnector(**source(graph, refresh_token_secret=str(token)),
                                   sleep=lambda s: None).list_assets())
     assert token.read_text() == "rt-ok"
+
+
+# gap T117 S9c: a OneDrive reads changes from its drive's delta feed as SharePoint does
+def test_a_onedrive_changes_run_marks_a_deleted_file_gone(graph, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("pii_app.connectors.sharepoint.time.sleep", lambda s: None)
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    job = Job.model_validate({"version": 1, "name": "alex-onedrive", "changes": "delta",
+                              "changes_every_minutes": 60,
+                              "source": {"kind": "onedrive", **source(graph)}})
+    kwargs = dict(store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                  settings=SETTINGS, config=CONFIG)
+    run_job(job, **kwargs)
+    graph.delta = {"t0": {"value": [{"id": "f2", "deleted": {}}], "next": "t1"}}
+    changes = run_job(job, **kwargs, delta=True)
+    assert changes.status == "changes" and changes.summary["changes"] == {"read": 0, "removed": 1}
+    source_id = store.ensure_source("alex-onedrive", "onedrive")
+    gone = store.unlisted_asset_ids(source_id)
+    with store.engine.connect() as conn:
+        rows = conn.execute(store_mod.assets.select().where(
+            store_mod.assets.c.source_id == source_id)).all()
+    assert {r.locator for r in rows if r.id in gone} == {"notes.txt"}
+    store.close()

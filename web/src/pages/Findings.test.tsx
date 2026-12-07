@@ -47,10 +47,68 @@ describe("Findings", () => {
     expect(within(table).getAllByText("XXXXX.XXXXXX@XXXXXXX.XXX")).toHaveLength(3);
     expect(screen.getByRole("tab", { name: /Needs Action 3/ })).toBeTruthy();
     expect(screen.getByRole("tab", { name: /Redacted 5/ })).toBeTruthy();
-    expect(String(fetchMock.mock.calls[0][0])).toBe("/api/v1/findings?scope=uploads&status=needs_action&offset=0");
+    expect(String(fetchMock.mock.calls[0][0])).toBe("/api/v1/findings?scope=uploads&status=needs_action");
     const totals = screen.getByRole("region", { name: "Totals" });
     expect(totals.textContent).toContain("8");  // 2 + 1 + 5 items
     expect(totals.textContent).toContain("Awaiting Review");
+  });
+
+  // gap T132 (infra T10): pages by row: Next asks for the rows after the page's last row
+  it("pages by the last row seen, and back", async () => {
+    const fetchMock = mockFetch({
+      "GET /v1/findings": (init: RequestInit) => init && page({ total: 120, next_after: "o3" }),
+    });
+    renderPage();
+    const user = userEvent.setup();
+    await screen.findByRole("table");
+    expect(screen.getByRole("button", { name: "Previous page" })).toHaveProperty("disabled", true);
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await waitFor(() => expect(String(fetchMock.mock.lastCall![0])).toContain("after=o3"));
+    expect(String(fetchMock.mock.lastCall![0])).not.toContain("offset");
+    await waitFor(() => expect(document.querySelector(".fd-pages")!.textContent).toContain("51–53"));
+    expect(screen.getByRole("button", { name: "Page 2" }).getAttribute("aria-current")).toBe("page");
+    await user.click(screen.getByRole("button", { name: "Previous page" }));
+    await waitFor(() => expect(String(fetchMock.mock.lastCall![0])).not.toContain("after="));
+  });
+
+  it("starts again at the first page when the row it paged after is gone", async () => {
+    let calls = 0;
+    const fetchMock = mockFetch({
+      "GET /v1/findings": (init: RequestInit) => {
+        calls += 1;
+        if (calls === 2) return new Response(JSON.stringify({ detail: "after_not_found" }), { status: 400 });
+        return init && page({ total: 120, next_after: "o3" });
+      },
+    });
+    renderPage();
+    await screen.findByRole("table");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Next page" }));
+    await waitFor(() => expect(calls).toBeGreaterThanOrEqual(3));
+    expect(String(fetchMock.mock.lastCall![0])).not.toContain("after=");
+    // review fix (gap T132): the restart is said, not silent
+    expect((await screen.findByText(/list starts again at the first page/)).getAttribute("role")).toBe("status");
+  });
+
+  // review fix (gap T132): Next follows next_after, and a later page emptied meanwhile offers the way back
+  it("goes on while the server names a next row, and an emptied page leads back", async () => {
+    let calls = 0;
+    const fetchMock = mockFetch({
+      "GET /v1/findings": (init: RequestInit) => {
+        calls += 1;
+        // the total says one page, but the server still names a row after it
+        return init && (calls === 1 ? page({ total: 3, limit: 3, next_after: "o3" })
+                                    : page({ total: 3, offset: null, rows: [], next_after: null }));
+      },
+    });
+    renderPage();
+    const user = userEvent.setup();
+    await screen.findByRole("table");
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await waitFor(() => expect(String(fetchMock.mock.lastCall![0])).toContain("after=o3"));
+    expect(await screen.findByText("No more findings")).toBeTruthy();
+    expect(screen.queryByText("No findings match these filters")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Previous Page" }));
+    await waitFor(() => expect(String(fetchMock.mock.lastCall![0])).not.toContain("after="));
   });
 
   it("switches to connected sources, a separate scope counted in values", async () => {

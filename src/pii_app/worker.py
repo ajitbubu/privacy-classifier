@@ -439,10 +439,19 @@ def _reason(code: str) -> dict[str, Any]:
     return {"code": code, "locus": None, "detail": None}
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+    parser = argparse.ArgumentParser(prog="python -m pii_app.worker")
+    # gap T114: uploads (the default) is this worker as it was; all runs every stage of the task
+    # ledger in one process (PostgreSQL, PII_LEDGER_KEY_FILE): `privacy-scan run --ledger` runs
+    parser.add_argument("--role", choices=("uploads", "all"), default="uploads")
+    args = parser.parse_args(argv if argv is not None else [])  # main(): the default role
     settings = load_settings()
     store = Store(os.getenv("PII_STORE_URL", ""))
+    if args.role == "all":
+        return _ledger_worker(store, settings)
     storage = EncryptedStorage(settings.data_dir or "", load_key(settings.storage_key_file)) \
         if settings.data_dir else None
     if storage is None:
@@ -473,5 +482,34 @@ def main() -> int:
     return 0
 
 
+def _ledger_worker(store: Store, settings: Settings) -> int:
+    """gap T114: one ledger worker until stopped (SIGTERM or Ctrl-C ends it between tasks)."""
+    import signal
+    import socket
+
+    from .audit.keys import load_ledger_key
+    from .jobs.jobs import RunnerConfig
+    from .jobs.ledger import LedgerWorker
+
+    key = load_ledger_key(settings.ledger_key_file)
+    if key is None:
+        print("PII_LEDGER_KEY_FILE is required for --role all", file=sys.stderr)
+        return 2
+    pipeline = Pipeline(
+        model_detector=build_model_detector(settings), model_revision=settings.model_revision,
+        extra_detectors=build_extra_detectors(settings), verifier=build_verifier(settings),
+        adjudicator=build_adjudicator(settings), ocr_engine=build_ocr_engine(settings))
+    worker = LedgerWorker(store, pipeline, load_keyring(os.getenv("PII_HMAC_KEYRING")), settings,
+                          key, name=f"{socket.gethostname()}:{os.getpid()}",
+                          config=RunnerConfig.from_env())
+    stop = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=stop.set).start())
+    try:
+        worker.serve(stop)
+    except KeyboardInterrupt:
+        stop.set()
+    return 0
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

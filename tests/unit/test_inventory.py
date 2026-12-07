@@ -118,7 +118,9 @@ def test_finding_status_reads_the_shared_tuple():
     asset = SimpleNamespace(id="a", coverage="partial:binary_columns_skipped", last_scanned_run_id="r")
     row = SimpleNamespace(last_seen_run_id="r")
     assert finding_status(row, asset, set()) == "current"
-    assert store_mod.COMPLETE_COVERAGES == ("full", "partial:binary_columns_skipped")
+    # gap T144: a log with every whole line read, the line still being written left for later
+    assert store_mod.COMPLETE_COVERAGES == ("full", "partial:binary_columns_skipped",
+                                            "partial:log_line_incomplete")
 
 
 # --- the inventory module (web W62) ------------------------------------------------------

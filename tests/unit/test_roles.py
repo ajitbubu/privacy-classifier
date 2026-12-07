@@ -139,6 +139,7 @@ def test_every_write_a_reviewer_cannot_make_is_one_of_these():
         ("POST", "/v1/saved-sources/{name}/scan"), ("DELETE", "/v1/saved-sources/{name}"),
         ("PUT", "/v1/saved-sources/{name}/schedule"), ("POST", "/v1/sources/{name}/scan"),  # web W23
         ("PUT", "/v1/saved-sources/{name}/scan-schedule"),  # web W93
+        ("PUT", "/v1/saved-sources/{name}/data-class"),  # gap T112
         ("GET", "/v1/saved-sources/{name}/events"),
         # web W43c: signing in to a source in the browser
         ("POST", "/v1/oauth/sign-ins"), ("POST", "/v1/oauth/sign-ins/{state}/finish"),

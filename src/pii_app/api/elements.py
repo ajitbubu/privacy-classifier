@@ -41,7 +41,7 @@ from .overview import category_of
 
 # A connector kind -> the policy file's source_type; other kinds match only rules without one.
 POLICY_SOURCE_TYPES = {"fs": "file", "sql": "sql", "db2i": "sql", "s3": "s3", "sftp": "sftp",
-                       "sharepoint": "sharepoint"}
+                       "sharepoint": "sharepoint", "logs": "file"}
 _ACCEPTED = {BY_CONTEXT, BY_COLUMN}
 
 

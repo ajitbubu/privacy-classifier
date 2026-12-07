@@ -134,7 +134,8 @@ class Vault:
         self._clock = clock
         self._calls: dict[str, deque[float]] = {}
         try:
-            self.engine = sa.create_engine(url, poolclass=sa.pool.NullPool)
+            self.engine = sa.create_engine(url, poolclass=sa.pool.NullPool,
+                                           hide_parameters=True)  # never a value in an error
             if self.engine.dialect.name == "sqlite":
                 _serialized_sqlite(self.engine, busy_timeout_ms)
             metadata.create_all(self.engine)

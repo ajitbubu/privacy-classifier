@@ -27,8 +27,8 @@ from ..policy.catalog import (
     pack_entities,
 )
 from ..policy.policy import FRAMEWORKS, classify
-from ..store.store import Store, StoreError
-from ..transform.results import results
+from ..store.store import Store
+from ..transform.results import results_of
 
 WEEK_MS = 7 * 24 * 3600 * 1000
 IN_FLIGHT = ("queued", "running", "pausing", "stopping", "paused")
@@ -93,6 +93,7 @@ def overview(store: Store, now_ms: int, weeks: int,
     truncated = len(scans) > MAX_SCANS
     scans = scans[:MAX_SCANS]
     progress = store.scan_progress([s["id"] for s in scans])
+    views = results_of(store, [s for s in scans if s["state"] != "draft"])  # web W135
     for scan in scans:
         counts = progress.get(scan["id"], {})
         if scan["state"] in IN_FLIGHT:  # web W98: the scan page's percent
@@ -105,10 +106,7 @@ def overview(store: Store, now_ms: int, weeks: int,
             continue
         if scan["finished_ms"]:
             last_scan_ms = max(last_scan_ms or 0, scan["finished_ms"])
-        try:
-            view = results(store, scan["id"])
-        except StoreError:  # deleted between the list and this read
-            continue
+        view = views[scan["id"]]
         totals["files"] += view["coverage"]["scanned"] + view["coverage"]["partial"]
         for f in view["files"]:
             upload_shapes[shape_of_file(f.get("extension") or f["name"])] += 1

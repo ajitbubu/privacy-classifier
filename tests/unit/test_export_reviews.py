@@ -150,3 +150,79 @@ def test_the_command_needs_a_source_and_prints_counts_only(env, tmp_path, monkey
     with pytest.raises(SystemExit) as done:
         cli.main()
     assert done.value.code == 2 and "--uploads" in capsys.readouterr().err
+
+
+def _large_share(tmp_path, monkeypatch):
+    """A share with one text file past one read's limit, read in parts (gap T116): Alex Morgan
+    in its first part, Sam Lee in its last."""
+    from pii_app.extract import core
+    from pii_app.jobs import files
+    from pii_app.store import store as store_mod
+    from pii_app.store.store import Store
+
+    monkeypatch.setattr(core, "MAX_BYTES", 4_000)  # one read's limit
+    monkeypatch.setattr(core, "MAX_CHARS", 1_000)  # a streamed document
+    monkeypatch.setattr(files, "PART_CHARS", 3_000)  # a part
+    root = tmp_path / "share"
+    root.mkdir()
+    filler = "".join(f"ordinary line {n} with nothing in it\n" for n in range(400))
+    (root / "big.txt").write_text(f"Ticket from Alex Morgan.\n{filler}Also cc Sam Lee.\n")
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    job = _job(root)
+    outcome = run_job(job, store=store, pipeline=_model(), keyring=KEYRING, settings=SETTINGS,
+                      config=RunnerConfig(heartbeat_seconds=60, stale_after_seconds=120,
+                                          claim_ttl_seconds=300))
+    assert outcome.status == "completed"
+    [asset] = store.assets_for_source(store.source_id("share"))
+    assert asset.asset_metadata["read_in_parts"] > 2  # read in parts, not whole
+    rows = store.findings_for_source(store.source_id("share"))
+    assert len(rows) == 2 and {r.validation for r in rows} == {REVIEW}
+    for row in rows:
+        store.suppress_finding(row.id, "not a person here", "alex")
+    return store, job
+
+
+# gap T138: a file read in parts is exported a part at a time, never skipped as too large.
+def test_a_mark_in_a_file_read_in_parts_is_exported(tmp_path, monkeypatch):
+    store, job = _large_share(tmp_path, monkeypatch)
+    try:
+        out = tmp_path / "reviews.jsonl"
+        summary = export_reviews(out, store=store, pipeline=_model(), keyring=KEYRING,
+                                 settings=SETTINGS, jobs=[job])
+        examples = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+        assert summary["source_suppression"] == len(examples) == 2
+        assert "skipped_asset_unreadable" not in summary
+        spans = sorted(re.search(r"\[SPAN\] (.*) \[/SPAN\]", e["text"]).group(1) for e in examples)
+        assert spans == ["Alex Morgan", "Sam Lee"]  # the first part's and the last's
+        assert {e["label"] for e in examples} == {0}
+    finally:
+        store.close()
+
+
+# gap T138: a part that fails counts what it left unread; what earlier parts gave stays.
+def test_a_part_that_fails_counts_what_is_left_and_keeps_what_was_found(tmp_path, monkeypatch):
+    from pii_app.jobs import files
+    from pii_app.schema import ScanError
+
+    store, job = _large_share(tmp_path, monkeypatch)
+    real = files.core.extract_stream
+
+    def breaks(*args, **kwargs):
+        for n, document in enumerate(real(*args, **kwargs)):
+            if n == 6:  # in the second part (the first is four documents)
+                raise ScanError("extraction_failed")
+            yield document
+
+    monkeypatch.setattr(files.core, "extract_stream", breaks)
+    try:
+        out = tmp_path / "reviews.jsonl"
+        summary = export_reviews(out, store=store, pipeline=_model(), keyring=KEYRING,
+                                 settings=SETTINGS, jobs=[job])
+        examples = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+        assert summary["source_suppression"] == len(examples) == 1
+        assert summary["skipped_asset_unreadable"] == 1  # Sam Lee, in a part never read
+        assert re.search(r"\[SPAN\] (.*) \[/SPAN\]", examples[0]["text"]).group(1) == "Alex Morgan"
+    finally:
+        store.close()

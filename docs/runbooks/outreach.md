@@ -34,6 +34,10 @@ A job file can name a refresh token in a mounted secret file, but the scanner ne
 mounted secret: the token works for one run only, and the next run fails with
 `outreach_auth_failed`. Add Outreach sources in the web UI.
 
+In a ledger run (`privacy-scan run --ledger`, many workers) the workers share the run's token: one
+worker at a time refreshes it and the others use the new one, kept in the store sealed under
+`PII_LEDGER_KEY_FILE` until the run ends (gap T117 S9b). The one-run limit above still applies.
+
 Outreach also ends sign-ins from time to time; then scans fail with `outreach_auth_failed`:
 open the source and **Sign In to Outreach Again**.
 

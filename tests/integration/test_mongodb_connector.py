@@ -104,3 +104,27 @@ def test_auth_and_authorization_failures(server):
     with pytest.raises(SourceError) as error:
         list(server["make"](server["read_url"], databases=[server["other"]]).list_assets())
     assert error.value.code == "mongodb_forbidden"
+
+
+# gap T139: a collection's statistics for `sources estate`, read by the read-only user with no
+# document read: its estimated count and the documents' bytes.
+def test_the_catalogue_gives_each_collections_estimate_and_bytes(server, monkeypatch):
+    from pii_app.jobs import estate
+
+    def never(*_args, **_kwargs):
+        raise AssertionError("estate must not read documents")
+
+    c = server["make"](server["read_url"])
+    monkeypatch.setattr(pymongo.collection.Collection, "find", never)
+    monkeypatch.setattr(pymongo.collection.Collection, "find_one", never)
+    try:
+        refs = {r.locator: r for r in c.list_assets()}
+        customers = c.catalogue(refs[f"{server['name']}.customers"])
+        assert customers["rows"] == 30 and customers["bytes"] > 30 * 60  # 30 documents' BSON
+        row = estate.measure(c, "mongodb")
+        figures = row["catalogue"]
+        assert (figures["asked"], figures["with_rows"], figures["rows"]) == (2, 2, 31)
+        assert figures["with_bytes"] == 2 and figures["bytes"] > customers["bytes"]
+        assert figures["unreadable"] == 0 and row["size_bytes"] == 0
+    finally:
+        c.close()

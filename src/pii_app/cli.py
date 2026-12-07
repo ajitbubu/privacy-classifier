@@ -95,8 +95,16 @@ def ops_main(argv: list[str]) -> None:
     mig.add_argument("--yes", action="store_true", help="confirm a move to an older revision")
     run = sub.add_parser("run", help="run one scan job")
     run.add_argument("--job", required=True)
+    # gap T114: queue the run in the task ledger (PostgreSQL) for `python -m pii_app.worker
+    # --role all` workers instead of reading it here; prints the run and returns at once
+    how = run.add_mutually_exclusive_group()  # gap T126: a changes run is a plain run
+    how.add_argument("--ledger", action="store_true")
+    # gap T117 S9c: one changes run from the job's change feed (changes: delta) now
+    how.add_argument("--changes", action="store_true")
     serve = sub.add_parser("serve", help="run jobs continuously on their interval_minutes")
     serve.add_argument("--job", action="append", required=True)
+    # gap T129: due full runs queued in the task ledger for the workers; changes runs stay here
+    serve.add_argument("--ledger", action="store_true")
     report = sub.add_parser("report", help="write the inventory report for a job's source")
     report.add_argument("--job", required=True)
     report.add_argument("--out", type=Path)
@@ -110,6 +118,10 @@ def ops_main(argv: list[str]) -> None:
     test = actions.add_parser(
         "test", help="check that a job's source can be listed and read; scans nothing")
     test.add_argument("--job", required=True)
+    estate = actions.add_parser(  # gap T111
+        "estate", help="count each job's objects and listed bytes; reads no content, scans nothing")
+    estate.add_argument("--job", action="append", required=True,
+                        help="a job file (repeat for each)")
     found = actions.add_parser(
         "discover", help="list a parent folder's folders that no job scans; scans nothing")
     found.add_argument("--parent", required=True)
@@ -290,12 +302,15 @@ def ops_main(argv: list[str]) -> None:
             return
 
         if args.command == "serve":
-            return _serve(args.job, store_url)
+            return _serve(args.job, store_url, ledger=args.ledger)
 
         if args.command == "sources" and args.action == "discover":
             if bool(args.template) != bool(args.out_dir):
                 parser.exit(2, "Use --template and --out-dir together.\n")
             sys.exit(_discover(args))
+
+        if args.command == "sources" and args.action == "estate":
+            sys.exit(_estate(args.job))
 
         job = jobs.load_job(args.job)
         if args.command == "sources":
@@ -308,7 +323,11 @@ def ops_main(argv: list[str]) -> None:
                 print(json.dumps({"job": job.name, "runs": [
                     {"run_id": row.id, "status": row.status, "started": _utc(row.started_ms),
                      "finished": _utc(row.finished_ms), "error_code": row.error_code,
-                     "summary": row.summary} for row in rows]}, indent=2))
+                     "summary": row.summary,
+                     # gap T120: a full run's scope digest, cutoff and consistency method
+                     **({"baseline": row.versions["baseline"]}
+                        if "baseline" in (row.versions or {}) else {})} for row in rows]},
+                    indent=2))
                 return
 
             if args.command == "report":
@@ -340,7 +359,12 @@ def ops_main(argv: list[str]) -> None:
                     write(sys.stdout)
                 return
 
-            outcome = _job_runner(store)(job)
+            if args.ledger or (job.ledger and not args.changes):  # gap T114, T130
+                outcome = _ledger_start(store, job)
+            elif args.changes:  # gap T117 S9c
+                outcome = _job_runner(store)(job, delta=True)
+            else:
+                outcome = _job_runner(store)(job)
             _print_outcome(job, outcome)
             sys.exit(outcome.exit_code)
         finally:
@@ -404,6 +428,23 @@ def _test_source(job: Any) -> int:
                       "connector": getattr(connector, "stats", {}),
                       "alert_secrets_readable": len(job.alerts)}))
     return jobs.EXIT_OK if probe["status"] == "ok" else jobs.EXIT_PARTIAL
+
+
+def _estate(paths: list[str]) -> int:
+    """`sources estate` (gap T111): one JSON line per job with its listing counted, then the
+    total. Counts, shapes and extensions only, never a name or a path. Exit 5 when a listing
+    failed part way (its line says how far it got)."""
+    from .jobs import estate, jobs
+
+    rows = []
+    for path in paths:
+        job = jobs.load_job(path)
+        row = {"job": job.name, "kind": job.source.kind,
+               **estate.measure(jobs.build_connector(job), job.source.kind)}
+        print(json.dumps(row), flush=True)
+        rows.append(row)
+    print(json.dumps({"total": estate.total(rows)}))
+    return jobs.EXIT_OK if all(r["complete"] for r in rows) else jobs.EXIT_PARTIAL
 
 
 def _discover(args: argparse.Namespace) -> int:
@@ -546,18 +587,32 @@ def _pipeline() -> Pipeline:
     )
 
 
-def _job_runner(store: Any) -> Callable[..., Any]:
+def _job_runner(store: Any, pipeline: Any = None) -> Callable[..., Any]:
     """Build the pipeline, key ring and runner config once; return job -> outcome."""
     from .audit.keys import load_keyring
     from .jobs import jobs
 
     settings = load_settings()
-    pipeline = _pipeline()
+    pipeline = pipeline or _pipeline()
     keyring = load_keyring(os.getenv("PII_HMAC_KEYRING"))
     config = jobs.RunnerConfig.from_env()
-    return lambda job, only=None, started_by=None: jobs.run_job(
+    return lambda job, only=None, started_by=None, delta=False: jobs.run_job(
         job, store=store, pipeline=pipeline, keyring=keyring, settings=settings, config=config,
-        only=only, started_by=started_by)
+        only=only, started_by=started_by, delta=delta)
+
+
+def _ledger_start(store: Any, job: Any) -> Any:
+    """gap T114: the run queued in the task ledger (needs PostgreSQL and PII_LEDGER_KEY_FILE)."""
+    from .audit.keys import load_keyring, load_ledger_key
+    from .jobs import jobs
+    from .jobs.ledger import start_ledger_run
+
+    store.require_ledger()  # before any key or model is loaded
+    settings = load_settings()
+    return start_ledger_run(job, store=store, pipeline=_pipeline(),
+                            keyring=load_keyring(os.getenv("PII_HMAC_KEYRING")),
+                            settings=settings, config=jobs.RunnerConfig.from_env(),
+                            ledger_key=load_ledger_key(settings.ledger_key_file))
 
 
 def _print_outcome(job: Any, outcome: Any) -> None:
@@ -595,7 +650,22 @@ def _start_watchers(watchers: dict[str, Any]) -> dict[str, Any]:
     return started
 
 
-def _serve(job_paths: list[str], store_url: str) -> None:
+def _ledger_starter(store: Any, pipeline: Any) -> Callable[..., Any]:
+    """gap T129: job -> its full run queued in the task ledger, keys and settings loaded once."""
+    from .audit.keys import load_keyring, load_ledger_key
+    from .jobs import jobs
+    from .jobs.ledger import start_ledger_run
+
+    settings = load_settings()
+    config = jobs.RunnerConfig.from_env()
+    keyring = load_keyring(os.getenv("PII_HMAC_KEYRING"))
+    ledger_key = load_ledger_key(settings.ledger_key_file)
+    return lambda job, started_by=None: start_ledger_run(
+        job, store=store, pipeline=pipeline, keyring=keyring, settings=settings, config=config,
+        ledger_key=ledger_key, started_by=started_by)
+
+
+def _serve(job_paths: list[str], store_url: str, ledger: bool = False) -> None:
     import signal
     import threading
 
@@ -617,15 +687,35 @@ def _serve(job_paths: list[str], store_url: str) -> None:
     # The job schema allows `watch` on folder sources only (Job._watch_needs_folder).
     watchers = {job.name: ChangeWatcher(job.source.root) for job in loaded
                 if job.watch and isinstance(job.source, FsSource)}
+    queued = {job.name for job in loaded if ledger or job.ledger}  # gap T129, T130
+    if queued:  # what a ledger run refuses fails here, before any key or model
+        from .jobs.ledger import check_ledger_job
+
+        for job in loaded:
+            if job.name in queued:
+                check_ledger_job(job)
     store = Store(store_url)
     try:
-        runner = _job_runner(store)
+        if queued:
+            store.require_ledger()
+        pipeline = _pipeline()  # loaded once, for the full runs and the changes runs alike
+        runner = _job_runner(store, pipeline)
+        full = runner
+        if queued:
+            start = _ledger_starter(store, pipeline)
+
+            def full(job: Any, started_by: str | None = None) -> Any:
+                run = start if job.name in queued else runner
+                return run(job, started_by=started_by)
         stop = threading.Event()
         for signum in (signal.SIGTERM, signal.SIGINT):
             signal.signal(signum, stop_handler(stop))
         watchers = _start_watchers(watchers)
-        scheduler = Scheduler(loaded, store, runner, on_outcome=_print_outcome,
-                              watchers=watchers, run_changes=runner)
+        scheduler = Scheduler(loaded, store, full, on_outcome=_print_outcome,
+                              watchers=watchers, run_changes=runner,
+                              run_delta=lambda job: runner(job, delta=True),  # gap T117 S9c
+                              stale_after_ms=int(jobs.RunnerConfig.from_env()
+                                                 .stale_after_seconds * 1000))
         scheduler.serve(stop)
     finally:
         for watcher in watchers.values():
