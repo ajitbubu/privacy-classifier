@@ -107,22 +107,21 @@ class SharePointServerConnector:
         host = urllib.parse.urlsplit(url).netloc
         for attempt in range(MAX_ATTEMPTS):
             try:
-                wait = budget.wait_before(host)  # gap T117: the farm's time, for every worker
-                if wait > 0:
-                    self.sleep(wait)
+                budget.wait_turn(host, self.sleep)  # gap T117: the farm's time, for every worker
             except budget.Deferred:
                 raise _Status(429) from None
             try:
                 with session.get(url, stream=True, allow_redirects=False, timeout=60) as response:
-                    if response.status_code in (429, 503) and attempt < MAX_ATTEMPTS - 1:
-                        try:
+                    if response.status_code in (429, 503):
+                        try:  # kept for every worker, the last answer too (gap T117)
                             wait = budget.throttle_wait(
                                 host, response.headers.get("Retry-After"), attempt)
                         except budget.Deferred:
                             raise _Status(429) from None
-                        self.stats["throttled_retries"] += 1
-                        self.sleep(wait)
-                        continue
+                        if attempt < MAX_ATTEMPTS - 1:
+                            self.stats["throttled_retries"] += 1
+                            self.sleep(wait)
+                            continue
                     if response.status_code != 200:
                         raise _Status(response.status_code)
                     while chunk := response.raw.read(READ_BLOCK, decode_content=True):

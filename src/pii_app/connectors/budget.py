@@ -29,6 +29,7 @@ from typing import Any
 MAX_SLEEP_SECONDS = 60  # longer waits are deferred, never slept
 BACKOFF_BASE_SECONDS = 2.0
 MAX_RETRY_AFTER_SECONDS = 86_400  # a longer Retry-After is held to a day (gap T117)
+MAX_TURN_WAITS = 10  # waits for a request's turn before it is deferred (gap T117)
 
 _active: contextvars.ContextVar["Budget | None"] = contextvars.ContextVar("budget", default=None)
 
@@ -76,12 +77,13 @@ class Budget:
     def _key(self, host: str) -> str:
         return hashlib.sha256(f"{self.scope}|{host}".encode()).hexdigest()
 
-    def wait_before(self, host: str) -> float:
-        """Seconds to wait before a request to host; Deferred if past MAX_SLEEP_SECONDS."""
+    def wait_before(self, host: str, waited_until: int = 0) -> float:
+        """Seconds to wait before a request to host; Deferred if past MAX_SLEEP_SECONDS. A block
+        no later than waited_until (epoch ms) was already waited out."""
         now_ms = int(self.store.clock())
         key = self._key(host)
         until = self.store.scope_blocked_until(key)
-        if until > now_ms:
+        if until > now_ms and until > waited_until:
             return self._wait(until, now_ms)
         if self.per_minute is not None:
             return int(self.store.take_request(key, self.per_minute)) / 1000
@@ -127,7 +129,20 @@ def throttle_wait(host: str, retry_after: str | None, attempt: int) -> float:
     return seconds
 
 
-def wait_before(host: str) -> float:
-    """Seconds to wait before a request to host under the run's budget (0 without one)."""
+def wait_turn(host: str, sleep: Callable[[float], None], tries: int | None = None) -> None:
+    """Sleep until the run's budget lets a request to host go: asked again after each wait, since
+    another worker may have taken the minute's last request or the provider asked for more time
+    meanwhile, and a wait for the next minute takes none of its allowance (gap T117). Deferred
+    when it does not within tries waits."""
     budget = current()
-    return budget.wait_before(host) if budget is not None else 0.0
+    if budget is None:
+        return
+    waited_until = 0
+    for _ in range(MAX_TURN_WAITS if tries is None else tries):
+        wait = budget.wait_before(host, waited_until)
+        if wait <= 0:
+            return
+        waited_until = int(budget.store.clock()) + int(wait * 1000)
+        sleep(wait)
+    budget.deferred_until = until = int(budget.store.clock()) + 60_000
+    raise Deferred(until)

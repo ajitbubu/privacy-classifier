@@ -51,6 +51,7 @@ class Farm:
         self.requests, self.forbid = [], False
         self.page_files = False  # one file per page, with d.__next (review: paging)
         self.foreign_next = False
+        self.throttle = []  # (status, Retry-After) answered to downloads before the file
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -93,6 +94,9 @@ class Farm:
                     return self._reply(403, b"{}")
                 inner = path.split("('", 1)[1].rsplit("')", 1)[0].replace("''", "'") if "('" in path else ""
                 if path.endswith("/$value"):
+                    if outer.throttle:
+                        status, after = outer.throttle.pop(0)
+                        return self._reply(status, headers=[("Retry-After", after)])
                     data = outer.files.get(inner)
                     return self._reply(200, data) if data is not None else self._reply(404)
                 if "/GetFolderByServerRelativeUrl(" in path:
@@ -350,4 +354,35 @@ def test_a_file_past_the_limit_is_streamed_through_the_spool_and_read_in_parts(
     outcome, store = run_streamed(tmp_path, j)
     assert outcome.status == "completed" and outcome.summary["failures"] == {}
     assert_read_in_parts(*streamed_asset(store, j, "people.csv"), spools)
+    store.close()
+
+
+def test_the_last_throttled_download_is_kept_for_every_worker(farm, tmp_path):
+    """gap T117: when a download's attempts run out on a 503 its Retry-After is still kept, so
+    the next worker of the farm waits for it rather than asking at once."""
+    from pii_app.connectors import budget
+    from pii_app.connectors.spserver import _Status
+    from pii_app.store import store as store_mod
+    from pii_app.store.store import Store
+
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    clock = {"now": 1_700_000_000_000}
+    store = Store(url, clock=lambda: clock["now"])
+
+    def worker(slept):
+        def sleep(seconds):
+            slept.append(seconds)
+            clock["now"] += int(seconds * 1000)
+        return SharePointServerConnector(**source(farm), sleep=sleep)
+
+    farm.throttle = [(503, "5")] * 5
+    download = f"{farm.url}/_api/web/GetFileByServerRelativeUrl('{LIB}/notes.txt')/$value"
+    slept_a, slept_b = [], []
+    with budget.using(budget.Budget(store, "source:hr")), pytest.raises(_Status):
+        b"".join(worker(slept_a)._get_stream(download))
+    assert slept_a == [5.0] * 4
+    with budget.using(budget.Budget(store, "source:hr")):
+        assert b"".join(worker(slept_b)._get_stream(download)).startswith(b"Please call")
+    assert slept_b == [5.0]
     store.close()

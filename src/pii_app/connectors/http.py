@@ -88,22 +88,21 @@ class Http:
         host = urllib.parse.urlsplit(request.full_url).netloc
         for attempt in range(MAX_ATTEMPTS):
             try:
-                wait = budget.wait_before(host)  # gap T117: the provider's time, for every worker
-                if wait > 0:
-                    self.sleep(wait)
+                budget.wait_turn(host, self.sleep)  # gap T117: the provider's time, for every worker
             except budget.Deferred:
                 raise HttpStatus(429) from None
             try:
                 return self._opener.open(request, timeout=60)
             except urllib.error.HTTPError as exc:
-                if exc.code in (429, 503) and attempt < MAX_ATTEMPTS - 1:
-                    try:
+                if exc.code in (429, 503):
+                    try:  # kept for every worker, the last answer too (gap T117)
                         wait = budget.throttle_wait(host, exc.headers.get("Retry-After"), attempt)
                     except budget.Deferred:
                         raise HttpStatus(429, exc.headers) from None
-                    self.stats["throttled_retries"] += 1
-                    self.sleep(wait)
-                    continue
+                    if attempt < MAX_ATTEMPTS - 1:
+                        self.stats["throttled_retries"] += 1
+                        self.sleep(wait)
+                        continue
                 raise HttpStatus(exc.code, exc.headers) from None
             except (urllib.error.URLError, TimeoutError, OSError):
                 raise HttpStatus(0) from None

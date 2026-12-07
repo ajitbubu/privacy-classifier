@@ -182,3 +182,45 @@ def test_scopes_are_kept_as_digests_only(store):
     with store.engine.connect() as conn:
         rows = [dict(r._mapping) for r in conn.execute(store_mod.provider_budgets.select())]
     assert len(rows) == 1 and "contoso" not in json.dumps(rows) and len(rows[0]["scope"]) == 64
+
+
+def test_a_wait_for_the_next_minute_still_takes_a_request_of_it(store, server):
+    """gap T117: after waiting for the next minute a request takes one of that minute's
+    allowance, asked again, so the workers together keep to it."""
+    state, url = server
+    store.clock.now = 1_700_000_020_000  # 40 s into a minute
+    slept = []
+    for _ in range(4):
+        with budget.using(Budget(store, "source:crm", per_minute=2)):
+            assert get(worker(store, slept), url) == b"ok"
+    assert slept == [20.0] and state["requests"] == 4  # the third and fourth: the next minute's
+    with budget.using(Budget(store, "source:crm", per_minute=2)):
+        assert get(worker(store, slept), url) == b"ok"
+    assert slept == [20.0, 60.0]  # its allowance spent: the minute after
+
+
+def test_a_wait_that_never_comes_is_deferred(store, server, monkeypatch):
+    """gap T117: a request whose turn does not come within MAX_TURN_WAITS waits is deferred."""
+    state, url = server
+    monkeypatch.setattr(budget, "MAX_TURN_WAITS", 2)
+    monkeypatch.setattr(store, "take_request", lambda scope, per_minute: 30_000)  # never a turn
+    chosen = Budget(store, "source:crm", per_minute=1)
+    slept = []
+    with budget.using(chosen), pytest.raises(HttpStatus) as error:
+        get(worker(store, slept), url)
+    assert error.value.status == 429 and slept == [30.0, 30.0] and state["requests"] == 0
+    assert chosen.deferred_until == store.clock.now + 60_000
+
+
+def test_the_last_throttled_answer_is_kept_for_every_worker(store, server):
+    """gap T117: when the attempts run out on a 429 or 503 its Retry-After is still kept, so
+    the next worker of the scope waits for it rather than asking at once."""
+    state, url = server
+    state["answers"] = [(503, "5")] * 5  # every attempt
+    slept_a, slept_b = [], []
+    with budget.using(Budget(store, "source:crm")), pytest.raises(HttpStatus) as error:
+        get(worker(store, slept_a), url)
+    assert error.value.status == 503 and slept_a == [5.0] * 4 and state["requests"] == 5
+    with budget.using(Budget(store, "source:crm")):
+        assert get(worker(store, slept_b), url) == b"ok"
+    assert slept_b == [5.0]
