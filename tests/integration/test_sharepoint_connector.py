@@ -487,6 +487,23 @@ def test_a_renamed_folder_is_listed_again_and_its_old_paths_are_gone(delta_run, 
                            "Pay 2026/secret.txt": True}
 
 
+def test_a_folder_listed_twice_in_one_feed_is_as_its_last_entry_says(delta_run, graph):
+    """A folder renamed again between the feed's pages comes twice: as its last entry says,
+    never alternating between the two for good."""
+    store, run = delta_run
+    run()
+    graph.items["dirA"] = {"id": "dirA", "name": "Pay 2026", "folder": {},
+                           "parentReference": {"id": "root1", "path": "/drives/d1/root:"}}
+    graph.delta = {"t0": {"value": [{"id": "dirA", "name": "Pay 2025", "folder": {},
+                                     "parentReference": {"id": "root1"}}], "more": "t0b"},
+                   "t0b": {"value": [{"id": "dirA", "name": "Pay 2026", "folder": {},
+                                      "parentReference": {"id": "root1"}}], "next": "t1"}}
+    run(delta=True)
+    assert held(store) == {"notes.txt": True, "Payroll/staff.csv": False,
+                           "Payroll/secret.txt": False, "Pay 2026/staff.csv": True,
+                           "Pay 2026/secret.txt": True}
+
+
 def test_a_deleted_folder_takes_its_files_with_it(delta_run, graph):
     store, run = delta_run
     run()

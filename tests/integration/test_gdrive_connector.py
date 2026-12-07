@@ -522,6 +522,18 @@ def test_a_renamed_drive_folder_is_listed_again_and_a_trashed_one_takes_its_file
         == {"h1"}
 
 
+def test_a_folder_changed_twice_in_one_feed_is_as_its_last_change_says(drive_run, drive):
+    """A folder that changed twice between checkpoints (here seen under two parents) is as its
+    last change says, never alternating between the two for good."""
+    store, run = drive_run
+    run()
+    drive.tree["root"].append({"id": "h2", "name": "Old", "mimeType": FOLDER})
+    drive.changes = [change("h2", "Old", "R00T", FOLDER), change("h2", "Old", "h1", FOLDER)]
+    assert run(delta=True).status == "changes"
+    folders = store.change_checkpoint(store.ensure_source("team-drive", "gdrive"))["folders"]
+    assert folders["h2"][0] == "h1"
+
+
 def test_a_new_file_of_the_same_name_is_named_as_a_full_listing_names_it(drive_run, drive):
     store, run = drive_run
     run()

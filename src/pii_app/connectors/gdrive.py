@@ -377,6 +377,8 @@ class GoogleDriveConnector:
         folders: dict[str, list[str]] = {k: list(v) for k, v in state["folders"].items()}
         self._folders, self._names_of, self._root = folders, {}, root
         found, token = self._feed(str(state["token"]))
+        # A file changed more than once is as its last change says (see sharepoint.changes).
+        found = list({str(change.get("fileId", "")): change for change in found}.values())
 
         def parent_of(change: dict[str, Any]) -> str:
             parents = (change.get("file") or {}).get("parents") or []

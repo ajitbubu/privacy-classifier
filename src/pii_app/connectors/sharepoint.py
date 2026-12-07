@@ -302,6 +302,9 @@ class SharePointConnector:
         if not isinstance(link, str):
             raise SourceError(f"{self.code}_changes_failed")
         self._same_host(link)
+        # An item listed more than once (changed again between pages) is as its last entry says:
+        # two entries of one folder under different parents would never settle below.
+        items = list({str(item.get("id", "")): item for item in items}.values())
 
         gone_items: set[str] = set()
         stale: set[str] = set()  # folders whose earlier files are gone (deleted, moved, renamed)
