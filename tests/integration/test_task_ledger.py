@@ -188,3 +188,29 @@ def test_once_another_run_takes_the_source_the_old_runs_tasks_stop(ledger):
         store.commit_task(claim, record("HR/a.txt"), [])
     assert store.claim_tasks("w2") == []  # the abandoned run's other task is not offered
     assert assets(ledger) == []
+
+
+def test_a_run_of_many_tasks_is_summed_a_block_at_a_time(ledger):
+    """gap T114: a run's tasks are read a block at a time (1,000) when it ends, its summary and
+    alerts counted as before, every task once, never all held."""
+    store = ledger["store"]
+    add(ledger, 2_500)
+    with store.engine.begin() as conn:
+        conn.execute(store_mod.tasks.update().where(store_mod.tasks.c.run_id == ledger["run_id"])
+                     .values(status="done", outcome={"result": "scanned", "new": 1}))
+        conn.execute(store_mod.tasks.insert().values(
+            id=str(uuid.uuid4()), run_id=ledger["run_id"], kind="discover", status="done",
+            object_key="d" * 64,
+            attempts=1, not_before_ms=0, created_ms=0, generation=1))
+    seen = []
+
+    def compose(snapshot, versions, run_id, status, summary, found):
+        seen.append(sum(1 for _ in found))  # gone through again, after the summary
+        return []
+
+    assert store.finish_ledger_runs(compose) == [ledger["run_id"]]
+    with store.engine.connect() as conn:
+        summary = conn.execute(sa.select(store_mod.runs.c.summary)
+                               .where(store_mod.runs.c.id == ledger["run_id"])).scalar_one()
+    assert summary["assets"] == {"scanned": 2_500} and summary["new_findings"] == 2_500
+    assert summary["ledger"] == {"tasks": 2_501} and seen == [2_501]

@@ -35,7 +35,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -155,14 +155,30 @@ def new_by_label(stored: list[StoredFinding] | None,
     return counts
 
 
-def _ledger_summary(found: Any, versions: Any) -> dict[str, Any]:
+class _TaskRows:
+    """gap T114: a run's tasks, read a block at a time each time they are gone through (the run's
+    summary, then its alerts), never all held at once: a run may hold millions."""
+
+    def __init__(self, conn: sa.Connection, run_id: str):
+        self._conn, self._run_id = conn, run_id
+
+    def __iter__(self) -> Iterator[Any]:
+        query = (sa.select(tasks.c.kind, tasks.c.status, tasks.c.error_code, tasks.c.outcome,
+                           tasks.c.locator)
+                 .where(tasks.c.run_id == self._run_id).order_by(tasks.c.created_ms, tasks.c.id)
+                 .execution_options(yield_per=1000))
+        yield from self._conn.execute(query)
+
+
+def _ledger_summary(found: Iterable[Any], versions: Any) -> dict[str, Any]:
     """A ledger run's summary from its tasks, counted as run_job counts objects; tasks a Stop
     cancelled are counted apart, never as failures (gap T118)."""
     counts: dict[str, int] = {}
     failures: dict[str, int] = {}
     connector: dict[str, int] = {}  # gap T134: the connector's counters, as run_job's summary
-    new = exceeding = 0
+    new = exceeding = total = 0
     for task in found:
+        total += 1
         for key, n in ((task.outcome or {}).get("connector") or {}).items():
             connector[key] = connector.get(key, 0) + int(n)
         if task.kind != "read":
@@ -185,7 +201,7 @@ def _ledger_summary(found: Any, versions: Any) -> dict[str, Any]:
     summary: dict[str, Any] = {"assets": counts, "failures": failures, "new_findings": new,
                                "connector": connector,
                                "full_rescan": bool(ledger_versions.get("full_rescan", False)),
-                               "ledger": {"tasks": len(found)}}
+                               "ledger": {"tasks": total}}
     if ledger_versions.get("retention"):  # gap T123: as run_job's summary says it
         summary["retention"] = {"assets_exceeding": exceeding}
     return summary
@@ -1701,11 +1717,11 @@ class Store:
                                  .where(tasks.c.status == "ready")
                                  .values(status="cancelled", finished_ms=self.clock(),
                                          error_code="run_stopped"))
-                found = conn.execute(sa.select(tasks.c.kind, tasks.c.status, tasks.c.error_code,
-                                               tasks.c.outcome, tasks.c.locator)
-                                     .where(tasks.c.run_id == row.id)
-                                     .order_by(tasks.c.created_ms, tasks.c.id)).all()
-                discovery = [t for t in found if t.kind == "discover"]
+                found = _TaskRows(conn, row.id)
+                discovery = conn.execute(
+                    sa.select(tasks.c.status, tasks.c.error_code, tasks.c.outcome)
+                    .where(tasks.c.run_id == row.id).where(tasks.c.kind == "discover")
+                    .order_by(tasks.c.created_ms, tasks.c.id)).all()
                 if row.control != "stop" and any(t.status != "done" for t in discovery):
                     code = next(t.error_code for t in discovery if t.status != "done")
                     self._close_ledger_run(conn, lease, "failed", {"error": code}, code,

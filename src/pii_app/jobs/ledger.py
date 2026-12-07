@@ -49,6 +49,7 @@ import logging
 import threading
 import time
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -149,7 +150,7 @@ def _rules(job: Job) -> Any:
 
 def compose_events(snapshot: dict[str, Any], versions: dict[str, Any] | None, run_id: str,
                    status: str, summary: dict[str, Any],
-                   found: list[Any]) -> list[tuple[str, dict[str, Any]]]:
+                   found: Iterable[Any]) -> list[tuple[str, dict[str, Any]]]:
     """gap T122: a ledger run's alert events from its tasks' outcomes, as run_job composes
     them: new findings by data type and tier with the objects' ids (masked locators only for a
     destination with include_paths), the failures of a partial run, and schema drift (tables
@@ -159,7 +160,10 @@ def compose_events(snapshot: dict[str, Any], versions: dict[str, Any] | None, ru
         return []
     by_entity: dict[str, int] = {}
     by_tier: dict[str, int] = {}
-    asset_ids, locators, drifted, new_tables = [], [], [], []
+    asset_ids: list[Any] = []
+    locators: list[Any] = []
+    drifted: list[dict[str, Any]] = []
+    new_tables: list[Any] = []
     first_run = bool((versions or {}).get("ledger", {}).get("first_run", False))
     for task in found:
         outcome = task.outcome or {}
@@ -169,12 +173,14 @@ def compose_events(snapshot: dict[str, Any], versions: dict[str, Any] | None, ru
             entity, tier = label.split("|", 1)
             by_entity[entity] = by_entity.get(entity, 0) + count
             by_tier[tier] = by_tier.get(tier, 0) + count
-        if outcome.get("new_by"):
+        # The events name at most 200 of each: no more is kept while the tasks go by (a run's
+        # tasks are read a block at a time, never all held; gap T114).
+        if outcome.get("new_by") and len(asset_ids) < 200:
             asset_ids.append(outcome["asset_id"])
             locators.append(task.locator)
-        if outcome.get("drift"):
+        if outcome.get("drift") and len(drifted) < 200:
             drifted.append({"asset_id": outcome["asset_id"], **outcome["drift"]})
-        if outcome.get("first_seen") and not first_run:
+        if outcome.get("first_seen") and not first_run and len(new_tables) < 200:
             new_tables.append(outcome["asset_id"])
     events: list[tuple[str, dict[str, Any]]] = []
     if by_entity:
