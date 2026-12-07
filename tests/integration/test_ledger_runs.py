@@ -183,6 +183,50 @@ def test_a_file_that_cannot_be_read_makes_the_run_partial(store, share, monkeypa
     assert run.status == "partial" and run.summary["failures"] == {"asset_unreadable": 1}
 
 
+def test_an_object_whose_read_crashes_fails_and_the_worker_lives(store, share, monkeypatch):
+    """gap T114: an error no one expected (a connector's bug) fails that task, tried again up to
+    its attempts, never the worker: one object would otherwise end every worker that claims it."""
+    from pii_app.connectors.fs import FsConnector
+
+    real = FsConnector.read
+
+    def read(self, ref):
+        if ref.filename == "people.csv":
+            raise RuntimeError("a bug")
+        return real(self, ref)
+
+    monkeypatch.setattr(FsConnector, "read", read)
+    queued = start(store, job("queued", share))
+    w = worker(store)
+    for _ in range(3):
+        drain(w)
+        store.clock.now += ledger.CRASH_RETRY_MS
+    crashed = [t for t in task_rows(store, queued.run_id, "read") if t.error_code]
+    assert [(t.status, t.error_code, t.attempts) for t in crashed] == [
+        ("failed", "task_crashed", 3)]
+    run = latest(store, "queued")
+    assert run.status == "partial" and run.summary["failures"] == {"task_crashed": 1}
+
+
+def test_a_heartbeat_outlives_a_database_blip():
+    """gap T114: a heartbeat that fails on the database beats again; only a lost claim ends it."""
+    from pii_app.store.store import LeaseLost
+
+    calls = []
+
+    class Flaky:
+        def heartbeat_task(self, claim):
+            calls.append(claim)
+            if len(calls) == 1:
+                raise sa.exc.OperationalError("SELECT 1", {}, Exception("dropped"))
+            raise LeaseLost()
+
+    beat = ledger._Beat(Flaky(), "claim", 0.01)
+    beat.start()
+    beat.join(timeout=5)
+    assert not beat.is_alive() and len(calls) == 2
+
+
 def test_a_listing_that_fails_fails_the_run(store, tmp_path):
     queued = start(store, job("gone", tmp_path / "missing"))
     drain(worker(store))
@@ -192,17 +236,44 @@ def test_a_listing_that_fails_fails_the_run(store, tmp_path):
     assert (row.status, row.error_code) == ("failed", "source_root_missing")
 
 
-def test_a_worker_with_other_detection_settings_reads_nothing(store, share):
+def test_a_worker_with_other_detection_settings_hands_the_task_back(store, share):
+    """gap T114: a worker reading with other settings (a rolling upgrade) reads nothing: its
+    findings would not compare. It hands the task back, unattempted, for a worker that reads as
+    the run does, which then does it."""
     queued = start(store, job("queued", share))
     other = ledger.LedgerWorker(store, Pipeline(), KEYRING, Settings(provider="none", ocr=True),
                                 KEY, name="w-ocr", config=CONFIG)
     drain(other)
-    assert store.task_counts(queued.run_id)["done"] == 0  # its findings would not compare
-    counts = store.task_counts(queued.run_id)
-    assert counts["failed"] == 1  # the discovery, with its code
-    with store.engine.connect() as conn:
-        code = conn.execute(sa.select(store_mod.tasks.c.error_code)).scalar()
-    assert code == "ledger_config_mismatch"
+    [discovery] = task_rows(store, queued.run_id, "discover")
+    assert (discovery.status, discovery.error_code, discovery.attempts, discovery.deferrals) == (
+        "ready", "ledger_config_mismatch", 0, 1)
+    store.clock.now += ledger.MISMATCH_WAIT_MS
+    drain(worker(store))
+    assert latest(store, "queued").status == "completed"
+
+
+def test_a_task_no_matching_worker_takes_fails_after_its_hand_backs(store, share, monkeypatch):
+    monkeypatch.setattr(ledger, "MAX_DEFERRALS", 2)
+    queued = start(store, job("queued", share))
+    other = ledger.LedgerWorker(store, Pipeline(), KEYRING, Settings(provider="none", ocr=True),
+                                KEY, name="w-ocr", config=CONFIG)
+    for _ in range(3):
+        drain(other)
+        store.clock.now += ledger.MISMATCH_WAIT_MS
+    [discovery] = task_rows(store, queued.run_id, "discover")
+    assert (discovery.status, discovery.error_code) == ("failed", "ledger_config_mismatch")
+
+
+def test_a_worker_with_another_key_ring_hands_the_task_back(store, share):
+    """gap T114: locators are masked and values fingerprinted under the run's key; a worker
+    whose active key differs (a rotation not yet everywhere) reads nothing of it."""
+    queued = start(store, job("queued", share))
+    rotated = ledger.LedgerWorker(store, Pipeline(), KeyRing("k2", {"k2": b"m" * 32}), SETTINGS,
+                                  KEY, name="w-k2", config=CONFIG)
+    drain(rotated)
+    [discovery] = task_rows(store, queued.run_id, "discover")
+    assert (discovery.status, discovery.error_code) == ("ready", "ledger_config_mismatch")
+    assert store.task_counts(queued.run_id)["done"] == 0
 
 
 def test_a_watch_job_is_read_by_a_ledger_run_as_any_job(store, share):
@@ -756,6 +827,24 @@ def test_a_ledger_run_whose_listing_fails_sends_run_failed(store, tmp_path, hook
     assert sent["run_id"] == queued.run_id and sent["error"] == "source_root_missing"
 
 
+def test_a_ledger_run_whose_source_cannot_be_set_up_sends_run_failed(store, share, hooks,
+                                                                     monkeypatch):
+    """gap T122: a discovery that fails before listing (its connector cannot be built) ends the
+    run failed, and the worker that ended it sends run_failed at once, as for a failed listing."""
+    from pii_app.connectors.base import SourceError
+
+    def broken(job_, keyring):
+        raise SourceError("source_secret_missing")
+
+    hook, alerts = hooks("setup")
+    queued = start(store, job("queued", share, alerts=alerts))
+    monkeypatch.setattr(ledger, "build_connector", broken)
+    drain(worker(store))
+    assert kinds_of(hook) == ["run_failed"]
+    assert hook.events[0]["payload"]["run_id"] == queued.run_id
+    assert store.pending_event_count(store.source_id("queued")) == 0
+
+
 def test_a_ledger_runs_events_are_enqueued_once_and_kept_when_delivery_fails(store, share, hooks):
     hook, alerts = hooks("down")
     hook.status = 503  # the destination is down: the events stay in the outbox
@@ -958,7 +1047,7 @@ def test_a_worker_with_another_copybook_reads_nothing(store, mainframe):
     with store.engine.connect() as conn:
         code = conn.execute(sa.select(store_mod.tasks.c.error_code)
                             .where(store_mod.tasks.c.run_id == queued.run_id)).scalar()
-    assert code == "ledger_config_mismatch"
+    assert code == "ledger_config_mismatch"  # handed back for a worker with the run's layouts
 
 
 def test_a_bad_copybook_stops_a_ledger_run_before_it_starts(store, mainframe):

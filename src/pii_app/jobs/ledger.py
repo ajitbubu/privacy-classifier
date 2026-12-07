@@ -89,6 +89,8 @@ _UNREAD = object()  # gap T122: the asset's earlier state not asked for yet
 DISCOVER_KEY = "discover"  # a run's discovery task (an object key is 64 hex characters)
 PROGRESS_SECONDS = 5.0
 MAX_DEFERRALS = 12  # gap T117: then the object is recorded throttled, never waited on forever
+MISMATCH_WAIT_MS = 60_000  # gap T114: a task handed back for a worker that reads as the run does
+CRASH_RETRY_MS = 60_000  # gap T114: a task whose read raised what no one expected, tried again
 
 
 def check_ledger_job(job: Job) -> None:
@@ -207,6 +209,7 @@ class _RunContext:
     rules: Any = None  # gap T123: the job's retention rules and the run's date
     now_ms: int = 0
     feed: bool = False  # gap T126: the discovery takes the change checkpoint
+    key_id: str | None = None  # gap T114: the key ring's active key the run started with
 
 
 def _counted(connector: Any) -> dict[str, int]:
@@ -302,6 +305,8 @@ class _Beat(threading.Thread):
                 self.store.heartbeat_task(self.claim)
             except LeaseLost:
                 return
+            except sa.exc.DBAPIError as exc:  # a database blip: beat again next time, never stop
+                log.warning("ledger_heartbeat_failed %s", type(exc).__name__)
 
 
 class LedgerWorker:
@@ -392,7 +397,7 @@ class LedgerWorker:
             self._contexts[claim.run_id] = _RunContext(
                 connector, str(versions["scan_config_hash"]),
                 bool(ledger_versions.get("full_rescan", False)),
-                source_budget(job, self.store), rules, now_ms, feed)
+                source_budget(job, self.store), rules, now_ms, feed, versions.get("key_id"))
         return self._contexts[claim.run_id]
 
     def _do(self, claim: TaskClaim) -> None:
@@ -404,9 +409,11 @@ class LedgerWorker:
             except (JobConfigError, SourceError) as exc:
                 self._failed(claim, exc.code)
                 return
-            # gap T125: with this worker's own copybooks, as the run started with them
-            if context.config_hash != with_layouts(self.config_hash, context.connector):
-                self._failed(claim, "ledger_config_mismatch")
+            # gap T125: with this worker's own copybooks, as the run started with them; and the
+            # run's key ring (locators masked and values fingerprinted under one key; gap T114)
+            if context.config_hash != with_layouts(self.config_hash, context.connector) \
+                    or context.key_id not in (None, self.keyring.active):
+                self._mismatch(claim)
                 return
             context.budget.deferred_until = None
             with using_budget(context.budget), \
@@ -417,13 +424,38 @@ class LedgerWorker:
                     self._read(claim, context)
         except LeaseLost:  # replaced, or the run lost its source: it writes nothing more
             log.info("task given up: claim lost", extra={"task_id": claim.task_id})
+        except Exception as exc:  # noqa: BLE001
+            # gap T114: what no one expected (a connector's bug, an error left unwrapped) fails
+            # this task, tried again up to its attempts, never the worker: one object would
+            # otherwise end every worker that claims it. A database that dropped is serve's.
+            if isinstance(exc, sa.exc.DBAPIError) and (
+                    isinstance(exc, sa.exc.OperationalError) or exc.connection_invalidated):
+                raise
+            log.warning("ledger_task_crashed %s", type(exc).__name__,
+                        extra={"task_id": claim.task_id})
+            try:
+                self.store.fail_task(claim, "task_crashed", retry_after_ms=CRASH_RETRY_MS,
+                                     max_attempts=self.max_attempts)
+            except LeaseLost:
+                pass
         finally:
             beat.stop.set()
             beat.join(timeout=5)
 
+    def _mismatch(self, claim: TaskClaim) -> None:
+        """gap T114: this worker reads with other settings or another key ring than the run
+        started with (a rolling upgrade): the task is handed back, unattempted, for a worker that
+        reads as the run does; after MAX_DEFERRALS hand-backs it fails (ledger_config_mismatch)."""
+        if claim.deferrals < MAX_DEFERRALS:
+            self.store.defer_task(claim, "ledger_config_mismatch",
+                                  self.store.clock() + MISMATCH_WAIT_MS)
+        else:
+            self._failed(claim, "ledger_config_mismatch")
+
     def _failed(self, claim: TaskClaim, code: str) -> None:
         if claim.kind == "discover":
             self.store.fail_ledger_run(claim, code)
+            self._deliver(claim.run_id)  # its run_failed alert now, not at the next run
         else:
             self.store.fail_task(claim, code)
 
