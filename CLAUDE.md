@@ -402,7 +402,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   its retention rules judge every object against the date the run started (gap T123); bulk discovery
   stays read only: a job copied after each run is refused (gap T128, infra R29); copybooks' layouts
   are in the run's settings hash, checked by each worker (gap T125); a changes: delta job's
-  discovery takes the change checkpoint, kept as the run ends (changes runs stay plain; gap T126); while its every task waits on its provider, live workers renew its lease (gap T127); `serve --ledger` queues due
+  discovery takes the change checkpoint, kept as the run ends (changes runs stay plain; gap T126); while its tasks wait (on its provider or for a free worker), live workers renew its lease (gap T127); `serve --ledger` queues due
   full runs, its changes runs waiting while a run holds the source (gap T129); a ledger worker waits
   out a database that drops, and drills kill a worker, cut the database and restore it mid-run (gap T133);
   a ledger run's summary keeps the connector's counters as run_job's does, and S3 ledger runs are
