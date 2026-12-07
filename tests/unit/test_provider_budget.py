@@ -87,6 +87,16 @@ def test_retry_after_in_seconds_as_a_date_or_backoff_with_jitter():
     assert 1.0 <= retry_wait(None, 0) <= 3.0
 
 
+def test_a_retry_after_that_is_no_number_of_seconds_or_too_long_is_held_back():
+    """gap T117: inf and nan are not waits (they would fail the deferral's arithmetic); a
+    huge value waits a day, not forever."""
+    assert retry_wait("inf", 0, jitter=lambda: 0.0) == 1.0
+    assert retry_wait("nan", 1, jitter=lambda: 0.0) == 2.0
+    assert retry_wait("1e300", 0) == 86_400
+    far = email.utils.formatdate(1_000_000 + 10 * 86_400, usegmt=True)
+    assert retry_wait(far, 0, now=1_000_000) == 86_400
+
+
 def test_a_long_retry_after_is_deferred_for_every_worker_never_slept(store, server):
     state, url = server
     state["answers"] = [(429, "120")]

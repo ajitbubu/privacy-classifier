@@ -19,6 +19,7 @@ so no connector is built with it. Scopes are kept in the store as digests only.
 import contextvars
 import email.utils
 import hashlib
+import math
 import random
 import time
 from collections.abc import Callable, Iterator
@@ -27,6 +28,7 @@ from typing import Any
 
 MAX_SLEEP_SECONDS = 60  # longer waits are deferred, never slept
 BACKOFF_BASE_SECONDS = 2.0
+MAX_RETRY_AFTER_SECONDS = 86_400  # a longer Retry-After is held to a day (gap T117)
 
 _active: contextvars.ContextVar["Budget | None"] = contextvars.ContextVar("budget", default=None)
 
@@ -42,19 +44,24 @@ class Deferred(Exception):
 def retry_wait(value: str | None, attempt: int, now: float | None = None,
                jitter: Callable[[], float] = random.random) -> float:
     """Seconds to wait before the next try: the provider's Retry-After (seconds, or an HTTP date),
-    else a backoff with jitter (BACKOFF_BASE_SECONDS * 2^attempt, times 0.5 to 1.5)."""
+    else a backoff with jitter (BACKOFF_BASE_SECONDS * 2^attempt, times 0.5 to 1.5). A value that
+    is no number of seconds (inf, nan) is not used, a negative one is none; a long one waits at most
+    MAX_RETRY_AFTER_SECONDS (gap T117)."""
     if value:
         text = value.strip()
+        seconds: float | None
         try:
-            return max(float(text), 0.0)
+            seconds = float(text)
         except ValueError:
-            pass
-        try:
-            moment = email.utils.parsedate_to_datetime(text)
-        except (TypeError, ValueError, IndexError):
-            moment = None
-        if moment is not None and moment.tzinfo is not None:
-            return max(moment.timestamp() - (time.time() if now is None else now), 0.0)
+            seconds = None
+            try:
+                moment = email.utils.parsedate_to_datetime(text)
+            except (TypeError, ValueError, IndexError):
+                moment = None
+            if moment is not None and moment.tzinfo is not None:
+                seconds = max(moment.timestamp() - (time.time() if now is None else now), 0.0)
+        if seconds is not None and math.isfinite(seconds):
+            return min(max(seconds, 0.0), float(MAX_RETRY_AFTER_SECONDS))
     return float(BACKOFF_BASE_SECONDS * (2 ** attempt) * (0.5 + jitter()))
 
 
