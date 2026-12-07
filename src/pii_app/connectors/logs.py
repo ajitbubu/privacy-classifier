@@ -3,8 +3,8 @@ on this machine or a mounted share, each read from where its last read ended.
 
 A log grows at its end. Each file's checkpoint is kept with its findings, in the one transaction
 of each part a run commits: the file's identity (device and inode), how many bytes are read (up
-to the last complete line) and keyed digests of its first 4 KiB and of the 4 KiB before that
-offset, never the bytes. The next read starts at the offset when the same file still holds the
+to the last complete line) and keyed digests of its first 4 KiB, of the 4 KiB before that
+offset and of every byte up to it, never the bytes. The next read starts at the offset when the same file still holds the
 same bytes there, and what earlier reads found is carried forward (store.record_asset carried).
 A file replaced, truncated or rotated under its name (another identity, fewer bytes, other bytes
 at its start or before the offset) is read again from its start, and its last part retires what
@@ -18,6 +18,7 @@ the extraction of its type: text (.log, .txt) or JSON lines (.jsonl, with field 
 """
 
 import gzip
+import hashlib
 import math
 import os
 import re
@@ -105,6 +106,7 @@ class LogParts(Parts):
         self.pending = 0  # bytes of a line still being written, left for the next read
         self._head = b""
         self._tail = b""
+        self._prefix = hashlib.sha256()  # every byte up to the offset, for the checkpoint
 
     @property
     def expected(self) -> int:
@@ -139,7 +141,7 @@ class LogParts(Parts):
         changed = checkpoint.get("disk_size") != size if self.compressed else size < offset
         if changed:
             return stream
-        head, tail, seen = b"", b"", 0
+        head, tail, seen, prefix = b"", b"", 0, hashlib.sha256()
         while seen < offset:
             block = self._read(stream, min(BLOCK, offset - seen), size, seen)
             if not block:
@@ -147,11 +149,17 @@ class LogParts(Parts):
             if len(head) < EDGE:
                 head += block[:EDGE - len(head)]
             tail = (tail + block)[-EDGE:]
+            prefix.update(block)
             seen += len(block)
+        # the whole prefix too: a rewrite between the first and last 4 KiB changes neither edge
+        # (a checkpoint from before it has the edges only)
         if (self._mac("log-head", head) != checkpoint.get("head")
-                or self._mac("log-edge", tail) != checkpoint.get("edge")):
+                or self._mac("log-edge", tail) != checkpoint.get("edge")
+                or ("prefix" in checkpoint
+                    and self._mac("log-prefix", prefix.digest()) != checkpoint["prefix"])):
             return self._logical(raw)  # other bytes than were read: replaced, then grown again
         self.appended, self.start, self._head, self._tail = True, offset, head, tail
+        self._prefix = prefix
         return stream
 
     def _read(self, stream: BinaryIO, n: int, disk_size: int, done: int) -> bytes:
@@ -203,7 +211,8 @@ class LogParts(Parts):
             extra["log"] = {"identity": identity, "offset": offset, "disk_size": size,
                             "key_id": self.connector.key_id,
                             "head": self._mac("log-head", self._head),
-                            "edge": self._mac("log-edge", self._tail)}
+                            "edge": self._mac("log-edge", self._tail),
+                            "prefix": self._mac("log-prefix", self._prefix.copy().digest())}
         return extra
 
     def __iter__(self) -> Iterator[Part]:
@@ -221,6 +230,7 @@ class LogParts(Parts):
                 if len(self._head) < EDGE:
                     self._head += window[:EDGE - len(self._head)]
                 self._tail = (self._tail + window[-EDGE:])[-EDGE:]
+                self._prefix.update(window)
                 if read >= PART_BYTES:
                     number += 1
                     offset += read

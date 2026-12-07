@@ -189,6 +189,44 @@ def test_a_truncated_log_is_read_from_its_start(env, again):
     assert statuses(env, j, "app.log")[0] == "not_detected"
 
 
+# gap T144: rewritten in place between its first and last 4 KiB (the edges the checkpoint
+# kept unchanged), then grown: the whole prefix's digest tells, and it is read from its start.
+def test_a_log_rewritten_in_its_middle_is_read_from_its_start(env):
+    log = env["root"] / "app.log"
+    log.write_bytes(records(0, 200))
+    j = job(env)
+    run(env, j)
+    middle = len(records(0, 100))
+    assert 4096 < middle and middle + len(record(100)) < log.stat().st_size - 4096
+    with open(log, "r+b") as handle:  # the same file, the same size: one line another's
+        handle.seek(middle)
+        handle.write(record(199))
+    append(log, records(200, 210))
+    run(env, j)
+    assert asset(env, j, "app.log").asset_metadata["log_read_from"] == 0
+    assert statuses(env, j, "app.log")[100] == "not_detected"
+    assert current(env, j) == set(range(210)) - {100}
+
+
+def test_a_checkpoint_from_before_the_prefix_digest_still_resumes(env):
+    """gap T144: a checkpoint kept before the whole-prefix digest existed has the edges only:
+    a log grown since still goes on from its offset."""
+    log = env["root"] / "app.log"
+    log.write_bytes(records(0, 100))
+    j = job(env)
+    run(env, j)
+    held = asset(env, j, "app.log")
+    metadata = dict(held.asset_metadata)
+    metadata["log"] = {k: v for k, v in metadata["log"].items() if k != "prefix"}
+    with env["store"].engine.begin() as conn:
+        conn.execute(store_mod.assets.update().where(store_mod.assets.c.id == held.id)
+                     .values(asset_metadata=metadata))
+    append(log, records(100, 120))
+    run(env, j)
+    assert asset(env, j, "app.log").asset_metadata["log_read_from"] == len(records(0, 100))
+    assert current(env, j) == set(range(120))
+
+
 # gap T144: a gzip archive is read whole, its last line too; unchanged, it is skipped.
 def test_a_gzip_archive_is_read_whole(env):
     (env["root"] / "app.log.2.gz").write_bytes(gzip.compress(records(0, 80) + record(80)[:-1]))
