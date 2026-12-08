@@ -1,5 +1,15 @@
 # SAP connectors (gap T102-T105)
 
+> **Historical implementation plan.** This captures the original design decisions made on
+> 2026-12-01; its connector details below are not a statement of current behavior. It is
+> superseded by the maintained [SAP connector specification](../specs/sap-connector-spec.md) and
+> product runbooks. In particular, the current implementation adds bounded streaming and recovery
+> for OData/HANA, value-free keyed record identities, common capability and execution plans,
+> provider budgets and coverage reporting. RFC defaults exclude HR tables, require explicit
+> approval for PA* scope, and remain restart-only/partial for multipage reads. None of the fake
+> service results is live SAP compatibility evidence. Consult the spec for the current backlog,
+> acceptance criteria and rollout gates before changing or enabling a connector.
+
 Asked 2026-12-01: "then I like to create another connector for SAP". Asked which SAP systems, the
 user chose all four offered: S/4HANA through OData, SuccessFactors, the SAP HANA database, and
 ECC / S/4 tables through RFC. Two decisions followed:

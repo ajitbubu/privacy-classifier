@@ -16,6 +16,8 @@ DOCS = {
     "ui": ROOT / "docs/plans/2026-11-14-upload-ui-eng-review.md",
     "serve": ROOT / "docs/plans/2026-11-17-tls-ui-serving-plan.md",
     "web": ROOT / "docs/plans/2026-11-21-web-design-completion-plan.md",  # web W1
+    "infra": ROOT / "docs/specs/recommendation-infra.md",
+    "sap": ROOT / "docs/specs/sap-connector-spec.md",
 }
 SCANNED = ("src", "tests", "web/src", "web/e2e", "deploy")
 SUFFIXES = {".py", ".ts", ".tsx"}
@@ -23,7 +25,7 @@ THIS_FILE = Path(__file__).resolve()
 
 _ID = r"(?:eng D\d{1,2}|design \d[A-D]|outside #\d{1,2}|[A-Z]{1,2}\d{1,3}[a-d]?|\d[A-D])"
 _SEP = r"(?:, | and | ?/ ?| ?\+ ?|-|–)"
-GROUP = re.compile(rf"\b(PRD|gap|ui|serve|web) ({_ID}(?:{_SEP}{_ID})*)\b")
+GROUP = re.compile(rf"\b(PRD|gap|ui|serve|web|infra|sap) ({_ID}(?:{_SEP}{_ID})*)\b")
 _TOKEN = re.compile(rf"({_ID})|([-–])")
 # Citation shapes from before the prefixes; none may remain once groups are removed.
 LEGACY = re.compile(

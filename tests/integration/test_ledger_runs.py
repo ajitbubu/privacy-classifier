@@ -6,14 +6,21 @@ names only."""
 
 import json
 import os
+from dataclasses import replace
 
 import pytest
 import sqlalchemy as sa
 
 from pii_app.audit.keys import KeyRing, LedgerKey
+from pii_app.connectors.base import AssetRef
+from pii_app.connectors.partition import PartitionChunk, PartitionPlan, PartitionSpec
+from pii_app.connectors.sap_contract import S4HANA_ODATA_V2
+from pii_app.connectors.sql import rows_result
 from pii_app.jobs import ledger
 from pii_app.jobs.jobs import Job, JobConfigError, RunnerConfig, run_job
+from pii_app.jobs.tasks import object_key
 from pii_app.pipeline import Pipeline
+from pii_app.schema import RecordIdentity
 from pii_app.settings import Settings
 from pii_app.store import store as store_mod
 from pii_app.store.store import Store, StoreError
@@ -96,6 +103,201 @@ def found(store, name):
 
 def latest(store, name):
     return store.latest_run(store.ensure_source(name, "fs"), ("completed", "partial"))
+
+
+def test_a_snapshot_partition_plan_is_read_staged_and_published_by_ledger_workers(
+        store, share, monkeypatch):
+    consistency_id = "f" * 64
+    records = [f"person{index}@example.test" for index in range(4)]
+
+    class PartitionedSource:
+        kind = "fs"
+        mode = "full"
+        sap_capabilities = replace(S4HANA_ODATA_V2, partitioning="stable_key_ranges",
+                                   consistent_snapshot=True)
+
+        def list_assets(self):
+            yield AssetRef("SAP/CRM/CONTACT", "CONTACT", "asset-digest",
+                           {"kind": "table", "column_names": ["Email"]})
+
+        def plan_partitions(self, _ref):
+            return PartitionPlan("mock-plan-v1", consistency_id, (
+                PartitionSpec("a" * 64, {"start": 0, "stop": 2}),
+                PartitionSpec("b" * 64, {"start": 2, "stop": 4}),
+            ), complete_enumeration=True, disjoint=True, snapshot_consistent=True)
+
+        def read_partition(self, _ref, descriptor, checkpoint):
+            assert checkpoint is None
+            start, stop = descriptor["start"], descriptor["stop"]
+            rows = [(value,) for value in records[start:stop]]
+            identities = [RecordIdentity(key_id=KEYRING.active,
+                                         digest=KEYRING.mac("test-row", str(index)))
+                          for index in range(start, stop)]
+            docs, _coverage, metadata = rows_result(
+                [("Email", "VARCHAR")], rows, len(rows), False, "full", {}, mask=lambda x: x,
+                retention_rules=[], now_ms=0, record_identities=identities)
+            yield PartitionChunk(tuple(docs), f"cursor-{stop}", consistency_id,
+                                 complete=True,
+                                 coverage={"read": len(rows), "complete": True},
+                                 table_profile=metadata["column_profile"])
+
+    source = PartitionedSource()
+    monkeypatch.setattr(ledger, "build_connector", lambda _job, _keyring: source)
+    queued = ledger.start_ledger_run(job("snapshot-partitioned", share), store=store,
+                                     pipeline=Pipeline(), keyring=KEYRING, settings=SETTINGS,
+                                     config=CONFIG, ledger_key=KEY)
+    run_worker = worker(store)
+    assert run_worker.step()  # discovery
+    assert run_worker.step()  # admission, read, and publish the partitions
+    assert run_worker.step()  # second partition commits
+    assert run_worker.step()  # run settles after atomic publication
+    completed = store.run(queued.run_id)
+    assert completed.status == "completed"
+    assert completed.summary["assets"]["scanned"] == 1
+    assert completed.summary["new_findings"] == 4
+    source_id = store.source_id("snapshot-partitioned")
+    assets = store.assets_for_source(source_id)
+    assert len(assets) == 1
+    assert assets[0].coverage == "full"
+    assert assets[0].asset_metadata["snapshot_consistent"] is True
+    findings = [finding for finding in store.findings_for_source(source_id)
+                if finding.entity == "EMAIL"]
+    assert len(findings) == 4
+    assert len({finding.record_identity_digest for finding in findings}) == 4
+    with store.engine.connect() as conn:
+        plans = conn.execute(sa.select(store_mod.partition_plans.c.publication_status,
+                                       store_mod.partition_plans.c.expected_parts)
+                             .where(store_mod.partition_plans.c.run_id == queued.run_id)).all()
+    assert [(plan.publication_status, plan.expected_parts) for plan in plans] == [
+        ("published", 2)]
+
+
+def test_a_partition_worker_resumes_from_its_sealed_checkpoint(store, share, monkeypatch):
+    consistency_id = "e" * 64
+    records = ["first@example.test", "second@example.test"]
+    calls = []
+
+    class PartitionedSource:
+        kind = "fs"
+        mode = "full"
+        sap_capabilities = replace(S4HANA_ODATA_V2, partitioning="stable_key_ranges",
+                                   consistent_snapshot=True)
+
+        def list_assets(self):
+            yield AssetRef("SAP/CRM/CONTACT", "CONTACT", "asset-digest",
+                           {"kind": "table", "column_names": ["Email"]})
+
+        def plan_partitions(self, _ref):
+            return PartitionPlan("mock-resume-v1", consistency_id,
+                                 (PartitionSpec("c" * 64, {"scope": "all"}),),
+                                 complete_enumeration=True, disjoint=True,
+                                 snapshot_consistent=True)
+
+        def read_partition(self, _ref, _descriptor, checkpoint):
+            calls.append(checkpoint)
+            if checkpoint is None:
+                docs, _coverage, _metadata = rows_result(
+                    [("Email", "VARCHAR")], [(records[0],)], 1, False, "full", {},
+                    mask=lambda x: x, retention_rules=[], now_ms=0,
+                    record_identities=[RecordIdentity(
+                        key_id=KEYRING.active, digest=KEYRING.mac("test-row", "0"))])
+                yield PartitionChunk(tuple(docs), "cursor-1", consistency_id)
+                raise RuntimeError("synthetic worker loss after committed page")
+            assert checkpoint == "cursor-1"
+            docs, _coverage, metadata = rows_result(
+                [("Email", "VARCHAR")], [(records[1],)], 1, False, "full", {},
+                mask=lambda x: x, retention_rules=[], now_ms=0,
+                record_identities=[RecordIdentity(
+                    key_id=KEYRING.active, digest=KEYRING.mac("test-row", "1"))])
+            yield PartitionChunk(tuple(docs), "cursor-2", consistency_id, complete=True,
+                                 coverage={"read": 2, "complete": True},
+                                 table_profile=metadata["column_profile"])
+
+    source = PartitionedSource()
+    monkeypatch.setattr(ledger, "build_connector", lambda _job, _keyring: source)
+    queued = ledger.start_ledger_run(job("snapshot-partition-resume", share), store=store,
+                                     pipeline=Pipeline(), keyring=KEYRING, settings=SETTINGS,
+                                     config=CONFIG, ledger_key=KEY)
+    run_worker = worker(store)
+    assert run_worker.step()  # discovery
+    assert run_worker.step()  # admission and first page
+    assert calls == [None]
+    store.clock.now += int(CONFIG.stale_after_seconds * 1000) + 1
+    assert run_worker.step()  # reclaim from the sealed cursor and publish
+    assert run_worker.step()  # settle the run
+    assert calls == [None, "cursor-1"]
+    assert store.run(queued.run_id).status == "completed"
+    assert len(store.assets_for_source(store.source_id("snapshot-partition-resume"))) == 1
+    findings = [finding for finding in store.findings_for_source(
+        store.source_id("snapshot-partition-resume")) if finding.entity == "EMAIL"]
+    assert len(findings) == 2
+
+
+def test_a_partition_worker_pauses_at_a_page_boundary_and_resumes(store, share, monkeypatch):
+    consistency_id = "d" * 64
+    calls = []
+    run_id = None
+
+    class PartitionedSource:
+        kind = "fs"
+        mode = "full"
+        sap_capabilities = replace(S4HANA_ODATA_V2, partitioning="stable_key_ranges",
+                                   consistent_snapshot=True)
+
+        def list_assets(self):
+            yield AssetRef("SAP/CRM/CONTACT", "CONTACT", "asset-digest",
+                           {"kind": "table", "column_names": ["Email"]})
+
+        def plan_partitions(self, _ref):
+            return PartitionPlan("mock-pause-v1", consistency_id,
+                                 (PartitionSpec("d" * 64, {"scope": "all"}),),
+                                 complete_enumeration=True, disjoint=True,
+                                 snapshot_consistent=True)
+
+        def read_partition(self, _ref, _descriptor, checkpoint):
+            calls.append(checkpoint)
+            index = 0 if checkpoint is None else 1
+            email = f"resume{index}@example.test"
+            docs, _coverage, metadata = rows_result(
+                [("Email", "VARCHAR")], [(email,)], 1, False, "full", {},
+                mask=lambda x: x, retention_rules=[], now_ms=0,
+                record_identities=[RecordIdentity(
+                    key_id=KEYRING.active, digest=KEYRING.mac("test-row", str(index)))])
+            if checkpoint is None:
+                yield PartitionChunk(tuple(docs), "cursor-1", consistency_id)
+                store.control_run(run_id, "pause", "operator")
+                next_docs, _coverage, next_metadata = rows_result(
+                    [("Email", "VARCHAR")], [("resume1@example.test",)], 1, False,
+                    "full", {}, mask=lambda x: x, retention_rules=[], now_ms=0,
+                    record_identities=[RecordIdentity(
+                        key_id=KEYRING.active, digest=KEYRING.mac("test-row", "1"))])
+                yield PartitionChunk(tuple(next_docs), "cursor-2", consistency_id,
+                                     complete=True, coverage={"read": 2, "complete": True},
+                                     table_profile=next_metadata["column_profile"])
+            else:
+                assert checkpoint == "cursor-1"
+                yield PartitionChunk(tuple(docs), "cursor-2", consistency_id,
+                                     complete=True, coverage={"read": 2, "complete": True},
+                                     table_profile=metadata["column_profile"])
+
+    source = PartitionedSource()
+    monkeypatch.setattr(ledger, "build_connector", lambda _job, _keyring: source)
+    queued = ledger.start_ledger_run(job("snapshot-partition-pause", share), store=store,
+                                     pipeline=Pipeline(), keyring=KEYRING, settings=SETTINGS,
+                                     config=CONFIG, ledger_key=KEY)
+    run_id = queued.run_id
+    run_worker = worker(store)
+    assert run_worker.step()  # discovery
+    assert run_worker.step()  # first page requests pause; second page is not consumed
+    assert run_worker.step()  # pause settles with the partition queued
+    assert store.run(queued.run_id).status == "paused"
+    assert store.partition_counts(queued.run_id, object_key(KEY, queued.run_id,
+        "SAP/CRM/CONTACT"), "mock-pause-v1") == {"ready": 1, "expected": 1}
+    assert store.control_run(queued.run_id, "resume", "operator") == "resumed"
+    assert run_worker.step()  # resumes from the last committed cursor
+    assert run_worker.step()  # publish and complete
+    assert calls == [None, "cursor-1"]
+    assert store.run(queued.run_id).summary["assets"]["scanned"] == 1
 
 
 def test_a_ledger_run_finds_exactly_what_a_run_finds(store, share):
@@ -183,7 +385,11 @@ def test_a_file_that_cannot_be_read_makes_the_run_partial(store, share, monkeypa
     assert run.status == "partial" and run.summary["failures"] == {"asset_unreadable": 1}
 
 
-def test_an_object_whose_read_crashes_fails_and_the_worker_lives(store, share, monkeypatch):
+# sap R9: a ValueError in an ordinary read is task_crashed and retried too, never the SAP
+# partition plan's code (it used to fail the object at once as sap_partition_plan_invalid)
+@pytest.mark.parametrize("error", [RuntimeError("a bug"), ValueError("not json")])
+def test_an_object_whose_read_crashes_fails_and_the_worker_lives(store, share, monkeypatch,
+                                                                 error):
     """gap T114: an error no one expected (a connector's bug) fails that task, tried again up to
     its attempts, never the worker: one object would otherwise end every worker that claims it."""
     from pii_app.connectors.fs import FsConnector
@@ -192,7 +398,7 @@ def test_an_object_whose_read_crashes_fails_and_the_worker_lives(store, share, m
 
     def read(self, ref):
         if ref.filename == "people.csv":
-            raise RuntimeError("a bug")
+            raise error
         return real(self, ref)
 
     monkeypatch.setattr(FsConnector, "read", read)

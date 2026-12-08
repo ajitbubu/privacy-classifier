@@ -302,13 +302,21 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     only the generation listed, gap T136) and Realtime
     Database top-level keys; a service account's JWT (gdrive.signed_assertion) with the chosen
     parts' scopes, viewer roles; a part not set up counted; not yet run on a real project
-  - odata.py (gap T102, T103): the OData v2 JSON reader both SAP connectors share: the service
-    document's entity sets, $top/$skip pages or __next (only under the service root, else
+  - odata.py (gap T102, T103): the OData v2 and v4 JSON reader both SAP connectors share: the service
+    document's entity sets, $top/$skip pages or __next / V4 nextLink (only under the service root, else
     next_link_unexpected), $count; rows through sql.rows_result, columns from the first record
-    (no __metadata, no navigation), complex values as JSON text, /Date(ms)/ as ISO text
-  - s4hana.py (gap T102): S/4HANA's OData v2 APIs (default API_BUSINESS_PARTNER); one asset per
+    (no __metadata, no navigation), complex values as JSON text, /Date(ms)/ as ISO text; EDMX
+    keys order the read and give keyed record identities; a full read past one read's limit is
+    ODataParts (sap R6), its server cursor sealed under PII_LEDGER_KEY_FILE and resumed, a $skip
+    offset never kept (a read on $skip pages restarts; sap R9)
+  - s4hana.py (gap T102): S/4HANA's OData v2 or v4 APIs (`odata_version`, v2 default; default
+    API_BUSINESS_PARTNER); one asset per
     entity set of each service; Basic or OAuth 2.0 client credentials (exactly one), sap-client;
     services missing or refused counted; not yet run on a real system
+  - sap_contract.py (sap R4, R19): each SAP adapter's SapCapabilities (modes, bounded and
+    resumable reads, snapshot, partitioning, resume strategy, contract version); the runner checks
+    the mode against it and records the read plan; partition.py: the provider contract for
+    snapshot-consistent partition reads (no SAP adapter declares one; docs/specs/sap-connector-spec.md)
   - successfactors.py (gap T103): SuccessFactors OData v2 (<api_url>/odata/v2, api_url on SAP's
     SuccessFactors hosts); one asset per entity (User, PerPerson, PerEmail...), one unreadable
     counted; OAuth 2.0 SAML bearer (assertion signed here, RSA-SHA256, exclusive canonical bytes
@@ -383,6 +391,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   data type and source type; no file says so, a broken one is that error); a reviewer's Not
   Sensitive on an element suppresses its findings linked to the review (store element_reviews,
   element_review_events, suppressions.element_review_id, migration 0037), its undo lifts only those
+- Source revocation (sap R18): POST /v1/sources/{name}/revoke (and deleting a saved source) writes
+  a name tombstone, removes saved credentials, stops and fences the run, cancels queued work and
+  hides the source's results; nothing is purged yet (`purge: pending_retention_policy`)
 - Suppressions (reviewer false-positive marks): /v1/findings/{id}/suppression and
   /v1/sources/{job}/suppressions in api.py; named key only; never lower a tier
 
@@ -415,6 +426,10 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   out a database that drops, and drills kill a worker, cut the database and restore it mid-run (gap T133);
   a ledger run's summary keeps the connector's counters as run_job's does, and S3 ledger runs are
   compared with plain ones as file shares are (gap T134)
+  SAP work (docs/specs/sap-connector-spec.md): expiring provider concurrency permits (migration 0047),
+  provider partition plans and manifests (0048), provisional partition findings (0049), keyed record
+  identities on findings (0050), source revocation tombstones (0051), partition plan outcomes
+  (0052) and Retry-After on partition claims (0053)
 - store/migrations/: Alembic schema versions
 
 ### Other
@@ -466,7 +481,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - One run shared by many workers (gap T114; PostgreSQL and PII_LEDGER_KEY_FILE): privacy-scan run --job a.yaml --ledger,
   then python -m pii_app.worker --role all on each machine (jobs/ledger.py); on a schedule: privacy-scan serve --job a.yaml --ledger
   (gap T129: due full runs queued for the workers, watch and change-feed runs kept in serve); or per job,
-  `ledger: true` in the job file (gap T130, fs and s3 only): plain run and serve queue that job's full runs
+  `ledger: true` in the job file (gap T130: fs, s3; sap R9: also sql, s4hana, successfactors, sap_rfc; jobs.LEDGER_KINDS): plain run and serve queue that job's full runs
 - Inventory report: privacy-scan report --job job.yaml [--format html|jsonl|summary] [--out file]
 - Operations: privacy-scan runs --job job.yaml | privacy-scan sources test --job job.yaml
 - Where the data is, before a large scan (gap T111): privacy-scan sources estate --job a.yaml [--job b.yaml] (listing counts and bytes; SQL tables' and MongoDB collections' catalogue estimates and bytes apart, gap T139; reads no content)
@@ -593,3 +608,24 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 Read DESIGN.md before visual or UI work: it defines the fonts, colors, spacing, and
 aesthetic direction. Ask the user before departing from it. When reviewing or QA-ing
 UI, flag code that doesn't match DESIGN.md.
+
+## Harness: privacy-classifier
+
+**Goal:** take each request to a reviewed, tested change, a verified app flow, or an evidenced
+answer about a run, within the rules above.
+
+**Spec process:** this repo's own (docs/specs/ and the task IDs in docs/plans/, citation rules in
+docs/specs/README.md); the orchestrator finds or writes the spec item in its prepare phase and
+asks the user what the spec cannot settle.
+
+**Entry point (applies to every prompt in this repo):** Invoke the `privacy-classifier-orchestrator`
+skill before responding to any request: new work, a follow-up, a re-run, a question, or a change to
+a previous result. It is the single entry point, so one place stays responsible for privacy-classifier
+work and its history. It is also cheap for small requests: the orchestrator answers trivial or
+off-topic prompts directly and runs the full team only when the work warrants it. The rules
+above still override it.
+
+**Change history:**
+| Date | Change | Target | Reason |
+|------|--------|--------|--------|
+| 2026-12-07 | Initial setup: four agents, orchestrator, tools registry, setup check | All | user ran harness-setup |

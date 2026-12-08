@@ -12,10 +12,12 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+import sqlalchemy as sa
 
 from pii_app.connectors import budget
 from pii_app.connectors.budget import Budget, Deferred, retry_wait
 from pii_app.connectors.http import Http, HttpStatus
+from pii_app.jobs.jobs import Job, source_budget
 from pii_app.store import store as store_mod
 from pii_app.store.store import Store
 
@@ -35,6 +37,124 @@ def store(tmp_path):
     opened = Store(url, clock=Clock())
     yield opened
     opened.close()
+
+
+def test_sap_sources_share_rate_limit_scope_by_system_and_tenant():
+    s4_a = Job.model_validate({"version": 1, "name": "one", "source": {
+        "kind": "s4hana", "base_url": "https://sap-one.example",
+        "username": "scan", "password_secret": "/secret"}})
+    s4_b = Job.model_validate({"version": 1, "name": "two", "source": {
+        "kind": "s4hana", "base_url": "https://sap-one.example",
+        "username": "other", "password_secret": "/secret-2"}})
+    s4_other = Job.model_validate({"version": 1, "name": "three", "source": {
+        "kind": "s4hana", "base_url": "https://sap-two.example",
+        "username": "scan", "password_secret": "/secret"}})
+    sf_a = Job.model_validate({"version": 1, "name": "sf-one", "source": {
+        "kind": "successfactors", "api_url": "https://api4.successfactors.com",
+        "company_id": "ACME", "client_id": "app-1", "user_id": "scanner",
+        "private_key_secret": "/key"}})
+    sf_b = Job.model_validate({"version": 1, "name": "sf-two", "source": {
+        "kind": "successfactors", "api_url": "https://api4.successfactors.com",
+        "company_id": "OTHER", "client_id": "app-1", "user_id": "scanner",
+        "private_key_secret": "/key"}})
+    assert source_budget(s4_a, object()).scope == source_budget(s4_b, object()).scope
+    assert source_budget(s4_a, object()).scope != source_budget(s4_other, object()).scope
+    assert source_budget(sf_a, object()).scope != source_budget(sf_b, object()).scope
+
+
+def test_hana_sql_jobs_share_the_database_host_budget_without_exposing_credentials(tmp_path):
+    first_url = tmp_path / "first.url"
+    second_url = tmp_path / "second.url"
+    other_url = tmp_path / "other.url"
+    first_url.write_text("hana://scanner:first-secret@hana.internal:30015")
+    second_url.write_text("hana://different:second-secret@hana.internal:30015")
+    other_url.write_text("hana://scanner:first-secret@hana-2.internal:30015")
+
+    def hana_job(name, secret):
+        return Job.model_validate({"version": 1, "name": name, "requests_per_minute": 30,
+                                   "source": {"kind": "sql", "url_secret": str(secret),
+                                              "mode": "full", "max_concurrent_requests": 2}})
+
+    first = source_budget(hana_job("first", first_url), object())
+    second = source_budget(hana_job("second", second_url), object())
+    other = source_budget(hana_job("other", other_url), object())
+    assert first.scope == second.scope and first.scope != other.scope
+    assert "first-secret" not in first.scope and "second-secret" not in second.scope
+    assert first.max_concurrent == 2
+
+
+def test_provider_connection_slots_are_shared_renewable_and_expire(store, tmp_path):
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    other_worker = Store(url, clock=store.clock)
+    try:
+        first = store.acquire_provider_slot("hana-host", 1, 10_000)
+        assert first is not None
+        assert other_worker.acquire_provider_slot("hana-host", 1, 10_000) is None
+        store.clock.now += 9_000
+        assert store.renew_provider_slot("hana-host", first, 10_000)
+        assert other_worker.acquire_provider_slot("hana-host", 1, 10_000) is None
+        store.clock.now += 10_001
+        replacement = other_worker.acquire_provider_slot("hana-host", 1, 10_000)
+        assert replacement is not None
+        assert not store.renew_provider_slot("hana-host", first, 10_000)
+        other_worker.release_provider_slot("hana-host", replacement)
+
+        barrier = threading.Barrier(3)
+        claimed = []
+        result_lock = threading.Lock()
+
+        def race(worker_store):
+            barrier.wait()
+            token = worker_store.acquire_provider_slot("hana-race", 1, 10_000)
+            with result_lock:
+                claimed.append((worker_store, token))
+
+        one = threading.Thread(target=race, args=(store,))
+        two = threading.Thread(target=race, args=(other_worker,))
+        one.start()
+        two.start()
+        barrier.wait()
+        one.join()
+        two.join()
+        winners = [(worker_store, token) for worker_store, token in claimed if token is not None]
+        assert len(winners) == 1
+        winner_store, winner_token = winners[0]
+        winner_store.release_provider_slot("hana-race", winner_token)
+    finally:
+        other_worker.close()
+
+
+def test_provider_slot_migration_upgrades_existing_stores(tmp_path):
+    url = f"sqlite:///{tmp_path / 'upgrade.db'}"
+    assert store_mod.migrate(url, revision="0046") == "0046"
+    assert store_mod.migrate(url) == "0053"
+    upgraded = Store(url)
+    try:
+        token = upgraded.acquire_provider_slot("scope", 1, 10_000)
+        assert token is not None
+        upgraded.release_provider_slot("scope", token)
+    finally:
+        upgraded.close()
+
+
+def test_partition_migrations_can_roll_back_and_forward(tmp_path):
+    url = f"sqlite:///{tmp_path / 'partition-migration.db'}"
+    assert store_mod.migrate(url) == "0053"
+    with store_mod.create_store_engine(url).connect() as conn:
+        assert "partition_manifests" in sa.inspect(conn).get_table_names()
+        assert "partition_findings" in sa.inspect(conn).get_table_names()
+    assert store_mod.migrate(url, revision="0048") == "0048"
+    with store_mod.create_store_engine(url).connect() as conn:
+        assert "partition_manifests" in sa.inspect(conn).get_table_names()
+        assert "partition_findings" not in sa.inspect(conn).get_table_names()
+    assert store_mod.migrate(url) == "0053"
+    with store_mod.create_store_engine(url).connect() as conn:
+        assert "partition_findings" in sa.inspect(conn).get_table_names()
+        finding_columns = {column["name"] for column in sa.inspect(conn).get_columns("findings")}
+        provisional_columns = {column["name"] for column in
+                               sa.inspect(conn).get_columns("partition_findings")}
+        assert {"record_identity_key_id", "record_identity_digest"} <= finding_columns
+        assert {"record_identity_key_id", "record_identity_digest"} <= provisional_columns
 
 
 @pytest.fixture
@@ -106,11 +226,13 @@ def test_a_long_retry_after_is_deferred_for_every_worker_never_slept(store, serv
     with budget.using(first), pytest.raises(HttpStatus) as error:
         get(a, url)
     assert error.value.status == 429 and slept_a == [] and state["requests"] == 1
+    assert a.stats["provider_budget_deferrals"] == 1
     assert first.deferred_until == store.clock.now + 120_000
     other = Budget(store, "graph:tenant-1:app-1")  # another worker, the same tenant and app
     with budget.using(other), pytest.raises(HttpStatus):
         get(b, url)
     assert state["requests"] == 1 and slept_b == []  # no request while the provider waits
+    assert b.stats["provider_budget_deferrals"] == 1
     with budget.using(Budget(store, "graph:tenant-2:app-1")):
         assert get(b, url) == b"ok"  # another tenant is not held
     store.clock.now += 121_000
@@ -122,13 +244,17 @@ def test_a_short_retry_after_is_slept_by_every_worker_of_the_scope(store, server
     state, url = server
     state["answers"] = [(503, "5")]
     slept_a, slept_b = [], []
+    client_a = worker(store, slept_a)
     with budget.using(Budget(store, "source:crm")):
-        assert get(worker(store, slept_a), url) == b"ok"
+        assert get(client_a, url) == b"ok"
     assert slept_a == [5.0] and state["requests"] == 2
+    assert client_a.stats["throttle_retry_wait_ms"] == 5_000
     store.clock.now -= 3_000  # another worker, two seconds into the provider's five
+    client_b = worker(store, slept_b)
     with budget.using(Budget(store, "source:crm")):
-        assert get(worker(store, slept_b), url) == b"ok"
+        assert get(client_b, url) == b"ok"
     assert slept_b == [3.0]
+    assert client_b.stats["provider_budget_wait_ms"] == 3_000
 
 
 def test_a_date_past_the_sleep_limit_is_deferred(store, server):

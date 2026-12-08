@@ -89,6 +89,35 @@ const SOURCE_KINDS: Record<string, string> = {
 };
 const kindName = (kind: string) => SOURCE_KINDS[kind] ?? kind;
 
+function sapTelemetryText(run: SourceRun): string | null {
+  const metrics = run.sap_telemetry;
+  if (!metrics) return null;
+  const parts: string[] = [];
+  if (metrics.http_requests != null) parts.push(`HTTP requests: ${metrics.http_requests}`);
+  if (metrics.http_failures) parts.push(`HTTP failures: ${metrics.http_failures}`);
+  if (metrics.throttled_retries) parts.push(`Throttle retries: ${metrics.throttled_retries}`);
+  if (metrics.auth_renewals) parts.push(`Auth renewals: ${metrics.auth_renewals}`);
+  if (metrics.cursor_expired_restarts) parts.push(`Cursor restarts: ${metrics.cursor_expired_restarts}`);
+  if (metrics.provider_budget_wait_ms) {
+    parts.push(`Provider wait: ${(metrics.provider_budget_wait_ms / 1000).toFixed(1)}s`);
+  }
+  if (metrics.throttle_retry_wait_ms) {
+    parts.push(`Retry-After wait: ${(metrics.throttle_retry_wait_ms / 1000).toFixed(1)}s`);
+  }
+  if (metrics.provider_budget_deferrals) {
+    parts.push(`Deferred waits: ${metrics.provider_budget_deferrals}`);
+  }
+  return parts.length ? parts.join(" · ") : null;
+}
+
+function sapAssetRateText(run: SourceRun, now: number): string | null {
+  const isSap = ["s4hana", "successfactors", "sap_rfc", "hana"].includes(run.kind)
+    || Boolean(run.sap_telemetry);
+  const elapsed = (run.finished_ms ?? now) - run.started_ms;
+  if (!isSap || !run.assets_done || elapsed <= 0) return null;
+  return `Average run rate: ${(run.assets_done * 1000 / elapsed).toFixed(2)} objects/s`;
+}
+
 /** web W22: when a scheduled source runs, in words. Only `serve` repeats a job. */
 export function scheduleText(schedule: { interval_minutes: number | null; hint: string | null;
                                          watch: boolean }): string {
@@ -243,7 +272,8 @@ export function RunningScans() {
       const elapsed = formatDuration(ended - run.started_ms);
       return {
         key: `run:${run.id}`, tab: under, name: run.source, link: runLink(run),
-        sub: [kindName(run.kind), total != null ? `${total.toLocaleString()} ${total === 1 ? "file" : "files"}` : null]
+        sub: [kindName(run.kind), total != null ? `${total.toLocaleString()} ${total === 1 ? "file" : "files"}` : null,
+          sapAssetRateText(run, now), sapTelemetryText(run)]
           .filter(Boolean).join(" · "),
         source: run.kind, state,
         note: run.stale ? "The worker is not running this scan; Stop ends it"  // web W92

@@ -31,7 +31,7 @@ import time
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from cryptography.exceptions import UnsupportedAlgorithm
@@ -41,7 +41,8 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from ..schema import Document
 from .base import AssetReadError, AssetRef, SourceError, read_secret
 from .http import LOCAL_HOSTS, Http, HttpStatus, check_endpoint
-from .odata import NAME, ODataService, read_error, scan_set, source_error
+from .odata import NAME, ODataParts, ODataService, read_error, scan_set, source_error
+from .sap_contract import SUCCESSFACTORS_ODATA
 
 HOSTS = (".successfactors.com", ".successfactors.eu", ".sapsf.com", ".sapsf.eu", ".sapsf.cn")
 DEFAULT_ENTITIES = ["User", "PerPerson", "PerPersonal", "PerEmail", "PerPhone", "PerAddressDEFLT",
@@ -73,6 +74,37 @@ def check_api_url(api_url: str) -> str:
             or parts.username or parts.port):
         raise SourceError("successfactors_host_unexpected")
     return url
+
+
+def effective_date_query(as_of_date: str | None, from_date: str | None,
+                         to_date: str | None, filter_parent_date: bool = False) -> dict[str, str]:
+    """SAP's effective-dating OData parameters; history must have a bounded date range."""
+    def checked(value: str | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            parsed = date.fromisoformat(value)
+        except ValueError:
+            raise SourceError("successfactors_effective_date_invalid") from None
+        if parsed.isoformat() != value:
+            raise SourceError("successfactors_effective_date_invalid")
+        return value
+
+    as_of = checked(as_of_date)
+    start, end = checked(from_date), checked(to_date)
+    if (as_of is not None and (start is not None or end is not None)) \
+            or ((start is None) != (end is None)):
+        raise SourceError("successfactors_effective_date_invalid")
+    if start is not None and end is not None and start > end:
+        raise SourceError("successfactors_effective_date_invalid")
+    query: dict[str, str] = {}
+    if as_of is not None:
+        query["asOfDate"] = as_of
+    elif start is not None and end is not None:
+        query.update(fromDate=start, toDate=end)
+    if filter_parent_date:
+        query["filterParentDate"] = "true"
+    return query
 
 
 def auth_method(client_id: str | None, user_id: str | None, private_key_secret: str | None,
@@ -203,10 +235,13 @@ def saml_assertion(key: rsa.RSAPrivateKey, *, user_id: str, api_key: str, recipi
 
 class SuccessFactorsConnector:
     kind = "successfactors"
+    sap_capabilities = SUCCESSFACTORS_ODATA
     resample = True  # records change in place: never skipped as unchanged (gap O1)
 
     def __init__(self, *, api_url: str, company_id: str, entities: list[str] | None = None,
                  mode: str = "sampled", sample_rows: int = 1000, client_id: str | None = None,
+                 as_of_date: str | None = None, from_date: str | None = None,
+                 to_date: str | None = None, filter_parent_date: bool = False,
                  user_id: str | None = None, private_key_secret: str | None = None,
                  username: str | None = None, password_secret: str | None = None,
                  mask: Callable[[str], str] = lambda name: name,
@@ -221,6 +256,18 @@ class SuccessFactorsConnector:
         self.entities = list(dict.fromkeys(entities if entities is not None else DEFAULT_ENTITIES))
         if not all(NAME.match(name) for name in self.entities):
             raise SourceError("successfactors_entity_invalid")
+        self.effective_query = effective_date_query(as_of_date, from_date, to_date,
+                                                    filter_parent_date)
+        if as_of_date is not None:
+            self.effective_dating = {"mode": "as_of", "as_of_date": as_of_date,
+                                     "filter_parent_date": filter_parent_date}
+        elif from_date is not None:
+            self.effective_dating = {"mode": "date_range", "from_date": from_date,
+                                     "to_date": to_date,
+                                     "filter_parent_date": filter_parent_date}
+        else:
+            self.effective_dating = {"mode": "provider_default_today",
+                                     "filter_parent_date": filter_parent_date}
         self.mode, self.sample_rows = mode, sample_rows
         self.mask = mask
         self.retention_rules: list[Any] = []  # set by the runner (gap O3)
@@ -230,7 +277,8 @@ class SuccessFactorsConnector:
         self._basic: str | None = None
         self._token: str | None = None
         self._service = ODataService(f"{self.api_url}/odata/v2", http=self._http,
-                                     authorization=self._authorization)
+                                     authorization=self._authorization,
+                                     query=self.effective_query)
 
     # --- signing in ---------------------------------------------------------------------
     def _authorization(self, renew: bool) -> str | None:
@@ -287,7 +335,11 @@ class SuccessFactorsConnector:
         for name in names:
             self.stats["entities"] += 1
             yield AssetRef(locator=name, filename=f"{name}.sqltable",
-                           digest=f"successfactors:{self.mode}", metadata={"kind": "table"})
+                           digest=("successfactors:" + self.mode + ":" + hashlib.sha256(
+                               json.dumps(self.effective_dating, sort_keys=True,
+                                          separators=(",", ":")).encode()).hexdigest()),
+                           metadata={"kind": "table",
+                                     "effective_dating": self.effective_dating})
 
     def refs_for(self, locators: list[str]) -> list[AssetRef]:  # no change watch for records
         raise SourceError("watch_not_supported")
@@ -308,12 +360,19 @@ class SuccessFactorsConnector:
     def read(self, ref: AssetRef) -> bytes:
         raise AssetReadError("sql_tables_are_read_as_rows")
 
-    def scan(self, ref: AssetRef) -> tuple[list[Document], str, dict[str, Any]]:
+    def scan(self, ref: AssetRef, *, checkpoint: str | None = None,
+             checkpoint_key: Any = None, checkpoint_context: str | None = None,
+             start_part: int = 0, record_fingerprinter: Any = None
+             ) -> tuple[list[Document] | ODataParts, str, dict[str, Any]]:
         """(documents, coverage, extra metadata) for one entity, as SqlConnector.scan."""
         name = self._entity(ref)
         try:
             return scan_set(self._service, name, mode=self.mode, sample_rows=self.sample_rows,
                             mask=self.mask, retention_rules=self.retention_rules,
-                            now_ms=self.now_ms)
+                            now_ms=self.now_ms, checkpoint=checkpoint,
+                            checkpoint_key=checkpoint_key,
+                            checkpoint_context=checkpoint_context, start_part=start_part,
+                            read_prefix="successfactors",
+                            record_fingerprinter=record_fingerprinter)
         except HttpStatus as exc:
             raise read_error("successfactors", exc) from None

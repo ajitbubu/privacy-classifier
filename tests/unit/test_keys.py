@@ -110,7 +110,26 @@ def test_identity_excludes_key_id_and_detector(tmp_path):
     identity = finding_identity("asset-1", "csv/email", "EMAIL", fp)
     assert len(identity) == len(IDENTITY_COLUMNS)
     assert "key_id" not in IDENTITY_COLUMNS and "detector" not in IDENTITY_COLUMNS
-    assert identity == ("asset-1", "csv/email", "EMAIL", fp.normalization_version, fp.digest)
+    assert identity == ("asset-1", "csv/email", "EMAIL", fp.normalization_version, fp.digest, "")
+
+
+def test_record_identity_is_typed_stable_and_rotates_without_exposing_values(tmp_path):
+    path, keys = write_ring(tmp_path, active="k1")
+    old_ring = load_keyring(path)
+    old = old_ring.record_identity("sap:s4:business-partner", [
+        ("BusinessPartner", "00001234"), ("Client", 100)])
+    assert old.digest != old_ring.record_identity("sap:s4:business-partner", [
+        ("BusinessPartner", 1234), ("Client", 100)]).digest
+    assert old.digest != old_ring.record_identity("sap:s4:business-partner", [
+        ("BusinessPartner", "00001234"), ("Client", 101)]).digest
+    assert "00001234" not in old.model_dump_json()
+
+    path_obj = tmp_path / "keyring.json"
+    path_obj.write_text(json.dumps({"active": "k2", "keys": keys}))
+    new = load_keyring(str(path_obj)).record_identity("sap:s4:business-partner", [
+        ("BusinessPartner", "00001234"), ("Client", 100)])
+    assert new.key_id == "k2" and new.digest != old.digest
+    assert new.retired == {"k1": old.digest}
 
 
 # --- named API keys ------------------------------------------------------------

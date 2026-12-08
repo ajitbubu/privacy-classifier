@@ -17,6 +17,8 @@ afterEach(() => vi.unstubAllGlobals());
 function source(name: string, extra: Partial<SourceView> = {}): SourceView {
   return { id: name, name, kind: "sql", created_ms: 1, status: "ok",
            latest_run: { status: "completed", error_code: null, started_ms: 1, finished_ms: 2, kind: null },
+           latest_test: null,
+           last_completed_ms: 2,
            schedule: { interval_minutes: 1440, hint: null, watch: false, full_rescan_every: 7, at: null },
            next_run_ms: null, assets_scanned: 4, values: 9, top_category: "pi", risk: "high", packs: [],
            folder_source: false, scan_requested: false, saved_source: true, job_file: false,

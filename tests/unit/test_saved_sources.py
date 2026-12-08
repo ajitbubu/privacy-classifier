@@ -511,6 +511,7 @@ def test_only_an_admin_manages_saved_sources(monkeypatch, tmp_path, share):  # n
                 ("post", "/v1/saved-sources/crm-db/test", {}),
                 ("post", "/v1/saved-sources/crm-db/scan", None),
                 ("delete", "/v1/saved-sources/crm-db", None),
+                ("post", "/v1/sources/crm-db/revoke", None),
                 ("get", "/v1/saved-sources/crm-db/events", None)]:
                 kwargs = {"headers": as_(role)} | ({"json": body} if body is not None else {})
                 assert getattr(client, method)(path, **kwargs).status_code == 403, (role, path)

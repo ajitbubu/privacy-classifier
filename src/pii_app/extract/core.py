@@ -13,7 +13,7 @@ from typing import Any
 from PIL import Image
 from pypdf import PdfReader
 
-from ..schema import Anchor, Document, ScanError, Segment, Skip
+from ..schema import Anchor, Document, RecordIdentity, ScanError, Segment, Skip
 from .ocr import TesseractOCR
 
 MAX_BYTES = 10 * 1024 * 1024
@@ -415,7 +415,9 @@ def _decode_text(data: bytes) -> str:
 
 
 def table_segments(rows: Iterable[list[str]], path: str,
-                   max_cells: int | None = MAX_CELLS) -> Iterator[dict[str, Any]]:
+                   max_cells: int | None = MAX_CELLS,
+                   record_identities: Iterable[RecordIdentity | None] | None = None
+                   ) -> Iterator[dict[str, Any]]:
     """Turn table rows into segment specs: the header row once, then each data
     row as "Header: value" lines. Header text is recorded in label_spans (context,
     not findings) and each line's span in field_spans, so a finding maps to its
@@ -426,6 +428,7 @@ def table_segments(rows: Iterable[list[str]], path: str,
     header: list[str] | None = None
     names: list[str] = []
     cells = 0
+    identities = iter(record_identities) if record_identities is not None else None
     for number, row in enumerate(rows, start=1):
         cells += len(row)
         if max_cells is not None and cells > max_cells:
@@ -453,6 +456,7 @@ def table_segments(rows: Iterable[list[str]], path: str,
             continue
 
         lines, spans, field_spans, position = [], [], [], 0
+        record_identity = next(identities, None) if identities is not None else None
         for index, value in enumerate(row):
             if not value.strip():
                 continue
@@ -471,6 +475,7 @@ def table_segments(rows: Iterable[list[str]], path: str,
             "label_spans": spans,
             "field_spans": field_spans,
             "structure": path,
+            "record_identity": record_identity,
         }
 
 
@@ -1068,7 +1073,8 @@ def _batched(specs: Iterable[dict[str, Any]], method: str,
         segments.append(Segment(
             id=f"s{len(segments) + 1}", text=spec["text"], method=method,
             anchor=Anchor(path=spec["path"]), label_spans=spec["label_spans"],
-            field_spans=spec["field_spans"], structure=spec["structure"]))
+            field_spans=spec["field_spans"], structure=spec["structure"],
+            record_identity=spec.get("record_identity")))
         size += len(spec["text"])
     if segments:
         yield Document(segments=segments, warnings=list(warnings))

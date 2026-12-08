@@ -20,16 +20,21 @@ actor it identifies:
 Secrets are never logged, printed or included in exception messages.
 """
 
+import base64
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
 import stat
+from datetime import date, datetime, time
+from decimal import Decimal
 from pathlib import Path
+from uuid import UUID
 
-from ..schema import Fingerprint
+from ..schema import Fingerprint, RecordIdentity
 from .normalize import NORMALIZATION_VERSION, normalize
 
 MIN_KEY_BYTES = 32
@@ -45,6 +50,7 @@ IDENTITY_COLUMNS = (
     "entity",
     "normalization_version",
     "value_digest",
+    "record_identity_digest",
 )
 
 
@@ -191,6 +197,49 @@ class KeyRing:
             },
         )
 
+    def record_identity(self, purpose: str,
+                        values: list[tuple[str, object]]) -> RecordIdentity:
+        """Pseudonymize stable source key values; raw keys never leave this call."""
+        encoded = json.dumps([[name, _identity_value(value)] for name, value in values],
+                             separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        prefix = "\x00".join(("record:v1", purpose, encoded)).encode("utf-8")
+        digests = {key_id: hmac.new(key, prefix, hashlib.sha256).hexdigest()
+                   for key_id, key in self._keys.items()}
+        return RecordIdentity(key_id=self.active, digest=digests[self.active],
+                              retired={key_id: digest for key_id, digest in digests.items()
+                                       if key_id != self.active})
+
+
+def _identity_value(value: object) -> list[str | None]:
+    """Encode a supported key scalar with its type so `1`, `1.0`, and `"1"` differ."""
+    if value is None:
+        return ["null", None]
+    if isinstance(value, bool):
+        return ["bool", "true" if value else "false"]
+    if isinstance(value, int):
+        return ["int", str(value)]
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("record_identity_value_unsupported")
+        return ["float", value.hex()]
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError("record_identity_value_unsupported")
+        return ["decimal", str(value)]
+    if isinstance(value, datetime):
+        return ["datetime", value.isoformat()]
+    if isinstance(value, date):
+        return ["date", value.isoformat()]
+    if isinstance(value, time):
+        return ["time", value.isoformat()]
+    if isinstance(value, UUID):
+        return ["uuid", str(value)]
+    if isinstance(value, str):
+        return ["str", value]
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return ["bytes", base64.b64encode(bytes(value)).decode("ascii")]
+    raise ValueError("record_identity_value_unsupported")
+
 
 def load_keyring(path: str | None) -> KeyRing:
     data = _read_json(path, "hmac_key_unavailable")
@@ -216,8 +265,9 @@ def load_keyring(path: str | None) -> KeyRing:
 
 
 def finding_identity(
-    asset_id: str, structural_path: str, entity: str, fingerprint: Fingerprint
-) -> tuple[str, str, str, str, str]:
+    asset_id: str, structural_path: str, entity: str, fingerprint: Fingerprint,
+    record_identity: RecordIdentity | None = None,
+) -> tuple[str, str, str, str, str, str]:
     """The identity of one finding across runs, in IDENTITY_COLUMNS order."""
     return (
         asset_id,
@@ -225,6 +275,7 @@ def finding_identity(
         entity,
         fingerprint.normalization_version,
         fingerprint.digest,
+        record_identity.digest if record_identity is not None else "",
     )
 
 

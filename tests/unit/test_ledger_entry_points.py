@@ -101,9 +101,7 @@ def test_serve_ledger_refuses_a_job_copied_after_each_run(tmp_path, monkeypatch,
     assert code == 2 and "ledger_unsupported transform.after_each_run" in capsys.readouterr().err
 
 
-# gap T130 (infra R29): distributed mode chosen per job. `ledger: true` (file shares and S3 first)
-# sends `run` and `serve` of that job to the ledger, which needs PostgreSQL; its changes runs stay
-# plain; any other source kind is refused in the job file
+# Distributed mode is selected per job; ledger runs need PostgreSQL and its changes runs stay plain.
 def _cli(tmp_path, monkeypatch, argv, **extra):
     import json
     import secrets
@@ -142,14 +140,55 @@ def test_a_changes_run_of_a_ledger_job_stays_plain(tmp_path, monkeypatch, capsys
     assert "job_changes_off" in err and "ledger_needs_postgres" not in err
 
 
-def test_ledger_true_is_only_for_file_shares_and_s3(tmp_path, monkeypatch, capsys):
-    (tmp_path / "source.url").write_text("sqlite:///source.db")
-    code = _cli(tmp_path, monkeypatch, ["run"], ledger=True,
-                source={"kind": "sql", "url_secret": str(tmp_path / "source.url")})
-    assert code == 2 and "job_invalid" in capsys.readouterr().err
+def test_ledger_true_accepts_sql_and_sap_sources(tmp_path):
     from pii_app.jobs.jobs import Job
 
-    for kind, source in (("fs", {"kind": "fs", "root": str(tmp_path)}),
-                         ("s3", {"kind": "s3", "bucket": "invented-bucket"})):
+    sources = (
+        {"kind": "sql", "url_secret": str(tmp_path / "db.url")},
+        {"kind": "s4hana", "base_url": "https://sap.example.test", "username": "reader",
+         "password_secret": str(tmp_path / "sap.password")},
+        {"kind": "successfactors", "api_url": "https://api4.successfactors.com",
+         "company_id": "test-company", "username": "reader",
+         "password_secret": str(tmp_path / "sf.password")},
+        {"kind": "sap_rfc", "base_url": "https://sap.example.test:44300",
+         "sap_client": "100", "user": "reader",
+         "password_secret": str(tmp_path / "rfc.password")},
+    )
+    for source in sources:
+        kind = source["kind"]
         assert Job.model_validate({"version": 1, "name": kind, "source": source,
                                    "ledger": True}).ledger
+
+
+def test_ledger_true_rejects_unsupported_source_kind(tmp_path, capsys):
+    from pydantic import ValidationError
+
+    from pii_app.jobs.jobs import Job
+
+    with pytest.raises(ValidationError):
+        Job.model_validate({"version": 1, "name": "mongo",
+                            "source": {"kind": "mongo", "url_secret": "secret"},
+                            "ledger": True})
+
+
+def test_task_store_forwards_carried_findings_to_fenced_commit():
+    from pii_app.jobs.ledger import _TaskStore
+    from pii_app.store.store import AssetRecord, Lease, TaskClaim
+
+    class FakeStore:
+        carried = None
+
+        def commit_task(self, claim, asset, stored, events, looked_for, outcome=None, *,
+                        done=True, carried=False):
+            self.carried = carried
+            return {"new_keys": []}
+
+    fake = FakeStore()
+    lease = Lease("source", "run", 1)
+    claim = TaskClaim("task", "run", "read", 1, lease, None, "SAP/entity")
+    store = _TaskStore(fake, claim)
+    asset = AssetRecord("SAP/entity", "digest", "config", "complete", "warm", {})
+
+    store.record_asset(lease, asset, [], carried=True)
+
+    assert fake.carried is True

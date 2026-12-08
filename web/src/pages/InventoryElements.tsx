@@ -19,7 +19,8 @@ import { type FormEvent, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
-import type { ElementRow, InventoryCoverage, InventoryRisk, InventoryType, ObjectElements } from "../api/types";
+import type { ElementRow, InventoryCoverage, InventoryRisk, InventoryType, ObjectElements,
+  SapReadDetails } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { ReportLinks } from "../components/ObjectActions";
@@ -127,6 +128,7 @@ export interface ElementsObject {
   key: string; name: string; object_type: string; coverage: InventoryCoverage; types: InventoryType[];
   needs_action: number; risk: InventoryRisk; records: number | null; messages: number | null;
   size_bytes: number | null; newest_ms: number | null; regulations?: string[];
+  sap_read?: SapReadDetails | null;
 }
 
 /** Confirmed elements with no tag because no policy file can be used: tags come only from it
@@ -206,6 +208,36 @@ export function ElementsDialog({ object, system, sourceId, onClose }: {
       </>}>
       {error && !data && <p role="alert" className="inline-error">{errorCopy(error.code).title} {errorCopy(error.code).fix}</p>}
       {!data && !error && <p className="muted" aria-busy="true">Loading the elements…</p>}
+      {object.sap_read?.contract_version && (
+        <p className="cell-sub" role="note">
+          SAP connector contract v{object.sap_read.contract_version} produced this read plan.
+        </p>
+      )}
+      {object.sap_read?.consistency === "best_effort" && (
+        <p className="cell-sub" role="note">
+          This SAP read spans requests without a shared source snapshot. Changes during the scan may
+          be missed, so coverage stays partial and earlier findings remain unverified.
+        </p>
+      )}
+      {object.sap_read?.checkpoint_available && (
+        <p className="cell-sub" role="note">
+          An encrypted resume checkpoint is stored for this SAP object. The provider cursor is not
+          shown here.
+        </p>
+      )}
+      {object.sap_read?.resumable && object.sap_read.resume_key_required &&
+        !object.sap_read.checkpoint_available && object.sap_read.consistency === "best_effort" && (
+        <p className="cell-sub" role="note">
+          Resuming this SAP read requires a configured checkpoint key; no checkpoint is currently
+          stored for this object.
+        </p>
+      )}
+      {(object.sap_read?.records_without_identity ?? 0) > 0 && (
+        <p className="cell-sub" role="note">
+          {format(object.sap_read?.records_without_identity ?? 0)} records could not be linked to a
+          stable source key.
+        </p>
+      )}
       {data && f && (
         <>
           <dl className="inv-el-figures">

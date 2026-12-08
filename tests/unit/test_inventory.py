@@ -271,6 +271,56 @@ def test_objects_page_worst_first_and_counts_are_live(store):
     assert inv.system_objects(store, "nobody", inv.Filters()) is None
 
 
+def test_sap_operator_details_are_whitelisted_and_value_free():
+    details = inv._sap_read({
+        "sap_scan_plan": {"product": "s4hana_odata_v2", "contract_version": "3",
+                          "mode": "full", "bounded": True,
+                          "resumable": True, "resume_key_required": True,
+                          "consistent_snapshot": False,
+                          "partitioning": "none", "resume_strategy": "odata_cursor",
+                          "token": "do-not-expose"},
+        "odata_checkpoint": "encrypted-provider-token-must-not-escape",
+        "consistency": "best_effort", "record_identity_available": True,
+        "stable_key_ordering": True,
+        "records_without_identity": 3, "primary_key_value": "private-sap-key",
+        "password": "private-secret",
+    })
+    assert details == {
+        "product": "s4hana_odata_v2", "contract_version": "3", "mode": "full", "bounded": True,
+        "resumable": True, "resume_key_required": True, "consistent_snapshot": False,
+        "partitioning": "none", "checkpoint_available": True,
+        "resume_strategy": "odata_cursor", "consistency": "best_effort",
+        "record_identity_available": True, "stable_key_ordering": True,
+        "records_without_identity": 3,
+    }
+    assert all(secret not in repr(details) for secret in (
+        "private-sap-key", "private-secret", "encrypted-provider-token-must-not-escape"))
+
+
+def test_sap_read_details_are_available_in_the_inventory_api(store):
+    source = store.ensure_source("s4", "s4hana")
+    run(store, source, [(record("A_BusinessPartner", "partial:odata_no_snapshot", {
+        "sap_scan_plan": {"product": "s4hana_odata_v2", "contract_version": "3", "mode": "full",
+                          "resumable": True, "resume_key_required": True,
+                          "consistent_snapshot": False, "partitioning": "none",
+                          "resume_strategy": "odata_cursor"},
+        "consistency": "best_effort", "record_identity_available": True,
+        "records_without_identity": 1,
+    }), [])])
+    view = inv.system_objects(store, "s4", inv.Filters())
+    assert view is not None
+    assert view["objects"][0]["sap_read"] == {
+        "product": "s4hana_odata_v2", "contract_version": "3", "mode": "full", "resumable": True,
+        "resume_key_required": True, "checkpoint_available": False,
+        "consistent_snapshot": False,
+        "partitioning": "none", "resume_strategy": "odata_cursor",
+        "consistency": "best_effort", "record_identity_available": True,
+        "records_without_identity": 1,
+    }
+    page = inv.all_objects(store)
+    assert page["objects"][0]["sap_read"] == view["objects"][0]["sap_read"]
+
+
 def test_a_new_finished_run_replaces_the_caches(store):
     source = store.ensure_source("share", "fs")
     run(store, source, [(record("a.csv"), [])])

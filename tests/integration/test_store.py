@@ -12,7 +12,7 @@ import threading
 import pytest
 import sqlalchemy as sa
 
-from pii_app.schema import Anchor, Fingerprint, StoredFinding
+from pii_app.schema import Anchor, Fingerprint, RecordIdentity, StoredFinding
 from pii_app.store import store as store_mod
 from pii_app.store.store import AssetRecord, LeaseLost, Store, StoreError
 
@@ -61,11 +61,13 @@ def store(url, clock):
     instance.close()
 
 
-def finding(digest="d1", key_id="k1", retired=None, path="csv/email", detector="rules"):
+def finding(digest="d1", key_id="k1", retired=None, path="csv/email", detector="rules",
+            record_identity=None):
     return StoredFinding(
         segment_id="s1", start=0, end=5, entity="EMAIL", detector=detector,
         id="x", anchor=Anchor(path="csv/row/2"), internal_label="CONFIDENTIAL",
         mappings=[], structural_path=path,
+        record_identity=record_identity,
         fingerprint=Fingerprint(key_id=key_id, normalization_version="1", digest=digest,
                                 retired=retired or {}),
     )
@@ -335,6 +337,31 @@ def test_same_finding_is_new_once(store):
     _, lease = start(store, source)
     assert len(store.record_asset(lease, asset(), [finding()])["new_finding_ids"]) == 1
     assert store.record_asset(lease, asset(), [finding()])["new_finding_ids"] == []
+
+
+def test_same_value_in_different_records_keeps_stable_record_identity(store):
+    source = store.ensure_source("share", "fs")
+    _, lease = start(store, source)
+    first = RecordIdentity(key_id="k1", digest="a" * 64)
+    second = RecordIdentity(key_id="k1", digest="b" * 64)
+    result = store.record_asset(lease, asset(), [
+        finding(record_identity=first), finding(record_identity=second)])
+    rows = store.findings_for_source(source)
+    assert len(result["new_finding_ids"]) == 2
+    assert {row.record_identity_digest for row in rows} == {"a" * 64, "b" * 64}
+    assert {row.structural_path for row in rows} == {"csv/email"}
+
+
+def test_record_identity_rotation_rewrites_the_existing_row(store):
+    source = store.ensure_source("share", "fs")
+    _, lease = start(store, source)
+    store.record_asset(lease, asset(), [finding(record_identity=RecordIdentity(
+        key_id="k1", digest="a" * 64))])
+    result = store.record_asset(lease, asset(), [finding(record_identity=RecordIdentity(
+        key_id="k2", digest="b" * 64, retired={"k1": "a" * 64}))])
+    [row] = store.findings_for_source(source)
+    assert result["new_finding_ids"] == []
+    assert (row.record_identity_key_id, row.record_identity_digest) == ("k2", "b" * 64)
 
 
 def test_second_detector_on_same_value_is_not_new(store):

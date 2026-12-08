@@ -4,10 +4,12 @@ in the UI. Invented values only."""
 
 import json
 
+import pytest
 from test_folder_sources import _client, as_, share  # noqa: F401  (share is a fixture)
 
 import pii_app.api.routes as api
 from pii_app.api.sources import SCHEDULER_SEEN_MS
+from pii_app.store.store import StoreError
 
 SCHEDULE = {"interval_minutes": 60, "schedule_hint": "hourly", "watch": False,
             "full_rescan_every": 7}
@@ -34,6 +36,20 @@ def test_a_job_file_source_is_listed_read_only_before_any_run(monkeypatch, tmp_p
     assert view["scheduler_running"] is True
     assert view["schedule_on"] is None  # a job file's schedule is the file's
     assert view["scan_requested"] is False
+    assert view["latest_test"] is None
+    assert view["last_completed_ms"] is None
+
+
+def test_source_list_exposes_only_the_latest_connection_probe_result(monkeypatch, tmp_path):
+    with _client(monkeypatch, tmp_path) as client:
+        store = api.app.state.uploads.store
+        job_file_source(store)
+        store.record_source_event("finance", "fs", "tested", "source_unreachable", "admin")
+        view = sources(client)["finance"]
+    assert view["latest_test"]["ok"] is False
+    assert view["latest_test"]["created_ms"] > 0
+    assert "source_unreachable" not in json.dumps(view)
+    assert "admin" not in json.dumps(view)
 
 
 def test_scan_now_for_a_job_file_source_while_its_scheduler_runs(monkeypatch, tmp_path):
@@ -93,3 +109,53 @@ def test_nothing_from_a_job_file_but_its_timing_reaches_the_page(monkeypatch, tm
         job_file_source(api.app.state.uploads.store)
         text = json.dumps(sources(client))
     assert "root" not in text and str(tmp_path) not in text
+
+
+def test_revocation_fences_a_job_source_hides_it_and_stops_its_run(monkeypatch, tmp_path):
+    with _client(monkeypatch, tmp_path) as client:
+        store = api.app.state.uploads.store
+        source_id = job_file_source(store, "revoked-finance")
+        store.add_report("inventory", "source inventory", {}, "csv", 1,
+                         "revoked-finance,masked", "admin-person")
+        store.add_report("record", "upload record", {}, "csv", 1, "unrelated", "admin-person")
+        run_id, lease = store.start_run(source_id, {}, {}, stale_after_ms=60_000)
+        assert lease is not None
+        store.enqueue_event(lease, "new_findings", {"source": "revoked-finance"})
+
+        result = client.post("/v1/sources/revoked-finance/revoke", headers=as_("admin"))
+
+        assert result.status_code == 200
+        assert result.json() == {"source": "revoked-finance", "status": "revoked",
+                                 "results_hidden": True,
+                                 "purge": "pending_retention_policy"}
+        assert "revoked-finance" not in sources(client)
+        assert store.source_id("revoked-finance") is None
+        assert store.latest_run(source_id).status == "stopped"
+        assert store.run_control(run_id) == ("stop", "admin-person")
+        assert store.new_findings(run_id) == []
+        assert store.claim_events(60_000, source_id=source_id) == []
+        assert store.job_file_sources() == {}
+        assert [row["kind"] for row in store.list_reports()] == ["record"]
+        store.register_job_sources({source_id: SCHEDULE})
+        assert store.job_file_sources() == {}
+        try:
+            store.ensure_source("revoked-finance", "fs")
+        except StoreError as exc:
+            assert exc.code == "source_revoked"
+        else:
+            raise AssertionError("revoked source was re-created")
+
+
+def test_revocation_before_first_run_is_permanent_and_saved_delete_revokes(monkeypatch, tmp_path):
+    with _client(monkeypatch, tmp_path) as client:
+        store = api.app.state.uploads.store
+        store.add_saved_source("never-scanned", "s4hana", None, "admin-person", False,
+                               settings={"service": "A_BusinessPartner"},
+                               credentials=b"encrypted-test-blob")
+        deleted = client.delete("/v1/saved-sources/never-scanned", headers=as_("admin"))
+        assert deleted.status_code == 204
+        assert store.saved_source("never-scanned") is None
+        assert client.post("/v1/sources/never-scanned/revoke",
+                           headers=as_("admin")).status_code == 200
+        with pytest.raises(StoreError, match="source_revoked"):
+            store.ensure_source("never-scanned", "s4hana")

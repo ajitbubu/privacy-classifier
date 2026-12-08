@@ -720,7 +720,8 @@ def scan_folder_source(name: str, actor: str = Depends(authenticate),
 @app.delete("/v1/folder-sources/{name}", status_code=204, response_model=None)
 def delete_folder_source(name: str, actor: str = Depends(authenticate),
                          up: Uploads = Depends(uploads)) -> Response:
-    if not up.store.delete_folder_source(name, actor):
+    saved = up.store.saved_source(name)
+    if saved is None or saved["kind"] != "fs" or not up.store.revoke_source(name, actor):
         raise HTTPException(404, "folder_source_not_found")
     return Response(status_code=204)
 
@@ -832,6 +833,7 @@ class SavedSourceTest(BaseModel):
 
 _SOURCE_STATUS = {"source_name_taken": 409, "saved_source_not_found": 404,
                   "source_key_not_configured": 503,
+                  "source_revoked": 410,
                   "source_not_found": 404, "scheduler_not_running": 409}  # web W23
 
 
@@ -1033,7 +1035,7 @@ def create_saved_source(body: SavedSourceBody, request: Request,
     except saved_sources.SavedSourceError as exc:
         raise _source_error(exc.code) from None
     except StoreError as exc:
-        if exc.code == "source_name_taken":
+        if exc.code in {"source_name_taken", "source_revoked"}:
             raise _source_error(exc.code) from None
         raise
     return _saved_view({**row, "credentials_set": blob is not None})
@@ -1244,9 +1246,19 @@ def scan_job_source(name: str, actor: str = Depends(authenticate),
 @app.delete("/v1/saved-sources/{name}", status_code=204, response_model=None)
 def delete_saved_source(name: str, actor: str = Depends(authenticate),
                         up: Uploads = Depends(uploads)) -> Response:
-    if not up.store.delete_folder_source(name, actor):
+    if up.store.saved_source(name) is None or not up.store.revoke_source(name, actor):
         raise _source_error("saved_source_not_found")
     return Response(status_code=204)
+
+
+@app.post("/v1/sources/{name}/revoke", response_model=None)
+def revoke_source(name: str, actor: str = Depends(authenticate),
+                  up: Uploads = Depends(uploads)) -> dict[str, Any]:
+    """Fence a source and hide its prior results. Physical retention purge is a separate policy job."""
+    if not up.store.revoke_source(name, actor):
+        raise _source_error("saved_source_not_found")
+    return {"source": name, "status": "revoked", "results_hidden": True,
+            "purge": "pending_retention_policy"}
 
 
 @app.get("/v1/saved-sources/{name}/events", dependencies=[Depends(authenticate)],

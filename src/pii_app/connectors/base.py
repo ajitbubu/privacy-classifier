@@ -70,8 +70,8 @@ class Parts:
     object is never read as a snapshot."""
     counted: tuple[str, ...] = ()  # the parts' extra counters summed for the whole object
     snapshot = False  # whether every part reads one version of the object (gap T116: a spool)
-    # gap T144: whether the parts go on from the object's last read (a log from its offset): what
-    # that read found is carried forward, and the last part retires nothing it held
+    # Whether these parts continue a committed prefix (for example a log offset or a durable
+    # keyset/page checkpoint). Existing findings from that prefix are carried into the new run.
     appended = False
 
     @property
