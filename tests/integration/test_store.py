@@ -352,6 +352,30 @@ def test_same_value_in_different_records_keeps_stable_record_identity(store):
     assert {row.structural_path for row in rows} == {"csv/email"}
 
 
+# sap R11 (review M6): going below 0050 would have to merge findings that differ only by record
+# identity; the downgrade is refused with a code, never a raw IntegrityError, and drops nothing.
+def test_a_downgrade_below_record_identities_is_refused_not_merged(url, clock):
+    store_mod.migrate(url)
+    store = Store(url, clock=clock)
+    try:
+        source = store.ensure_source("share", "fs")
+        _, lease = start(store, source)
+        store.record_asset(lease, asset(), [
+            finding(record_identity=RecordIdentity(key_id="k1", digest="a" * 64)),
+            finding(record_identity=RecordIdentity(key_id="k1", digest="b" * 64))])
+    finally:
+        store.close()
+    with pytest.raises(StoreError) as refused:
+        store_mod.migrate(url, "0049")
+    assert refused.value.code == "migration_downgrade_would_merge_findings"
+    reopened = Store(url, clock=clock)
+    try:
+        assert reopened.schema_revision() == store_mod._head_revision()
+        assert len(reopened.findings_for_source(source)) == 2
+    finally:
+        reopened.close()
+
+
 def test_record_identity_rotation_rewrites_the_existing_row(store):
     source = store.ensure_source("share", "fs")
     _, lease = start(store, source)

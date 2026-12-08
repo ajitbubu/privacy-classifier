@@ -1241,8 +1241,8 @@ GRAPH_KINDS = ("sharepoint", "onedrive", "m365mail")
 def source_budget(job: Job, store: Store) -> Budget:
     """gap T117: the provider budget a job's requests share with every worker. Microsoft Graph
     throttles a tenant's app, so its sources (SharePoint, OneDrive, mail) share one per tenant and
-    app. SAP OData and RFC sources share a system budget across named sources; any other source
-    has its own."""
+    app. SAP OData and RFC sources share a system budget across named sources, SQL sources one
+    per database host; any other source has its own."""
     source: Any = job.source
     if source.kind in GRAPH_KINDS:
         scope = f"graph:{source.tenant_id}:{source.client_id}"
@@ -1253,21 +1253,11 @@ def source_budget(job: Job, store: Store) -> Budget:
     elif source.kind == "sap_rfc":
         scope = f"sap:rfc:{source.base_url}"
     elif source.kind == "sql":
-        # HANA JDBC/SQL jobs share one system budget, even when they use separate job names or
-        # credential files. The URL is parsed in memory only; Budget stores only hashed keys.
-        from sqlalchemy.engine import make_url
-        from sqlalchemy.exc import ArgumentError
-
-        from ..connectors.base import SourceError, read_secret
-
-        try:
-            parsed = make_url(read_secret(source.url_secret, "sql_url_secret_unreadable"))
-        except (ArgumentError, SourceError, ValueError):
-            parsed = None
-        if parsed is not None and parsed.get_backend_name() == "hana" and parsed.host:
-            scope = f"sap:hana:{parsed.host.lower()}:{parsed.port or 30015}"
-        else:
-            scope = f"source:{job.name}"
+        # sap R8: SQL jobs on one database host share its budget, whatever their names or
+        # credential files: the connector's request hook (HANA's only) passes the host and port
+        # it connected to, and the budget is keyed by scope and host. The URL secret is never
+        # read here; only the connector reads it, when it connects.
+        scope = "sql"
     else:
         scope = f"source:{job.name}"
     max_concurrent = getattr(source, "max_concurrent_requests", None)
@@ -1661,6 +1651,11 @@ def _column_entities(stored: list[Any], metadata: dict[str, Any],
     return {column: sorted(entities) for column, entities in found.items()}
 
 
+# sap R14: what a metadata_only read of an entity set records about its columns
+_SCHEMA_KEYS = ("columns", "column_names", "column_types", "column_nullable",
+                "column_primary_key", "column_max_length", "name_based_candidates")
+
+
 def _schema_drift(previous: Any, metadata: dict[str, Any]) -> dict[str, Any] | None:
     """gap C4: what changed in a table since its last good read. Only gains in a
     column's entities count: a sample can miss rows, so a loss is not evidence."""
@@ -1756,6 +1751,15 @@ def asset_documents(connector: Any, ref: AssetRef, settings: Settings,
         if _records_created(ref.filename) else {}
 
 
+def odata_checkpoint_context(base: str, product: str, connector: Any) -> str:
+    """sap R9: what an OData resume cursor is sealed to. A cursor is a URL under one service
+    root, in one protocol version, for one tenant (review N2: S/4 sap_client, SuccessFactors
+    company_id); a moved source, another version or another tenant never unseals the old one."""
+    root = getattr(connector, "base_url", None) or getattr(connector, "api_url", "")
+    tenant = getattr(connector, "sap_client", None) or getattr(connector, "company_id", None)
+    return ":".join((base, product, str(root), f"tenant={tenant or ''}"))
+
+
 def _scan_parts(store: Store, lease: Any, parts: Parts, pipeline: Pipeline,
                 keyring: KeyRing, ref: AssetRef, locator: str, config_hash: str, previous: Any,
                 rules: Any, now_ms: int, looked_for: set[str] | None) -> dict[str, Any]:
@@ -1832,7 +1836,8 @@ def _scan_parts(store: Store, lease: Any, parts: Parts, pipeline: Pipeline,
                 summed[name] = summed.get(name, 0) + count
         for name in parts.counted:
             counts[name] += part.extra[name]
-        partial = not part.last or narrowed
+        # sap R14: a last part that ended on a limit (RfcParts rows or cells) is no whole read
+        partial = not part.last or narrowed or not parts.complete
         # gap T144: a log read from its last offset still holds what earlier reads found
         holds = partial or parts.appended
         tier = tier_for(internal)
@@ -1989,12 +1994,9 @@ def _scan_asset(store: Store, lease: Any, connector: Any, pipeline: Pipeline, ke
                 raise AssetReadError("ledger_checkpoint_key_unavailable")
             checkpoint_context = ":".join((lease.source_id, locator, ref.digest, config_hash))
             if odata_kind:
-                # sap R9: a cursor is a URL under one service root in one protocol version; a
-                # moved source (base_url, api_url) or another version never unseals the old one
                 assert sap_capabilities is not None
-                root = getattr(connector, "base_url", None) or getattr(connector, "api_url", "")
-                checkpoint_context = ":".join((checkpoint_context, sap_capabilities.product,
-                                               str(root)))
+                checkpoint_context = odata_checkpoint_context(
+                    checkpoint_context, sap_capabilities.product, connector)
             if (previous is not None and previous.asset_digest == ref.digest
                     and previous.scan_config_hash == config_hash
                     and (previous.coverage.startswith("reading:")
@@ -2047,10 +2049,11 @@ def _scan_asset(store: Store, lease: Any, connector: Any, pipeline: Pipeline, ke
         kept = dict(previous.asset_metadata) if previous is not None else {}
         kept.pop("key", None)  # a raw S3 object key stored before 2026-11-16; never kept
         if (odata_checkpoint is not None or sql_checkpoint_state is not None) \
-                and int(kept.get("read_in_parts", 0)) == start_part:
+                and int(kept.get("read_in_parts", 0)) == start_part and code != "throttled":
             # sap R9: a resumed read that failed before it committed a part of its own (its
             # cursor refused, 5xx, out of the root) keeps no cursor: the next run reads from
-            # page one, never the same failing cursor run after run
+            # page one, never the same failing cursor run after run. Review N1: throttling is
+            # the provider's state, not the cursor's, so a throttled resume keeps it.
             for name in ("odata_checkpoint", "sql_checkpoint", "read_in_parts"):
                 kept.pop(name, None)
         store.record_asset(lease, AssetRecord(
@@ -2079,6 +2082,12 @@ def _scan_asset(store: Store, lease: Any, connector: Any, pipeline: Pipeline, ke
         # they stay, as unverified, and so does the tier they set.
         tier = previous.tier
     drift = None
+    unread = bool(metadata.get("metadata_unavailable")) and previous is not None
+    if unread:
+        # sap R14 (review N3): no $metadata is no reading of the columns, not their loss: the
+        # previous read's columns stay (and their entities, below), and no drift is reported
+        metadata = {**metadata, **{name: previous.asset_metadata[name] for name in _SCHEMA_KEYS
+                                   if name in previous.asset_metadata}}
     if "column_names" in metadata:  # a database table
         columns = _column_entities(stored, metadata,
                                    lambda name: mask_locator(name, keyring.fingerprint))
@@ -2088,7 +2097,7 @@ def _scan_asset(store: Store, lease: Any, connector: Any, pipeline: Pipeline, ke
                 if column in metadata["column_names"]:  # a sample: keep what earlier reads saw
                     columns[column] = sorted(set(columns.get(column, [])) | set(kept))
         metadata = {**metadata, "column_entities": columns}
-        drift = _schema_drift(previous, metadata)
+        drift = None if unread else _schema_drift(previous, metadata)
     entities = {item.entity for item in stored}
     complete = complete_read(coverage)
     if rules and (not complete or narrowed) and previous is not None:

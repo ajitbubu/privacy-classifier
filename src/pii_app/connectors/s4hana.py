@@ -98,6 +98,7 @@ class S4HanaConnector:
                           if token_url is not None else None)
         if sap_client is not None and not SAP_CLIENT.match(sap_client):
             raise SourceError("s4hana_sap_client_invalid")
+        self.sap_client = sap_client  # sap R9: the tenant a resume cursor is bound to
         self.username, self.password_secret = username, password_secret
         self.client_id, self.client_secret_secret = client_id, client_secret_secret
         self.include = include if include is not None else ["*"]
@@ -178,7 +179,9 @@ class S4HanaConnector:
                     continue
                 self.stats["entity_sets"] += 1
                 yield AssetRef(locator=f"{path.strip('/')}/{name}", filename=f"{name}.sqltable",
-                               digest=f"s4hana:{self.odata_version}:{self.mode}",
+                               # sap R9 (review N2): another client is another read
+                               digest=f"s4hana:{self.odata_version}:{self.mode}" + (
+                                   f":client={self.sap_client}" if self.sap_client else ""),
                                metadata={"kind": "table"})
         self.stats.update(services=found, services_not_found=missing,
                           services_not_permitted=refused)

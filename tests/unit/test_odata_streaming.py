@@ -81,7 +81,7 @@ def test_large_odata_entity_streams_with_bounded_page_lookahead(monkeypatch):
             produced = 0
 
             def page_stream(self, _name, _want, _width, *, page_size, start_url=None,
-                            order_by=None):
+                            order_by=None, **_position):
                 assert page_size == 100 and start_url is None
                 assert order_by == ["ID"]
                 for offset in range(0, total, page_size):
@@ -145,12 +145,19 @@ class _ServerPaged(ODataService):
 # sap R6: a cursor resumed from the server's link ($skiptoken, no $skip) stays on server paging.
 # Its full last page with no link ends the read; it used to go on by $skip from 2 and read rows
 # 2-5 again.
+# sap R9 (review R4-B1; the user, 2026-12-07: "Restart that entity set"): a resumed server
+# cursor whose window ends with no link (here a cursor kept before windows were sealed, so
+# where its window stands is unknown) never goes on with $skip: the entity set restarts.
 def test_a_resumed_server_cursor_never_falls_back_to_skip():
     service = _ServerPaged()
-    pages = list(service.page_stream("Set", page_size=2,
-                                     start_url=f"{ROOT}/Set?$skiptoken=4&$format=json"))
+    with pytest.raises(odata.WindowEndedOnResume):
+        list(service.page_stream("Set", page_size=2,
+                                 start_url=f"{ROOT}/Set?$skiptoken=4&$format=json"))
+    assert len(service.asked) == 1 and "$skip=" not in service.asked[0]
+    # with its window kept and not used up, the page with no link is the entity's end
+    pages = list(_ServerPaged().page_stream("Set", page_size=2, window_left=3,
+                                            start_url=f"{ROOT}/Set?$skiptoken=4&$format=json"))
     assert [[r["ID"] for r in page] for page, _ in pages] == [["4", "5"]]
-    assert len(service.asked) == 1
 
 
 def _parts(service, checkpoint, start_part=1):
@@ -177,3 +184,42 @@ def test_a_refused_saved_cursor_restarts_from_page_one():
     assert parts.restarted and parts.stats == {"cursor_expired_restarts": 1}
     assert read and "$skiptoken" not in service.asked[1]  # page one again
     assert len(service.asked) == 4  # the refused cursor, then pages 1-3
+
+
+# sap R6: a sample read with $skip/$top asks for no more records than it still needs: the next
+# page's $top counts the page just read.
+def test_a_sample_asks_for_no_more_records_than_it_needs(monkeypatch):
+    service = ODataService("https://sap.example/odata", http=Http({}),
+                           authorization=lambda _renew: "Bearer token")
+    rows = [{"ID": n} for n in range(10)]
+    asked = []
+
+    def response(url):
+        query = dict(parse_qsl(urlsplit(url).query))
+        skip, top = int(query.get("$skip", "0")), int(query["$top"])
+        asked.append((skip, top))
+        return {"d": {"results": rows[skip:skip + top]}}
+
+    monkeypatch.setattr(service, "get_json", response)
+    records = [record for page in service.pages("People", 5, page_size=3) for record in page]
+    assert len(records) == 5
+    assert asked == [(0, 3), (3, 2)]
+
+
+
+# sap R6, R9 (review B2, R4-B1): a cursor is sealed with what its $top window may still give,
+# never a row count; one kept before that is its URL alone; anything else is unreadable.
+def test_resume_state_reads_new_and_old_cursors():
+    assert odata._resume_state(None) == (None, None)
+    assert odata._resume_state("https://sap.example/x?$skiptoken=2") == (
+        "https://sap.example/x?$skiptoken=2", None)
+    assert odata._resume_state('{"url": "https://sap.example/x", "left": 1}') == (
+        "https://sap.example/x", 1)
+
+
+@pytest.mark.parametrize("cursor", ["{", '{"url": 1, "left": 1}', '{"url": "u", "left": "1"}',
+                                    '{"url": "u", "left": true}'])
+def test_an_unreadable_cursor_is_refused(cursor):
+    with pytest.raises(AssetReadError) as caught:
+        odata._resume_state(cursor)
+    assert caught.value.code == "odata_checkpoint_unreadable"

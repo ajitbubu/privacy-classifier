@@ -11,6 +11,7 @@ worker failing at startup.
 | `store_unavailable` | The database cannot be reached | Check the database, network and credentials |
 | `store_not_migrated` | The schema has never been created | Run `privacy-scan migrate` |
 | `store_schema_version_mismatch` | The schema and the code are at different versions | See below |
+| `migration_downgrade_would_merge_findings` | `migrate --to` below 0050 was refused: findings in the store differ only by record identity (sap R11), and the older schema would have to merge them. Nothing changed | Restore the backup taken before the upgrade instead, or stay at 0050 or later |
 
 ## Upgrading
 Migrations only go forward. There is no downgrade.

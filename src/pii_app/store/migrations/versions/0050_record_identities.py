@@ -39,6 +39,19 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # sap R11 (review M6): below 0050 a finding is unique without its record identity, so
+    # findings that differ only by it would have to merge into one. A downgrade never drops
+    # findings: it is refused with a code (the transaction rolls back, the store stays at 0050+).
+    from pii_app.store.store import StoreError
+
+    bind = op.get_bind()
+    for table, owner in (("findings", "asset_id"), ("partition_findings", "manifest_id")):
+        merged = bind.execute(sa.text(
+            f"SELECT 1 FROM {table} GROUP BY {owner}, structural_path, entity, "
+            "normalization_version, value_digest HAVING COUNT(*) > 1")).first()
+        if merged is not None:
+            raise StoreError("migration_downgrade_would_merge_findings")
+
     with op.batch_alter_table("partition_findings") as batch:
         batch.drop_constraint("uq_partition_finding_identity", type_="unique")
         batch.create_unique_constraint(

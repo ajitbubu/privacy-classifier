@@ -3,6 +3,7 @@ reference is kept only sealed under PII_LEDGER_KEY_FILE, bound to its run and ta
 is refused on SQLite. The PostgreSQL behaviour is in tests/integration/test_task_ledger.py.
 Invented names only."""
 
+import json
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -115,6 +116,21 @@ def test_sql_keyset_checkpoints_keep_value_types_and_ordering_identity():
     with pytest.raises(LedgerError) as error:
         seal_keyset_checkpoint(KEY, "source:asset:config", ("ID",), (object(),), 900)
     assert error.value.code == "ledger_checkpoint_unsealable"
+
+
+# sap R13: a keyset value Decimal cannot read, or a NaN or infinite one, is an explicit coded
+# failure (ledger_checkpoint_unreadable / _unsealable), never an InvalidOperation crash.
+@pytest.mark.parametrize("text", ["not-a-number", "NaN", "Infinity"])
+def test_a_keyset_decimal_that_cannot_be_read_is_a_coded_failure(text):
+    blob = seal_checkpoint(KEY, "source:asset:config", json.dumps(
+        {"columns": ["AMOUNT"], "values": [{"t": "decimal", "v": text}], "total": 1}))
+    with pytest.raises(LedgerError) as error:
+        unseal_keyset_checkpoint(KEY, "source:asset:config", blob)
+    assert error.value.code == "ledger_checkpoint_unreadable"
+    if text != "not-a-number":
+        with pytest.raises(LedgerError) as error:
+            seal_keyset_checkpoint(KEY, "source:asset:config", ("AMOUNT",), (Decimal(text),), 1)
+        assert error.value.code == "ledger_checkpoint_unsealable"
 
 
 def test_the_ledger_key_file_follows_the_other_keys_rules(tmp_path):

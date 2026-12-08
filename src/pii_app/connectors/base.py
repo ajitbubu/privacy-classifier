@@ -75,6 +75,13 @@ class Parts:
     appended = False
 
     @property
+    def complete(self) -> bool:
+        """sap R14: False when the last part ended on a limit (rows or cells), not at the
+        object's end: the read is judged partial (tier and data types held, retention
+        not_verified), like a part that is not the last."""
+        return True
+
+    @property
     def expected(self) -> int:
         """How many parts the object should take (an estimate until the last is read)."""
         raise NotImplementedError

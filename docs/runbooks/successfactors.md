@@ -87,7 +87,9 @@ source:
   guide](https://help.sap.com/docs/successfactors-platform/sap-successfactors-api-reference-guide-odata-v2/effective-dated-query-in-odata?locale=en-US).
 - `sampled` reads the first `sample_rows` records in the API's order. The total comes from
   `<entity>/$count`.
-- `full` reads every page (`__next`, else `$skip`). Large entities are processed as bounded page
+- `full` reads every page (`__next`, else `$skip`; a full `$top` window the server paged and
+  ended without a link goes on with `$skip`, sap R6, within that read only; a resumed read
+  that reaches such a window end reads the entity again from page one, sap R9). Large entities are processed as bounded page
   parts and committed incrementally; a single page over the configured extraction cell limit is
   refused with `sql_table_too_large`, never silently cut short. Set `PII_LEDGER_KEY_FILE` to a
   protected 32-byte key file to resume an interrupted entity at its last committed provider
@@ -101,7 +103,8 @@ source:
 - Declared primary keys become keyed, value-free record identities. Raw SAP key values are not
   stored or emitted in findings; missing keys are counted.
 - Configure the job's `requests_per_minute` to apply a shared request budget. Jobs share their
-  rate-limit and `Retry-After` state by API host, company ID and client ID.
+  rate-limit and `Retry-After` state by API host, company ID and client ID. When several jobs share that budget, the strictest `requests_per_minute`
+  any of them sets applies to all of them, jobs without one included (sap R8).
 - Records change in place, so every run reads them again.
 
 ## Error codes

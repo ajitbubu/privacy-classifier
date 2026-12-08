@@ -229,7 +229,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     (raw skipped and counted, strings and too-wide fields skipped); chunks of at most 512 characters,
     each with the key, no delimiter (sliced by OFFSET/LENGTH), joined by key, never position; rows
     changing between calls dropped and counted; sampled (ROWCOUNT, coverage N/N+) | full (ROWSKIPS
-    pages) | metadata_only; faults by RFC exception name, their text never kept; defusedxml, no DTD;
+    pages; max_rows or the cell limit ends it partial with its pages kept, sap R14) | metadata_only; faults by RFC exception name, their text never kept; defusedxml, no DTD;
     not yet run on a real system
   - mongodb.py (`mongodb` extra, pymongo; gap T56): one asset per collection (not system
     databases, system.* or views); sampled ($sample) | full (past MAX_BYTES read in `_id` ranges of
@@ -308,7 +308,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     (no __metadata, no navigation), complex values as JSON text, /Date(ms)/ as ISO text; EDMX
     keys order the read and give keyed record identities; a full read past one read's limit is
     ODataParts (sap R6), its server cursor sealed under PII_LEDGER_KEY_FILE and resumed, a $skip
-    offset never kept (a read on $skip pages restarts; sap R9)
+    offset never kept (a read on $skip pages restarts, and so does a resumed read whose $top window
+    ends where more rows may follow; sap R9, the user 2026-12-07), the cursor bound to the root and the
+    tenant (sap_client, company_id); without $metadata a metadata_only read keeps the earlier columns
   - s4hana.py (gap T102): S/4HANA's OData v2 or v4 APIs (`odata_version`, v2 default; default
     API_BUSINESS_PARTNER); one asset per
     entity set of each service; Basic or OAuth 2.0 client credentials (exactly one), sap-client;
@@ -335,7 +337,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     and app; else the source), so no worker asks before then; waits up to 60 s slept, longer ones
     deferred, never slept (a plain run records the object throttled, a ledger task waits in the
     ledger, MAX_DEFERRALS); a job's opt-in requests_per_minute shared by every worker (store table
-    provider_budgets, migration 0041; scopes as digests); http.py and spserver.py ask it
+    provider_budgets, migration 0041; scopes as digests); jobs sharing a scope held to the strictest
+    limit any declares (sap R8); http.py, spserver.py and HANA's query hook ask it
 - transform/folder.py: `privacy-scan redact --source DIR --target DIR [--policy FILE]`: redacted
   copies of a folder's files (policy file, source type file; writer; re-scan) in a new or empty
   target outside the source; never in place; counts only
@@ -391,9 +394,11 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   data type and source type; no file says so, a broken one is that error); a reviewer's Not
   Sensitive on an element suppresses its findings linked to the review (store element_reviews,
   element_review_events, suppressions.element_review_id, migration 0037), its undo lifts only those
-- Source revocation (sap R18): POST /v1/sources/{name}/revoke (and deleting a saved source) writes
-  a name tombstone, removes saved credentials, stops and fences the run, cancels queued work and
-  hides the source's results; nothing is purged yet (`purge: pending_retention_policy`)
+- Source revocation (sap R18): POST /v1/sources/{name}/revoke writes a name tombstone, removes
+  saved credentials, stops and fences the run, cancels queued work, hides the source's results and
+  drops the reports that name it; nothing is purged (`purge: not_performed`). Deleting a saved
+  source writes no tombstone (user decision 2026-12-07): it stops its run and queued work only;
+  one that ran keeps its history and name (source_name_has_history, 409)
 - Suppressions (reviewer false-positive marks): /v1/findings/{id}/suppression and
   /v1/sources/{job}/suppressions in api.py; named key only; never lower a tier
 
