@@ -21,6 +21,7 @@ import email.utils
 import hashlib
 import math
 import random
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -30,6 +31,9 @@ MAX_SLEEP_SECONDS = 60  # longer waits are deferred, never slept
 BACKOFF_BASE_SECONDS = 2.0
 MAX_RETRY_AFTER_SECONDS = 86_400  # a longer Retry-After is held to a day (gap T117)
 MAX_TURN_WAITS = 10  # waits for a request's turn before it is deferred (gap T117)
+MAX_SLOT_WAIT_SECONDS = 5  # do not hold a worker indefinitely behind a busy source
+SLOT_POLL_SECONDS = 0.25
+SLOT_LEASE_MS = 120_000
 
 _active: contextvars.ContextVar["Budget | None"] = contextvars.ContextVar("budget", default=None)
 
@@ -70,8 +74,10 @@ class Budget:
     """One run's provider budget: the scope (a provider and tenant, else the source) and its
     optional per-minute allowance, kept in the store."""
 
-    def __init__(self, store: Any, scope: str, per_minute: int | None = None):
+    def __init__(self, store: Any, scope: str, per_minute: int | None = None,
+                 max_concurrent: int | None = None):
         self.store, self.scope, self.per_minute = store, scope, per_minute  # time: store.clock()
+        self.max_concurrent = max_concurrent
         self.deferred_until: int | None = None  # the last Deferred raised, for the run
 
     def _key(self, host: str) -> str:
@@ -96,6 +102,21 @@ class Budget:
         self.store.block_scope(self._key(host), until)
         return self._wait(until, now_ms)
 
+    def acquire_slot(self, host: str) -> "ProviderSlot | None":
+        """Acquire a cross-worker provider permit, or defer when all configured slots are busy."""
+        if self.max_concurrent is None:
+            return None
+        scope = self._key(host)
+        deadline = time.monotonic() + MAX_SLOT_WAIT_SECONDS
+        while True:
+            token = self.store.acquire_provider_slot(scope, self.max_concurrent, SLOT_LEASE_MS)
+            if token is not None:
+                return ProviderSlot(self.store, scope, token)
+            if time.monotonic() >= deadline:
+                self.deferred_until = int(self.store.clock()) + 30_000
+                raise Deferred(self.deferred_until)
+            time.sleep(SLOT_POLL_SECONDS)
+
     def _wait(self, until: int, now_ms: int) -> float:
         if until - now_ms > MAX_SLEEP_SECONDS * 1000:
             self.deferred_until = until
@@ -116,6 +137,38 @@ def using(budget: Budget | None) -> Iterator[Budget | None]:
         _active.reset(token)
 
 
+class ProviderSlot:
+    """A renewable provider permit held for a checked-out connection."""
+
+    def __init__(self, store: Any, scope: str, token: str):
+        self.store, self.scope, self.token = store, scope, token
+        self.lost = False
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._renew, name="provider-slot-renew",
+                                        daemon=True)
+        self._thread.start()
+
+    def _renew(self) -> None:
+        interval = SLOT_LEASE_MS / 3000
+        while not self._stop.wait(interval):
+            try:
+                if not self.store.renew_provider_slot(self.scope, self.token, SLOT_LEASE_MS):
+                    self.lost = True
+                    return
+            except Exception:
+                self.lost = True
+                return
+
+    def close(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=2)
+        try:
+            self.store.release_provider_slot(self.scope, self.token)
+        except Exception:
+            # The short lease expires if the store is temporarily unavailable.
+            self.lost = True
+
+
 def throttle_wait(host: str, retry_after: str | None, attempt: int) -> float:
     """A 429 or 503: the seconds to wait before trying again, shared through the run's budget;
     Deferred when longer than is slept. Without a budget (a Test Connection, a sign-in) a wait past
@@ -129,7 +182,8 @@ def throttle_wait(host: str, retry_after: str | None, attempt: int) -> float:
     return seconds
 
 
-def wait_turn(host: str, sleep: Callable[[float], None], tries: int | None = None) -> None:
+def wait_turn(host: str, sleep: Callable[[float], None], tries: int | None = None,
+              on_wait: Callable[[float], None] | None = None) -> None:
     """Sleep until the run's budget lets a request to host go: asked again after each wait, since
     another worker may have taken the minute's last request or the provider asked for more time
     meanwhile, and a wait for the next minute takes none of its allowance (gap T117). Deferred
@@ -143,6 +197,8 @@ def wait_turn(host: str, sleep: Callable[[float], None], tries: int | None = Non
         if wait <= 0:
             return
         waited_until = int(budget.store.clock()) + int(wait * 1000)
+        if on_wait is not None:
+            on_wait(wait)
         sleep(wait)
     budget.deferred_until = until = int(budget.store.clock()) + 60_000
     raise Deferred(until)

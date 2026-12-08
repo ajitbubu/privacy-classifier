@@ -40,6 +40,14 @@ code and its tests, not from a deployed stack.
 | Scanning SQL Server | [sqlserver.md](sqlserver.md) |
 | Scanning SAP HANA | [sap-hana.md](sap-hana.md) |
 
+For a new SAP tenant, use the [SAP access and workload inventory](sap-access-inventory.md) to
+record owner-approved scope, protocol/version details, least-privilege access, source budgets and
+sandbox evidence before production enablement.
+
+For staged production enablement, pause and rollback steps, see [SAP connector rollout and
+rollback](sap-rollout-rollback.md). It documents existing run controls and calls out the remaining
+deployment-specific rollback gates.
+
 ## Exit codes of `privacy-scan run`
 
 | Code | Meaning |

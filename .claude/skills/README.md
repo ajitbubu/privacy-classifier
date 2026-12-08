@@ -19,5 +19,7 @@ hub's table; keep hubs short.
 | CI/CD & Deployment | `docker-rebuild` | rebuild the local Docker app from a commit (on the user's word only) |
 | Incident Runbooks | `source-run-triage` | go from a failed or stuck run's code to a cause and fix |
 | Infrastructure Ops | `test-containers` | start and stop the disposable test databases safely |
+| Orchestration | `privacy-classifier-orchestrator` | the repo's entry point: triage every request, then run the agents in `.claude/agents/` (implement, review, verify, investigate) |
+| Infrastructure Ops | `privacy-classifier-setup-check` | check this machine has the tools in the orchestrator's `references/tools.md` |
 
 The rules in `CLAUDE.md` override any skill.

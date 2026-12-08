@@ -52,9 +52,13 @@ def list_sources(store: Store) -> dict[str, Any]:
             "id": source["id"], "name": source["name"], "kind": source["kind"],
             "created_ms": source["created_ms"],
             "status": ("never_run" if run is None else "failing" if run["status"] == "failed"
+                       else "partial" if run["status"] in ("partial", "changes_partial")
                        else "ok"),
             "latest_run": None if run is None else {
                 key: run[key] for key in ("status", "error_code", "started_ms", "finished_ms", "kind")},
+            # This is the latest explicit Test Connection probe, not a live health assertion.
+            "latest_test": source["latest_test"],
+            "last_completed_ms": source["last_completed_ms"],
             "schedule": {"interval_minutes": (saved[source["name"]]["interval_minutes"]
                                               if this_saved else interval),
                          "hint": schedule.get("schedule_hint"),

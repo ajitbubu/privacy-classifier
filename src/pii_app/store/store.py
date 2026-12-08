@@ -46,8 +46,9 @@ from sqlalchemy import event
 from ..audit.keys import IDENTITY_COLUMNS
 from ..extract.core import UPLOAD_MAX_BYTES, UPLOAD_MAX_FILES
 from ..jobs.schedule import next_after
-from ..resolution.resolve import NEEDS_PERSON, _settled
-from ..schema import Fingerprint, StoredFinding
+from ..resolution.columns import classify_column_counts, column_of, merge_column_profiles
+from ..resolution.resolve import BY_COLUMN, NEEDS_PERSON, _settled
+from ..schema import Anchor, Fingerprint, RecordIdentity, StoredFinding
 
 # gap T33: provenance of a finding kept by default because it needs review.
 NEEDS_REVIEW = "default:needs_review"
@@ -207,6 +208,28 @@ def _ledger_summary(found: Iterable[Any], versions: Any) -> dict[str, Any]:
     return summary
 
 
+_SAP_TELEMETRY_COUNTERS = frozenset({
+    "http_requests", "http_failures", "throttled_retries", "auth_renewals",
+    "cursor_expired_restarts", "provider_budget_wait_ms", "provider_budget_deferrals",
+    "throttle_retry_wait_ms",
+})
+
+
+def _sap_run_telemetry(kind: str | None, summary: Any) -> dict[str, int] | None:
+    """Expose only safe integer telemetry for SAP scan history, never the connector summary."""
+    # HANA is represented by the shared SQL source kind; its connector adds these counters
+    # only after it confirms the HANA dialect.
+    if kind not in {"s4hana", "successfactors", "sap_rfc", "hana", "sql"}:
+        return None
+    connector = summary.get("connector") if isinstance(summary, dict) else None
+    if not isinstance(connector, dict):
+        return None
+    counters = {key: value for key, value in connector.items()
+                if key in _SAP_TELEMETRY_COUNTERS and isinstance(value, int)
+                and not isinstance(value, bool)}
+    return counters or None
+
+
 leases = sa.Table(
     "leases", metadata,
     sa.Column("source_id", sa.String(36), sa.ForeignKey("sources.id"), primary_key=True),
@@ -276,6 +299,96 @@ tasks = sa.Table(
              sqlite_where=sa.text("status = 'ready'")),
 )
 
+# SAP/provider partition plans are admitted separately from asset tasks. A partition is still
+# scoped to one logical asset; it does not receive its own asset locator or publish findings.
+# Provider references/checkpoints are sealed by the caller, while these rows retain only opaque
+# IDs, execution state and coverage/consistency summaries.
+partition_plans = sa.Table(
+    "partition_plans", metadata,
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("run_id", sa.String(36), sa.ForeignKey("runs.id"), nullable=False),
+    sa.Column("object_key", sa.String(64), nullable=False),
+    sa.Column("plan_version", sa.String(100), nullable=False),
+    sa.Column("locator", sa.String(2000), nullable=False),
+    sa.Column("expected_parts", sa.Integer, nullable=False),
+    sa.Column("plan_digest", sa.String(64), nullable=False),
+    sa.Column("publication_status", sa.String(20), nullable=False,
+              server_default="pending"),
+    sa.Column("publication_error", sa.String(100), nullable=True),
+    sa.Column("asset_id", sa.String(36), nullable=True),
+    sa.Column("published_ms", sa.BigInteger, nullable=True),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+    sa.UniqueConstraint("run_id", "object_key", "plan_version",
+                        name="uq_partition_plan_identity"),
+)
+
+partition_manifests = sa.Table(
+    "partition_manifests", metadata,
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("plan_id", sa.String(36), sa.ForeignKey("partition_plans.id"), nullable=False),
+    sa.Column("run_id", sa.String(36), sa.ForeignKey("runs.id"), nullable=False),
+    sa.Column("object_key", sa.String(64), nullable=False),
+    sa.Column("plan_version", sa.String(100), nullable=False),
+    sa.Column("partition_id", sa.String(64), nullable=False),
+    sa.Column("ref_sealed", sa.LargeBinary, nullable=False),
+    sa.Column("checkpoint_sealed", sa.LargeBinary, nullable=True),
+    sa.Column("status", sa.String(20), nullable=False),
+    sa.Column("generation", sa.BigInteger, nullable=False),
+    sa.Column("attempts", sa.Integer, nullable=False),
+    sa.Column("not_before_ms", sa.BigInteger, nullable=False, server_default="0"),
+    sa.Column("deferrals", sa.Integer, nullable=False, server_default="0"),
+    sa.Column("claimed_by", sa.String(200), nullable=True),
+    sa.Column("heartbeat_ms", sa.BigInteger, nullable=True),
+    sa.Column("coverage", sa.JSON, nullable=True),
+    sa.Column("consistency", sa.JSON, nullable=True),
+    sa.Column("table_profile", sa.JSON, nullable=True),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+    sa.Column("finished_ms", sa.BigInteger, nullable=True),
+    sa.UniqueConstraint("run_id", "object_key", "plan_version", "partition_id",
+                        name="uq_partition_manifest_identity"),
+    sa.Index("ix_partition_manifests_ready", "created_ms", "id",
+             postgresql_where=sa.text("status = 'ready'"),
+             sqlite_where=sa.text("status = 'ready'")),
+    sa.Index("ix_partition_manifests_asset", "run_id", "object_key", "plan_version"),
+)
+
+# Provisional classifier outcomes are invisible to the existing finding/review APIs until a
+# generation publisher reconciles and promotes them. Only the fields persisted in `findings`
+# are staged: normalized values are represented by their keyed digest, never by source values.
+partition_findings = sa.Table(
+    "partition_findings", metadata,
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("manifest_id", sa.String(36), sa.ForeignKey("partition_manifests.id"),
+              nullable=False),
+    sa.Column("structural_path", sa.String(1000), nullable=False),
+    sa.Column("column_name", sa.String(1000), nullable=True),
+    sa.Column("entity", sa.String(100), nullable=False),
+    sa.Column("normalization_version", sa.String(20), nullable=False),
+    sa.Column("value_digest", sa.String(64), nullable=False),
+    sa.Column("key_id", sa.String(32), nullable=False),
+    sa.Column("record_identity_key_id", sa.String(32), nullable=False,
+              server_default=""),
+    sa.Column("record_identity_digest", sa.String(64), nullable=False,
+              server_default=""),
+    sa.Column("detectors", sa.JSON, nullable=False),
+    sa.Column("internal_label", sa.String(30), nullable=False),
+    sa.Column("validation", sa.String(100), nullable=False),
+    sa.Column("score", sa.Float, nullable=True),
+    sa.UniqueConstraint("manifest_id", "structural_path", "entity", "normalization_version",
+                        "value_digest", "record_identity_digest",
+                        name="uq_partition_finding_identity"),
+    sa.Index("ix_partition_findings_manifest", "manifest_id", "column_name", "entity"),
+)
+
+partition_finding_segments = sa.Table(
+    "partition_finding_segments", metadata,
+    sa.Column("finding_id", sa.String(36), sa.ForeignKey("partition_findings.id"),
+              primary_key=True),
+    sa.Column("segment_id", sa.String(200), primary_key=True),
+    sa.Column("validation", sa.String(100), nullable=False),
+    sa.Index("ix_partition_finding_segments_segment", "segment_id"),
+)
+
 # gap T117 (migration 0041): a SaaS provider's budget, shared by every worker: until when the
 # provider and tenant asked to be left alone, and the requests of the current minute against a
 # source's optional limit. The scope is kept as a digest only.
@@ -285,6 +398,16 @@ provider_budgets = sa.Table(
     sa.Column("blocked_until_ms", sa.BigInteger, nullable=False),
     sa.Column("window_ms", sa.BigInteger, nullable=False),
     sa.Column("window_count", sa.Integer, nullable=False),
+)
+
+# gap T117 (migration 0047): short-lived permits for work against a shared provider. A lease is
+# renewed while the source connection is checked out and expires after worker death.
+provider_slots = sa.Table(
+    "provider_slots", metadata,
+    sa.Column("token", sa.String(36), primary_key=True),
+    sa.Column("scope", sa.String(64), nullable=False),
+    sa.Column("expires_ms", sa.BigInteger, nullable=False),
+    sa.Index("ix_provider_slots_scope_expiry", "scope", "expires_ms"),
 )
 
 # gap T117 S9b (migration 0042): a rotating OAuth credential shared by one ledger run's workers,
@@ -349,6 +472,10 @@ findings = sa.Table(
     sa.Column("normalization_version", sa.String(20), nullable=False),
     sa.Column("value_digest", sa.String(64), nullable=False),
     sa.Column("key_id", sa.String(32), nullable=False),
+    sa.Column("record_identity_key_id", sa.String(32), nullable=False,
+              server_default=""),
+    sa.Column("record_identity_digest", sa.String(64), nullable=False,
+              server_default=""),
     sa.Column("detectors", sa.JSON, nullable=False),
     sa.Column("internal_label", sa.String(30), nullable=False),
     sa.Column("validation", sa.String(100), nullable=False),
@@ -750,6 +877,18 @@ folder_sources = sa.Table(
     sa.Column("data_class", sa.String(10), nullable=True),
 )
 
+# gap sap R18: a permanent name-keyed fence prevents deleted source definitions (including
+# job-file sources and sources which have not run yet) from being re-created or scanned.
+source_revocations = sa.Table(
+    "source_revocations", metadata,
+    sa.Column("name", sa.String(100), primary_key=True),
+    sa.Column("kind", sa.String(20), nullable=False),
+    sa.Column("revoked_ms", sa.BigInteger, nullable=False),
+    sa.Column("revoked_by", sa.String(200), nullable=False),
+    sa.Column("source_id", sa.String(36), nullable=True),
+    sa.Index("ix_source_revocations_source_id", "source_id"),
+)
+
 # web W23 (migration 0031): a source a job file defines, recorded by the scheduler that runs it
 # (`privacy-scan serve`): the schedule's timing fields only (SCHEDULE_FIELDS), when the
 # scheduler last looked, and a Scan Now waiting for it. The job file stays the source of truth.
@@ -941,6 +1080,24 @@ class TaskClaim:
     deferrals: int = 0  # gap T117: times it waited for a throttled provider
 
 
+@dataclass(frozen=True)
+class PartitionClaim:
+    """One provider partition lease. Results remain provisional until a later publisher."""
+    partition_id: str
+    manifest_id: str
+    object_key: str
+    plan_version: str
+    generation: int
+    lease: Lease
+    ref_sealed: bytes
+    checkpoint_sealed: bytes | None
+    deferrals: int = 0
+
+    @property
+    def run_id(self) -> str:
+        return self.lease.run_id
+
+
 TASK_STATUSES = ("ready", "claimed", "done", "failed", "dead", "cancelled")  # gap T118: cancelled by a Stop
 
 
@@ -1088,10 +1245,12 @@ def _fingerprint(item: StoredFinding) -> Fingerprint:
     return item.fingerprint
 
 
-def _finding_key(item: StoredFinding) -> tuple[str, str, str, str]:
+def _finding_key(item: StoredFinding) -> tuple[str, str, str, str, str]:
     """A finding's identity within an asset (the findings table's dedupe key)."""
     fp = _fingerprint(item)
-    return (item.structural_path, item.entity, fp.normalization_version, fp.digest)
+    record_digest = item.record_identity.digest if item.record_identity is not None else ""
+    return (item.structural_path, item.entity, fp.normalization_version, fp.digest,
+            record_digest)
 
 
 _CHUNK_ANCHOR = re.compile(r"^(?P<locus>.+/chars)/(?P<start>\d+)-(?P<end>\d+)$")
@@ -1196,10 +1355,23 @@ class Store:
             # Either the code is older than the schema or migrations are pending.
             raise StoreError("store_schema_version_mismatch")
 
+    def schema_revision(self) -> str:
+        """The actual applied database revision, recorded in every scheduled run manifest."""
+        from alembic.runtime.migration import MigrationContext
+
+        with self._read() as connection:
+            current = MigrationContext.configure(connection).get_current_revision()
+        if current is None:
+            raise StoreError("store_not_migrated")
+        return str(current)
+
     # --- sources and leases ------------------------------------------------------
 
     def ensure_source(self, name: str, kind: str) -> str:
         with self.engine.begin() as conn:
+            if conn.execute(sa.select(source_revocations.c.name)
+                            .where(source_revocations.c.name == name)).first():
+                raise StoreError("source_revoked")
             row = conn.execute(
                 sa.select(sources.c.id, sources.c.kind).where(sources.c.name == name)
             ).first()
@@ -1230,6 +1402,10 @@ class Store:
         now = self.clock()
         run_id = str(uuid.uuid4())
         with self.engine.begin() as conn:
+            revoked = conn.execute(sa.select(source_revocations.c.name)
+                                   .where(source_revocations.c.source_id == source_id)).first()
+            if revoked:
+                raise StoreError("source_revoked")
             current = conn.execute(
                 sa.select(leases).where(leases.c.source_id == source_id)
             ).one()
@@ -1367,6 +1543,641 @@ class Store:
                 constraint="uq_tasks_run_object").returning(tasks.c.id)).all()
         return len(added)  # rowcount is -1 for a many-row insert on psycopg
 
+    def register_partitions(self, lease: Lease, object_key: str, plan_version: str,
+                            locator: str,
+                            items: list[dict[str, Any]]) -> int:
+        """Atomically admit one complete opaque partition plan for a logical asset.
+
+        Each item has a stable, opaque ``partition_id``, caller-sealed ``ref_sealed``, and
+        ``ref_digest``: keyed digest of the canonical plaintext reference/descriptor. It is
+        stable across randomized encryption nonces and is used only inside the plan digest.
+        Repeating the same plan is idempotent; changing its membership or references under the
+        same version is a conflict. A changed plan must use a new version.
+        """
+        self.require_ledger()
+        if (len(object_key) != 64 or not plan_version or len(plan_version) > 100
+                or not locator or len(locator) > 2000 or not items):
+            raise StoreError("partition_manifest_invalid")
+        ids = [item.get("partition_id") for item in items]
+        if (any(not isinstance(value, str) or len(value) != 64 for value in ids)
+                or len(set(ids)) != len(ids)
+                or any(not isinstance(item.get("ref_sealed"), bytes)
+                       or not item["ref_sealed"] or len(item["ref_sealed"]) > 1_048_576
+                       or not isinstance(item.get("ref_digest"), str)
+                       or len(item["ref_digest"]) != 64
+                       or any(char not in "0123456789abcdef" for char in item["ref_digest"])
+                       for item in items)):
+            raise StoreError("partition_manifest_invalid")
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        canonical = [{"partition_id": item["partition_id"],
+                      "ref_digest": item["ref_digest"]}
+                     for item in sorted(items, key=lambda entry: entry["partition_id"])]
+        plan_digest = hashlib.sha256(json.dumps(canonical, sort_keys=True,
+                                                separators=(",", ":")).encode()).hexdigest()
+        now = self.clock()
+        with self.engine.begin() as conn:
+            self._fence(conn, lease)
+            plan_id = str(uuid.uuid4())
+            inserted = conn.execute(pg_insert(partition_plans).values(
+                id=plan_id, run_id=lease.run_id, object_key=object_key,
+                plan_version=plan_version, locator=locator,
+                expected_parts=len(items), plan_digest=plan_digest,
+                created_ms=now,
+            ).on_conflict_do_nothing(constraint="uq_partition_plan_identity")
+                .returning(partition_plans.c.id)).scalar()
+            if inserted is None:
+                existing = conn.execute(sa.select(partition_plans.c.locator,
+                                                   partition_plans.c.expected_parts,
+                                                   partition_plans.c.plan_digest)
+                    .where(partition_plans.c.run_id == lease.run_id)
+                    .where(partition_plans.c.object_key == object_key)
+                    .where(partition_plans.c.plan_version == plan_version)
+                    .with_for_update()).one()
+                if (existing.locator != locator or existing.expected_parts != len(items)
+                        or existing.plan_digest != plan_digest):
+                    raise StoreError("partition_manifest_conflict")
+                return 0
+            plan_id = str(inserted)
+            conn.execute(partition_manifests.insert(), [{
+                "id": str(uuid.uuid4()), "plan_id": plan_id, "run_id": lease.run_id,
+                "object_key": object_key,
+                "plan_version": plan_version, "partition_id": item["partition_id"],
+                "ref_sealed": item["ref_sealed"], "checkpoint_sealed": None,
+                "status": "ready", "generation": 0, "attempts": 0, "claimed_by": None,
+                "not_before_ms": 0, "deferrals": 0,
+                "heartbeat_ms": None, "coverage": None, "consistency": None,
+                "created_ms": now, "finished_ms": None,
+            } for item in items])
+        return len(items)
+
+    def claim_partitions(self, worker: str, limit: int = 1,
+                         run_id: str | None = None) -> list[PartitionClaim]:
+        """Claim ready partition descriptors with PostgreSQL row fencing.
+
+        This only leases provider work. It does not commit findings or publish an asset; callers
+        must keep outcomes provisional until the separate generation publisher is implemented.
+        """
+        self.require_ledger()
+        now = self.clock()
+        with self.engine.begin() as conn:
+            query = (sa.select(
+                partition_manifests.c.id, partition_manifests.c.run_id,
+                partition_manifests.c.object_key, partition_manifests.c.plan_version,
+                partition_manifests.c.partition_id, partition_manifests.c.generation,
+                partition_manifests.c.ref_sealed, partition_manifests.c.checkpoint_sealed,
+                partition_manifests.c.deferrals,
+                runs.c.source_id, runs.c.lease_generation,
+            ).join(runs, runs.c.id == partition_manifests.c.run_id)
+                .where(partition_manifests.c.status == "ready")
+                .where(partition_manifests.c.not_before_ms <= now)
+                .where(runs.c.status == "running").where(runs.c.control.is_(None))
+                .order_by(partition_manifests.c.created_ms, partition_manifests.c.id)
+                .limit(limit).with_for_update(of=partition_manifests, skip_locked=True))
+            if run_id is not None:
+                query = query.where(partition_manifests.c.run_id == run_id)
+            claims = []
+            for row in conn.execute(query).all():
+                conn.execute(partition_manifests.update()
+                             .where(partition_manifests.c.id == row.id)
+                             .values(status="claimed", generation=row.generation + 1,
+                                     attempts=partition_manifests.c.attempts + 1,
+                                     claimed_by=worker, heartbeat_ms=now))
+                claims.append(PartitionClaim(
+                    row.partition_id, row.id, row.object_key, row.plan_version,
+                    int(row.generation) + 1,
+                    Lease(row.source_id, row.run_id, int(row.lease_generation)),
+                    bytes(row.ref_sealed),
+                    bytes(row.checkpoint_sealed) if row.checkpoint_sealed is not None else None,
+                    int(row.deferrals),
+                ))
+        return claims
+
+    def _fence_partition(self, conn: sa.Connection, claim: PartitionClaim) -> None:
+        updated = conn.execute(partition_manifests.update()
+            .where(partition_manifests.c.id == claim.manifest_id)
+            .where(partition_manifests.c.generation == claim.generation)
+            .where(partition_manifests.c.status == "claimed")
+            .values(heartbeat_ms=self.clock())).rowcount
+        if updated != 1:
+            raise LeaseLost()
+        held = conn.execute(sa.select(leases.c.source_id)
+            .where(leases.c.source_id == claim.lease.source_id)
+            .where(leases.c.generation == claim.lease.generation)
+            .where(leases.c.holder_run_id == claim.lease.run_id)
+            .with_for_update(read=True)).scalar()
+        if held is None:
+            raise LeaseLost()
+
+    def heartbeat_partition(self, claim: PartitionClaim) -> None:
+        """Renew an in-flight provider partition lease."""
+        self.require_ledger()
+        with self.engine.begin() as conn:
+            self._fence_partition(conn, claim)
+
+    def save_partition_checkpoint(self, claim: PartitionClaim, checkpoint_sealed: bytes) -> None:
+        """Commit an encrypted resumable cursor under the partition's current fence."""
+        self.require_ledger()
+        if not checkpoint_sealed or len(checkpoint_sealed) > 1_048_576:
+            raise StoreError("partition_checkpoint_invalid")
+        with self.engine.begin() as conn:
+            self._fence_partition(conn, claim)
+            conn.execute(partition_manifests.update()
+                .where(partition_manifests.c.id == claim.manifest_id)
+                .values(checkpoint_sealed=checkpoint_sealed))
+
+    def defer_partition(self, claim: PartitionClaim, code: str, until_ms: int) -> None:
+        """Honor a provider Retry-After without holding a worker or consuming an attempt."""
+        self.require_ledger()
+        if not code or len(code) > 100:
+            raise StoreError("partition_defer_invalid")
+        with self.engine.begin() as conn:
+            self._fence_partition(conn, claim)
+            conn.execute(partition_manifests.update()
+                .where(partition_manifests.c.id == claim.manifest_id)
+                .values(status="ready", attempts=sa.case(
+                    (partition_manifests.c.attempts > 0, partition_manifests.c.attempts - 1),
+                    else_=0), deferrals=partition_manifests.c.deferrals + 1,
+                    not_before_ms=max(self.clock(), int(until_ms)), claimed_by=None,
+                    heartbeat_ms=None, finished_ms=None))
+
+    def release_partition(self, claim: PartitionClaim) -> None:
+        """Return a cooperatively paused partition without changing its cursor or retries."""
+        self.require_ledger()
+        with self.engine.begin() as conn:
+            self._fence_partition(conn, claim)
+            conn.execute(partition_manifests.update()
+                .where(partition_manifests.c.id == claim.manifest_id)
+                .where(partition_manifests.c.generation == claim.generation)
+                .values(status="ready", claimed_by=None, heartbeat_ms=None,
+                        not_before_ms=self.clock(), finished_ms=None))
+
+    def finish_partition(self, claim: PartitionClaim, *, status: str,
+                         checkpoint_sealed: bytes | None,
+                         coverage: dict[str, Any],
+                         consistency: dict[str, Any],
+                         table_profile: dict[str, dict[str, Any]] | None = None) -> None:
+        """Persist a fenced partition outcome summary; never publishes its findings."""
+        self.require_ledger()
+        if status not in ("committed", "failed"):
+            raise StoreError("partition_status_invalid")
+        if (checkpoint_sealed is not None and len(checkpoint_sealed) > 1_048_576
+                or not isinstance(coverage, dict) or not isinstance(consistency, dict)):
+            raise StoreError("partition_summary_invalid")
+        if table_profile is not None:
+            try:
+                table_profile = merge_column_profiles([table_profile])
+            except (TypeError, ValueError):
+                raise StoreError("partition_profile_invalid") from None
+        with self.engine.begin() as conn:
+            self._fence_partition(conn, claim)
+            conn.execute(partition_manifests.update()
+                .where(partition_manifests.c.id == claim.manifest_id)
+                .values(status=status, checkpoint_sealed=checkpoint_sealed,
+                        coverage=coverage, consistency=consistency,
+                        table_profile=table_profile,
+                        finished_ms=self.clock(), claimed_by=None))
+
+    def stage_partition_findings(self, claim: PartitionClaim,
+                                 stored: list[StoredFinding]) -> int:
+        """Idempotently stage bounded findings under a live partition fence.
+
+        The table has no public/API projection. The later asset-generation publisher is the only
+        path that may promote these records into `findings` after all partitions and global table
+        evidence have been reconciled.
+        """
+        self.require_ledger()
+        if len(stored) > FINDINGS_BATCH:
+            raise StoreError("partition_finding_batch_too_large")
+        if any(item.validation == BY_COLUMN for item in stored):
+            raise StoreError("partition_finding_has_local_column_prior")
+        prepared: dict[tuple[str, str, str, str, str],
+                       tuple[StoredFinding, set[str], float | None, str, dict[str, str]]] = {}
+        for item in stored:
+            fp = item.fingerprint
+            if fp is None:
+                raise StoreError("finding_without_fingerprint")
+            if (len(item.segment_id) > 200 or len(item.structural_path) > 1000
+                    or len(item.entity) > 100 or len(fp.normalization_version) > 20
+                    or len(fp.digest) > 64 or len(fp.key_id) > 32
+                    or len(item.internal_label) > 30 or len(item.validation) > 100):
+                raise StoreError("partition_finding_invalid")
+            key = _finding_key(item)
+            current = prepared.get(key)
+            if current is None:
+                prepared[key] = (item, {item.detector}, item.score, item.validation,
+                                 {item.segment_id: item.validation})
+                continue
+            kept, detectors, score, validation, segments = current
+            detectors.add(item.detector)
+            prior_segment_validation = segments.get(item.segment_id)
+            if (prior_segment_validation is None or
+                    (_settled(item.validation) and not _settled(prior_segment_validation))):
+                segments[item.segment_id] = item.validation
+            if item.score is not None:
+                score = max(score or 0.0, item.score)
+            if _settled(item.validation) and not _settled(validation):
+                validation = item.validation
+            prepared[key] = (kept, detectors, score, validation, segments)
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        with self.engine.begin() as conn:
+            self._fence_partition(conn, claim)
+            for (path, entity, normalization, digest, record_digest), (
+                    item, detectors, score, validation, segments) in prepared.items():
+                fp = item.fingerprint
+                assert fp is not None
+                record_identity = item.record_identity
+                record_key_id = record_identity.key_id if record_identity is not None else ""
+                where = (partition_findings.c.manifest_id == claim.manifest_id)
+                for col, value in ((partition_findings.c.structural_path, path),
+                                   (partition_findings.c.entity, entity),
+                                   (partition_findings.c.normalization_version, normalization),
+                                   (partition_findings.c.value_digest, digest),
+                                   (partition_findings.c.record_identity_digest, record_digest)):
+                    where = where & (col == value)
+                existing = conn.execute(sa.select(partition_findings.c.id,
+                                                   partition_findings.c.detectors,
+                                                   partition_findings.c.score,
+                                                   partition_findings.c.validation)
+                    .where(where).with_for_update()).first()
+                if existing is None:
+                    finding_id = str(uuid.uuid4())
+                    conn.execute(partition_findings.insert().values(
+                        id=finding_id,
+                        manifest_id=claim.manifest_id, structural_path=path, entity=entity,
+                        column_name=column_of(item), normalization_version=normalization,
+                        value_digest=digest, record_identity_key_id=record_key_id,
+                        record_identity_digest=record_digest,
+                        key_id=fp.key_id, detectors=sorted(detectors),
+                        internal_label=item.internal_label, validation=validation, score=score))
+                else:
+                    finding_id = existing.id
+                    prior_score = existing.score
+                    if score is not None:
+                        prior_score = max(prior_score or 0.0, score)
+                    chosen_validation = (existing.validation if _settled(existing.validation)
+                                         else validation)
+                    conn.execute(partition_findings.update().where(where).values(
+                        key_id=fp.key_id,
+                        record_identity_key_id=record_key_id,
+                        record_identity_digest=record_digest,
+                        detectors=sorted(set(existing.detectors) | detectors),
+                        internal_label=item.internal_label, validation=chosen_validation,
+                        score=prior_score))
+                conn.execute(pg_insert(partition_finding_segments).values([
+                    {"finding_id": finding_id, "segment_id": segment,
+                     "validation": segment_validation}
+                    for segment, segment_validation in segments.items()
+                ]).on_conflict_do_nothing())
+                for segment, segment_validation in segments.items():
+                    prior = conn.execute(sa.select(partition_finding_segments.c.validation)
+                        .where(partition_finding_segments.c.finding_id == finding_id)
+                        .where(partition_finding_segments.c.segment_id == segment)).scalar()
+                    if prior is not None and _settled(segment_validation) and not _settled(prior):
+                        conn.execute(partition_finding_segments.update()
+                            .where(partition_finding_segments.c.finding_id == finding_id)
+                            .where(partition_finding_segments.c.segment_id == segment)
+                            .values(validation=segment_validation))
+        return len(prepared)
+
+    def partition_column_evidence(self, lease: Lease, object_key: str,
+                                  plan_version: str) -> tuple[dict[str, dict[str, Any]],
+                                                              dict[str, list[str]]]:
+        """Reduce partition profiles and settled finding evidence with the single-table rules.
+
+        Every partition must be committed with complete coverage and an actual per-partition
+        profile. Findings are read as distinct manifest/segment observations, so duplicate field
+        values do not inflate hit ratios. Locally column-resolved findings are excluded.
+        """
+        from collections import Counter
+
+        with self.engine.begin() as conn:
+            self._fence(conn, lease)
+            plan = conn.execute(sa.select(partition_plans.c.id,
+                                          partition_plans.c.expected_parts)
+                .where(partition_plans.c.run_id == lease.run_id)
+                .where(partition_plans.c.object_key == object_key)
+                .where(partition_plans.c.plan_version == plan_version)).first()
+            if plan is None:
+                raise StoreError("partition_plan_missing")
+            manifests = conn.execute(sa.select(partition_manifests.c.id,
+                                                partition_manifests.c.status,
+                                                partition_manifests.c.coverage,
+                                                partition_manifests.c.consistency,
+                                                partition_manifests.c.table_profile)
+                .where(partition_manifests.c.run_id == lease.run_id)
+                .where(partition_manifests.c.object_key == object_key)
+                .where(partition_manifests.c.plan_version == plan_version)).all()
+            if (len(manifests) != plan.expected_parts
+                    or any(row.status != "committed" or not row.coverage
+                           or row.coverage.get("complete") is not True
+                           or not row.consistency
+                           or row.consistency.get("consistent") is not True
+                           or not row.consistency.get("consistency_id")
+                           or row.table_profile is None for row in manifests)):
+                raise StoreError("partition_plan_incomplete")
+            if len({row.consistency["consistency_id"] for row in manifests}) != 1:
+                raise StoreError("partition_plan_inconsistent")
+            profile = merge_column_profiles(row.table_profile for row in manifests)
+            evidence_query = (sa.select(partition_manifests.c.id,
+                                        partition_findings.c.column_name,
+                                        partition_findings.c.entity,
+                                        partition_finding_segments.c.segment_id)
+                .select_from(partition_manifests
+                    .join(partition_findings,
+                          partition_findings.c.manifest_id == partition_manifests.c.id)
+                    .join(partition_finding_segments,
+                          partition_finding_segments.c.finding_id == partition_findings.c.id))
+                .where(partition_manifests.c.run_id == lease.run_id)
+                .where(partition_manifests.c.object_key == object_key)
+                .where(partition_manifests.c.plan_version == plan_version)
+                .where(partition_findings.c.column_name.is_not(None))
+                .where(partition_finding_segments.c.validation.not_like("%review%"))
+                .where(partition_finding_segments.c.validation.not_like("%failed%"))
+                .where(partition_finding_segments.c.validation != BY_COLUMN)
+                .group_by(partition_manifests.c.id, partition_findings.c.column_name,
+                          partition_findings.c.entity, partition_finding_segments.c.segment_id))
+            counts: Counter[tuple[str, str]] = Counter()
+            for row in conn.execute(evidence_query).yield_per(1000):
+                counts[(row.column_name, row.entity)] += 1
+            return profile, classify_column_counts(counts, profile)
+
+    def apply_partition_column_prior(self, lease: Lease, object_key: str,
+                                     plan_version: str) -> dict[str, list[str]]:
+        """Apply globally reduced table priors to unresolved staged findings.
+
+        Labels are computed from committed complete partition evidence, then applied to review
+        outcomes in the same fenced plan generation. A column prior cannot seed itself: staged
+        BY_COLUMN outcomes are rejected, and only independently settled segment evidence counts.
+        """
+        _, labels = self.partition_column_evidence(lease, object_key, plan_version)
+        if not labels:
+            return labels
+        with self.engine.begin() as conn:
+            self._fence(conn, lease)
+            self._apply_partition_column_labels(conn, lease, object_key, plan_version, labels)
+        return labels
+
+    @staticmethod
+    def _apply_partition_column_labels(conn: sa.Connection, lease: Lease, object_key: str,
+                                       plan_version: str,
+                                       labels: dict[str, list[str]]) -> None:
+        for column, entities in labels.items():
+            matching = (sa.select(partition_findings.c.id)
+                .select_from(partition_findings.join(
+                    partition_manifests,
+                    partition_manifests.c.id == partition_findings.c.manifest_id))
+                .where(partition_manifests.c.run_id == lease.run_id)
+                .where(partition_manifests.c.object_key == object_key)
+                .where(partition_manifests.c.plan_version == plan_version)
+                .where(partition_findings.c.column_name == column)
+                .where(partition_findings.c.entity.in_(entities)))
+            conn.execute(partition_finding_segments.update()
+                .where(partition_finding_segments.c.finding_id.in_(matching))
+                .where(partition_finding_segments.c.validation.like("%review%"))
+                .values(validation=BY_COLUMN))
+            conn.execute(partition_findings.update()
+                .where(partition_findings.c.id.in_(matching))
+                .where(partition_findings.c.validation.like("%review%"))
+                .values(validation=BY_COLUMN))
+
+    def fail_partition_plan(self, lease: Lease, object_key: str, plan_version: str,
+                            error_code: str) -> bool:
+        """Settle a terminally incomplete plan without promoting provisional findings."""
+        self.require_ledger()
+        if error_code not in {"partition_attempts_exhausted", "partition_incomplete",
+                              "partition_inconsistent", "partition_publication_failed"}:
+            raise StoreError("partition_error_invalid")
+        with self.engine.begin() as conn:
+            self._fence(conn, lease)
+            plan = conn.execute(sa.select(partition_plans.c.id,
+                                          partition_plans.c.expected_parts,
+                                          partition_plans.c.publication_status,
+                                          partition_plans.c.publication_error)
+                .where(partition_plans.c.run_id == lease.run_id)
+                .where(partition_plans.c.object_key == object_key)
+                .where(partition_plans.c.plan_version == plan_version)
+                .with_for_update()).first()
+            if plan is None:
+                raise StoreError("partition_plan_missing")
+            if plan.publication_status == "failed":
+                if plan.publication_error != error_code:
+                    raise StoreError("partition_plan_outcome_conflict")
+                return False
+            if plan.publication_status != "pending":
+                raise StoreError("partition_plan_not_pending")
+            manifests = conn.execute(sa.select(partition_manifests.c.status)
+                .where(partition_manifests.c.run_id == lease.run_id)
+                .where(partition_manifests.c.object_key == object_key)
+                .where(partition_manifests.c.plan_version == plan_version)).all()
+            if (len(manifests) != plan.expected_parts
+                    or any(row.status in ("ready", "claimed") for row in manifests)):
+                raise StoreError("partition_plan_incomplete")
+            conn.execute(partition_plans.update().where(partition_plans.c.id == plan.id)
+                .values(publication_status="failed", publication_error=error_code,
+                        published_ms=self.clock()))
+        return True
+
+    def publish_partition_plan(self, lease: Lease, object_key: str, plan_version: str,
+                               asset: AssetRecord,
+                               looked_for: set[str] | None = None) -> dict[str, Any]:
+        """Atomically promote a complete, consistent partition plan to one logical asset.
+
+        This is the only method that copies provisional partition findings into the public
+        findings table. Its transaction also reconciles the prior asset generation and marks the
+        plan published, so a crash cannot expose half a partition set.
+        """
+        self.require_ledger()
+        with self._read() as conn:
+            publication_status = conn.execute(sa.select(partition_plans.c.publication_status)
+                .where(partition_plans.c.run_id == lease.run_id)
+                .where(partition_plans.c.object_key == object_key)
+                .where(partition_plans.c.plan_version == plan_version)).scalar()
+        if publication_status is None:
+            raise StoreError("partition_plan_missing")
+        if publication_status not in ("pending", "published"):
+            raise StoreError("partition_plan_not_pending")
+        profile, labels = self.partition_column_evidence(lease, object_key, plan_version)
+        with self.engine.begin() as conn:
+            self._fence(conn, lease)
+            plan = conn.execute(sa.select(partition_plans.c.id,
+                                          partition_plans.c.expected_parts,
+                                          partition_plans.c.locator,
+                                          partition_plans.c.publication_status,
+                                          partition_plans.c.asset_id)
+                .where(partition_plans.c.run_id == lease.run_id)
+                .where(partition_plans.c.object_key == object_key)
+                .where(partition_plans.c.plan_version == plan_version)
+                .with_for_update()).first()
+            if plan is None:
+                raise StoreError("partition_plan_missing")
+            if plan.locator != asset.locator:
+                raise StoreError("partition_asset_identity_mismatch")
+            if plan.publication_status == "published":
+                return {"asset_id": plan.asset_id, "published": False, "new_finding_ids": []}
+            if plan.publication_status != "pending":
+                raise StoreError("partition_plan_not_pending")
+            self._apply_partition_column_labels(conn, lease, object_key, plan_version, labels)
+            manifested = {**asset.metadata,
+                          "column_labels": labels,
+                          "column_profile": profile,
+                          "partition_plan_version": plan_version,
+                          "partition_count": plan.expected_parts}
+            prepared_asset = AssetRecord(asset.locator, asset.asset_digest, asset.scan_config_hash,
+                                         asset.coverage, asset.tier, manifested)
+            prior = conn.execute(sa.select(assets.c.id, assets.c.last_scanned_run_id)
+                .where(assets.c.source_id == lease.source_id)
+                .where(assets.c.locator == asset.locator)).first()
+            self._restart_read(conn, lease, asset.locator, looked_for)
+            asset_id = self._upsert_asset(conn, lease, prepared_asset, scanned=True)
+            if prior is not None and prior.last_scanned_run_id is not None and looked_for is not None:
+                conn.execute(findings.update()
+                    .where(findings.c.asset_id == prior.id)
+                    .where(findings.c.last_seen_run_id == prior.last_scanned_run_id)
+                    .where(findings.c.entity.notin_(sorted(looked_for)))
+                    .values(last_seen_run_id=lease.run_id))
+            query = (sa.select(partition_findings.c.id,
+                               partition_findings.c.structural_path,
+                               partition_findings.c.entity,
+                               partition_findings.c.normalization_version,
+                               partition_findings.c.value_digest, partition_findings.c.key_id,
+                               partition_findings.c.record_identity_key_id,
+                               partition_findings.c.record_identity_digest,
+                               partition_findings.c.detectors,
+                               partition_findings.c.internal_label,
+                               partition_findings.c.validation, partition_findings.c.score)
+                .select_from(partition_findings.join(
+                    partition_manifests,
+                    partition_manifests.c.id == partition_findings.c.manifest_id))
+                .where(partition_manifests.c.run_id == lease.run_id)
+                .where(partition_manifests.c.object_key == object_key)
+                .where(partition_manifests.c.plan_version == plan_version))
+            batch: list[StoredFinding] = []
+            new_findings = 0
+
+            def flush() -> None:
+                nonlocal new_findings
+                if not batch:
+                    return
+                inserted: set[tuple[Any, ...]] = set()
+                self._upsert_findings(conn, asset_id, batch, lease.run_id, inserted)
+                new_findings += len(inserted)
+                batch.clear()
+
+            last_id = ""
+            while True:
+                rows = conn.execute(query.where(partition_findings.c.id > last_id)
+                    .order_by(partition_findings.c.id).limit(FINDINGS_BATCH)).all()
+                if not rows:
+                    break
+                last_id = rows[-1].id
+                for row in rows:
+                    detectors = row.detectors or ["unknown"]
+                    for detector in detectors:
+                        batch.append(StoredFinding(
+                            segment_id="partition", start=0, end=1, entity=row.entity,
+                            detector=detector, id=str(uuid.uuid4()),
+                            anchor=Anchor(path=row.structural_path),
+                            internal_label=row.internal_label, mappings=[],
+                            structural_path=row.structural_path,
+                            fingerprint=Fingerprint(key_id=row.key_id,
+                                                    normalization_version=row.normalization_version,
+                                                    digest=row.value_digest),
+                            record_identity=(RecordIdentity(
+                                key_id=row.record_identity_key_id,
+                                digest=row.record_identity_digest)
+                                if row.record_identity_digest else None),
+                            validation=row.validation, score=row.score))
+                    if len(batch) >= FINDINGS_BATCH:
+                        flush()
+            flush()
+            task = conn.execute(sa.select(tasks.c.id, tasks.c.outcome)
+                .where(tasks.c.run_id == lease.run_id)
+                .where(tasks.c.object_key == object_key)
+                .where(tasks.c.kind == "read").with_for_update()).first()
+            if task is not None:
+                outcome = dict(task.outcome or {})
+                outcome.update(result="scanned", new=new_findings)
+                conn.execute(tasks.update().where(tasks.c.id == task.id)
+                             .values(outcome=outcome))
+            conn.execute(partition_plans.update().where(partition_plans.c.id == plan.id)
+                .values(publication_status="published", asset_id=asset_id,
+                        published_ms=self.clock()))
+            return {"asset_id": asset_id, "published": True,
+                    "new_findings": new_findings, "column_labels": labels}
+
+    def partition_counts(self, run_id: str, object_key: str,
+                         plan_version: str) -> dict[str, int]:
+        """Counts for a plan; only an all-committed plan is eligible for later publication."""
+        with self.engine.connect() as conn:
+            rows = conn.execute(sa.select(partition_manifests.c.status, sa.func.count())
+                .where(partition_manifests.c.run_id == run_id)
+                .where(partition_manifests.c.object_key == object_key)
+                .where(partition_manifests.c.plan_version == plan_version)
+                .group_by(partition_manifests.c.status)).all()
+            expected = conn.execute(sa.select(partition_plans.c.expected_parts)
+                .where(partition_plans.c.run_id == run_id)
+                .where(partition_plans.c.object_key == object_key)
+                .where(partition_plans.c.plan_version == plan_version)).scalar()
+        result = {row.status: int(row[1]) for row in rows}
+        if expected is not None:
+            result["expected"] = int(expected)
+        return result
+
+    def partition_tier(self, lease: Lease, object_key: str,
+                       plan_version: str) -> str:
+        """Reduce staged findings to the same risk tier used by a sequential asset read."""
+        with self.engine.begin() as conn:
+            self._fence(conn, lease)
+            labels: set[str] = set(conn.execute(sa.select(partition_findings.c.internal_label)
+                .select_from(partition_findings.join(
+                    partition_manifests,
+                    partition_manifests.c.id == partition_findings.c.manifest_id))
+                .where(partition_manifests.c.run_id == lease.run_id)
+                .where(partition_manifests.c.object_key == object_key)
+                .where(partition_manifests.c.plan_version == plan_version)
+                .distinct()).scalars())
+        for tier in ("RESTRICTED", "CONFIDENTIAL", "NAME_BASED_CANDIDATE"):
+            if tier in labels:
+                return tier
+        return "UNDETERMINED" if not labels else "CONFIDENTIAL"
+
+    def sweep_partitions(self, stale_after_ms: int, max_attempts: int = 3) -> dict[str, int]:
+        """Requeue abandoned partition leases or mark exhausted work failed."""
+        self.require_ledger()
+        now = self.clock()
+        with self.engine.begin() as conn:
+            stale = conn.execute(sa.select(partition_manifests.c.id,
+                                            partition_manifests.c.attempts)
+                .where(partition_manifests.c.status == "claimed")
+                .where(partition_manifests.c.heartbeat_ms < now - stale_after_ms)
+                .with_for_update(skip_locked=True)).all()
+            counts = {"ready": 0, "failed": 0}
+            for row in stale:
+                target = "failed" if row.attempts >= max_attempts else "ready"
+                conn.execute(partition_manifests.update()
+                    .where(partition_manifests.c.id == row.id)
+                    .values(status=target, claimed_by=None, heartbeat_ms=None,
+                            finished_ms=now if target == "failed" else None))
+                counts[target] += 1
+            failed_part = sa.exists().where(
+                partition_manifests.c.run_id == partition_plans.c.run_id
+            ).where(partition_manifests.c.object_key == partition_plans.c.object_key
+            ).where(partition_manifests.c.plan_version == partition_plans.c.plan_version
+            ).where(partition_manifests.c.status == "failed")
+            open_part = sa.exists().where(
+                partition_manifests.c.run_id == partition_plans.c.run_id
+            ).where(partition_manifests.c.object_key == partition_plans.c.object_key
+            ).where(partition_manifests.c.plan_version == partition_plans.c.plan_version
+            ).where(partition_manifests.c.status.in_(("ready", "claimed")))
+            conn.execute(partition_plans.update()
+                .where(partition_plans.c.publication_status == "pending")
+                .where(failed_part).where(~open_part)
+                .values(publication_status="failed",
+                        publication_error="partition_attempts_exhausted", published_ms=now))
+        return counts
+
     def claim_tasks(self, worker: str, limit: int = 1,
                     run_id: str | None = None) -> list[TaskClaim]:
         """Ready tasks of running runs, claimed for this worker: each a new generation, its
@@ -1430,7 +2241,8 @@ class Store:
                     stored: list[StoredFinding] | None,
                     events: list[tuple[str, dict[str, Any]]] | None = None,
                     looked_for: set[str] | None = None,
-                    outcome: dict[str, Any] | None = None, *, done: bool = True) -> dict[str, Any]:
+                    outcome: dict[str, Any] | None = None, *, done: bool = True,
+                    carried: bool = False) -> dict[str, Any]:
         """One read task's outcome and the task done, in one transaction fenced on the claim and
         the run's lease (record_asset's writes): a replaced or duplicate worker writes nothing.
         outcome (what became of the object) is kept with the task, with how many findings were
@@ -1439,7 +2251,8 @@ class Store:
         self.require_ledger()
         with self.engine.begin() as conn:
             self._fence_task(conn, claim, shared=True)
-            result = self._record_asset(conn, claim.lease, asset, stored, events, looked_for)
+            result = self._record_asset(conn, claim.lease, asset, stored, events, looked_for,
+                                        carried)
             if done:
                 kept = None
                 if outcome is not None:  # gap T122: with the new findings' labels, for alerts
@@ -1560,6 +2373,43 @@ class Store:
                             .values(window_count=provider_budgets.c.window_count + 1)).rowcount:
                 return 0
         return window + 60_000 - now
+
+    def acquire_provider_slot(self, scope: str, limit: int, ttl_ms: int) -> str | None:
+        """Atomically acquire one live permit, serialized across SQLite and PostgreSQL workers."""
+        now = self.clock()
+        token = str(uuid.uuid4())
+        with self.engine.begin() as conn:
+            self._budget_row(conn, scope)
+            # SQLite writers already hold BEGIN IMMEDIATE; PostgreSQL serializes by locking its
+            # per-scope budget row so concurrent first acquisitions cannot both pass the count.
+            conn.execute(sa.select(provider_budgets.c.scope)
+                         .where(provider_budgets.c.scope == scope).with_for_update()).first()
+            conn.execute(provider_slots.delete().where(provider_slots.c.scope == scope)
+                         .where(provider_slots.c.expires_ms <= now))
+            active = conn.execute(sa.select(sa.func.count()).select_from(provider_slots)
+                                  .where(provider_slots.c.scope == scope)).scalar_one()
+            if int(active) >= limit:
+                return None
+            conn.execute(provider_slots.insert().values(
+                token=token, scope=scope, expires_ms=now + ttl_ms))
+        return token
+
+    def renew_provider_slot(self, scope: str, token: str, ttl_ms: int) -> bool:
+        """Extend a live permit. An expired permit cannot be resurrected after another claim."""
+        now = self.clock()
+        with self.engine.begin() as conn:
+            changed = conn.execute(provider_slots.update()
+                                   .where(provider_slots.c.scope == scope)
+                                   .where(provider_slots.c.token == token)
+                                   .where(provider_slots.c.expires_ms > now)
+                                   .values(expires_ms=now + ttl_ms)).rowcount
+        return changed == 1
+
+    def release_provider_slot(self, scope: str, token: str) -> None:
+        """Release a permit when its source connection is returned."""
+        with self.engine.begin() as conn:
+            conn.execute(provider_slots.delete().where(provider_slots.c.scope == scope)
+                         .where(provider_slots.c.token == token))
 
     def keep_waiting_runs(self, older_than_ms: int) -> int:
         """gap T127: the lease of a running ledger run with a task ready (waiting on its provider,
@@ -1729,15 +2579,13 @@ class Store:
 
     def finish_ledger_runs(self, compose: Callable[..., list[tuple[str, dict[str, Any]]]]
                            | None = None) -> list[str]:
-        """Running ledger runs with no task left ready or claimed, finished (each by one caller):
-        failed when the discovery failed or died; else partial when an object failed or a task
-        failed or died, completed otherwise. The summary counts objects as run_job's does.
+        """Finish a run only after both asset tasks and partition plans are settled. A pending
+        publication keeps the run open; failed partition plans make it partial. Discovery
+        failures still fail the run, and the summary counts objects as run_job's does.
 
-        gap T118 (infra R7): a run with a Pause or Stop asked for settles once no task of it is
-        claimed (the claims in hand end at their object; none is given out meanwhile). Pause:
-        the run is paused, its tasks stay in the ledger and its lease and shared credential are
-        kept for a Resume. Stop: its tasks not yet done are cancelled and the run ends stopped,
-        with the objects read so far counted; nothing unread is taken to be gone.
+        gap T118 (infra R7): a run with a Pause or Stop asked for settles once no task or
+        partition is claimed. Pause retains queued tasks and plans for Resume. Stop cancels queued
+        tasks and partitions and ends without treating unread work as gone.
 
         gap T122: compose(job_snapshot, versions, run_id, status, summary, tasks) gives a
         completed or partial run's alert events, enqueued in the transaction that ends it; a run
@@ -1747,6 +2595,10 @@ class Store:
                      .where(tasks.c.status.in_(("ready", "claimed"))))
         claimed_task = (sa.exists().where(tasks.c.run_id == runs.c.id)
                         .where(tasks.c.status == "claimed"))
+        open_partition_plan = (sa.exists().where(partition_plans.c.run_id == runs.c.id)
+                               .where(partition_plans.c.publication_status == "pending"))
+        claimed_partition = (sa.exists().where(partition_manifests.c.run_id == runs.c.id)
+                             .where(partition_manifests.c.status == "claimed"))
         finished = []
         with self.engine.begin() as conn:
             rows = conn.execute(
@@ -1754,7 +2606,9 @@ class Store:
                           runs.c.control, runs.c.job_snapshot)
                 .where(runs.c.status == "running")
                 .where(sa.exists().where(tasks.c.run_id == runs.c.id))
-                .where(sa.or_(~open_task, sa.and_(runs.c.control.isnot(None), ~claimed_task)))
+                .where(sa.or_(sa.and_(~open_task, ~open_partition_plan),
+                              sa.and_(runs.c.control.isnot(None), ~claimed_task,
+                                      ~claimed_partition)))
                 .with_for_update(of=runs, skip_locked=True)).all()
             for row in rows:
                 lease = Lease(row.source_id, row.id, int(row.lease_generation))
@@ -1773,6 +2627,16 @@ class Store:
                                  .where(tasks.c.status == "ready")
                                  .values(status="cancelled", finished_ms=self.clock(),
                                          error_code="run_stopped"))
+                    conn.execute(partition_manifests.update()
+                                 .where(partition_manifests.c.run_id == row.id)
+                                 .where(partition_manifests.c.status == "ready")
+                                 .values(status="cancelled", finished_ms=self.clock()))
+                    conn.execute(partition_plans.update()
+                                 .where(partition_plans.c.run_id == row.id)
+                                 .where(partition_plans.c.publication_status == "pending")
+                                 .values(publication_status="cancelled",
+                                         publication_error="run_stopped",
+                                         published_ms=self.clock()))
                 found = _TaskRows(conn, row.id)
                 discovery = conn.execute(
                     sa.select(tasks.c.status, tasks.c.error_code, tasks.c.outcome)
@@ -1785,6 +2649,18 @@ class Store:
                     finished.append(row.id)
                     continue
                 summary = _ledger_summary(found, row.versions)
+                partition_failures = conn.execute(sa.select(
+                    partition_plans.c.publication_error, sa.func.count())
+                    .where(partition_plans.c.run_id == row.id)
+                    .where(partition_plans.c.publication_status == "failed")
+                    .group_by(partition_plans.c.publication_error)).all()
+                if partition_failures:
+                    failures = summary.setdefault("failures", {})
+                    for failure in partition_failures:
+                        name = failure[0] or "partition_failed"
+                        failures[name] = failures.get(name, 0) + int(failure[1])
+                    summary["partitions_failed"] = sum(int(failure[1])
+                                                        for failure in partition_failures)
                 status = "stopped" if row.control == "stop" else \
                     "partial" if summary["failures"] else "completed"
                 events = compose(row.job_snapshot, row.versions, row.id, status, summary, found) \
@@ -1799,7 +2675,9 @@ class Store:
 
     def ledger_progress(self, run_id: str) -> bool:
         """A ledger run's progress for the Scans page: objects listed (once its discovery is
-        done) and objects ended. Only while it runs: False when it no longer does."""
+        done) and objects ended. A done read task whose partition plan is pending is not counted
+        as ended until its logical asset has been published or the plan has failed. Only while it
+        runs: False when it no longer does."""
         self.require_ledger()
         with self.engine.begin() as conn:
             found = {(str(r.kind), str(r.status)): int(r.n) for r in conn.execute(
@@ -1808,6 +2686,17 @@ class Store:
             listed = sum(n for (kind, _), n in found.items() if kind == "read")
             ended = sum(n for (kind, status), n in found.items()
                         if kind == "read" and status in ("done", "failed", "dead"))
+            pending_plan_read = partition_plans.join(
+                tasks, sa.and_(tasks.c.run_id == partition_plans.c.run_id,
+                               tasks.c.object_key == partition_plans.c.object_key))
+            awaiting_publication = conn.execute(
+                sa.select(sa.func.count(sa.distinct(partition_plans.c.object_key)))
+                .select_from(pending_plan_read)
+                .where(partition_plans.c.run_id == run_id)
+                .where(partition_plans.c.publication_status == "pending")
+                .where(tasks.c.kind == "read").where(tasks.c.status == "done")
+            ).scalar_one()
+            ended = max(0, ended - int(awaiting_publication))
             discovered = found.get(("discover", "done"), 0) > 0
             return bool(conn.execute(
                 runs.update().where(runs.c.id == run_id).where(runs.c.status == "running")
@@ -1864,6 +2753,7 @@ class Store:
                                          runs.c.versions, runs.c.lease_generation)
                                .join(sources, runs.c.source_id == sources.c.id)
                                .where(runs.c.id == run_id)
+                               .where(~sa.exists().where(source_revocations.c.name == sources.c.name))
                                # locked first (runs, then leases), in finish_ledger_runs' order
                                .with_for_update(of=runs)).one_or_none()
             if row is None:
@@ -1954,6 +2844,13 @@ class Store:
         shared credential removed and its lease let go if it still holds it; the credential
         goes even when no task was left (gap T117 S9b)."""
         cls._cancel_open_tasks(conn, run_id, now, code)
+        # Provider partitions hold sealed references and continuation cursors separately from
+        # ordinary ledger tasks. Retire and blank those refs so no queued partition can resume.
+        conn.execute(partition_manifests.update().where(
+            partition_manifests.c.run_id == run_id)
+            .where(partition_manifests.c.status.in_(("ready", "claimed")))
+            .values(status="cancelled", finished_ms=now, claimed_by=None,
+                    ref_sealed=b"", checkpoint_sealed=None))
         conn.execute(run_credentials.delete().where(run_credentials.c.run_id == run_id))
         conn.execute(leases.update().where(leases.c.source_id == source_id)
                      .where(leases.c.holder_run_id == run_id)
@@ -2007,6 +2904,7 @@ class Store:
                 .where(runs.c.status.in_(listed))
                 # An upload scan's own runs are its rows already (it owns a source of kind upload).
                 .where(sources.c.kind != "upload")
+                .where(~sa.exists().where(source_revocations.c.name == sources.c.name))
                 .where(sa.or_(runs.c.kind.is_(None), runs.c.kind != "changes"))
                 .where(sa.or_(runs.c.started_ms >= since_ms,
                               runs.c.status.in_(("running", "paused", "resumed"))))
@@ -2025,6 +2923,9 @@ class Store:
             "findings_found": r.findings_found, "started_by": r.started_by,
             "control": r.control, "control_by": r.control_by, "error_code": r.error_code,
             "reason": (r.summary or {}).get("reason"),
+            # Only bounded count fields cross the scan-history API. Connector summaries may
+            # contain provider-specific metadata; never return that map wholesale.
+            "sap_telemetry": _sap_run_telemetry(r.kind, r.summary),
             "resumable": r.folder is not None,  # the worker runs it, so Resume can ask again
             # web W92: running with no worker behind it (killed, restarted): only Stop helps
             "stale": r.status == "running" and _worker_gone(r, r.id, now, stale_after_ms),
@@ -2091,7 +2992,7 @@ class Store:
         inserted: set[tuple[Any, ...]] = set()
         ids = self._upsert_findings(conn, asset_id, list(stored or []), now_run, inserted)
         new_ids = [ids[key] for key in sorted(inserted)]
-        new_keys = {(path, entity, digest) for path, entity, _version, digest in inserted}
+        new_keys = {(path, entity, digest) for path, entity, _version, digest, _record in inserted}
 
         for kind, payload in events or []:
             self._enqueue(conn, now_run, kind, payload)
@@ -2146,30 +3047,29 @@ class Store:
         fp = item.fingerprint
         if fp is None:
             raise StoreError("finding_without_fingerprint")
+        record_identity = item.record_identity
+        record_digest = record_identity.digest if record_identity is not None else ""
+        record_key_id = record_identity.key_id if record_identity is not None else ""
+        record_digests = ([record_digest, *record_identity.retired.values()]
+                          if record_identity is not None else [""])
+        value_digests = [fp.digest, *fp.retired.values()]
         base = (
             (findings.c.asset_id == asset_id)
             & (findings.c.structural_path == item.structural_path)
             & (findings.c.entity == item.entity)
             & (findings.c.normalization_version == fp.normalization_version)
+            & findings.c.record_identity_digest.in_(record_digests)
         )
         row = conn.execute(
             sa.select(findings.c.id, findings.c.detectors)
-            .where(base & (findings.c.value_digest == fp.digest))
+            .where(base & findings.c.value_digest.in_(value_digests))
         ).first()
-        if row is None and fp.retired:
-            # Same value stored under a retired key: rewrite it to the active key.
-            row = conn.execute(
-                sa.select(findings.c.id, findings.c.detectors).where(
-                    base & sa.or_(*[
-                        (findings.c.key_id == key_id) & (findings.c.value_digest == digest)
-                        for key_id, digest in fp.retired.items()
-                    ])
-                )
-            ).first()
         if row is not None:
             detectors = sorted(set(row.detectors) | {item.detector})
             conn.execute(findings.update().where(findings.c.id == row.id).values(
                 value_digest=fp.digest, key_id=fp.key_id, detectors=detectors,
+                record_identity_key_id=record_key_id,
+                record_identity_digest=record_digest,
                 internal_label=item.internal_label, last_seen_run_id=run_id, score=item.score,
                 validation=item.validation,
             ))
@@ -2178,7 +3078,9 @@ class Store:
         conn.execute(findings.insert().values(
             id=finding_id, asset_id=asset_id, structural_path=item.structural_path,
             entity=item.entity, normalization_version=fp.normalization_version,
-            value_digest=fp.digest, key_id=fp.key_id, detectors=[item.detector],
+            value_digest=fp.digest, key_id=fp.key_id,
+            record_identity_key_id=record_key_id,
+            record_identity_digest=record_digest, detectors=[item.detector],
             internal_label=item.internal_label, validation=item.validation,
             first_seen_run_id=run_id, last_seen_run_id=run_id, score=item.score,
         ))
@@ -2216,13 +3118,14 @@ class Store:
             for row in conn.execute(
                 sa.select(findings.c.id, findings.c.structural_path, findings.c.entity,
                           findings.c.normalization_version, findings.c.value_digest,
+                          findings.c.record_identity_digest,
                           findings.c.detectors, findings.c.last_seen_run_id,
                           findings.c.score, findings.c.validation)
                 .where(findings.c.asset_id == asset_id)
                 .where(findings.c.value_digest.in_(digests[start:start + 500]))
             ).all():
                 key = (row.structural_path, row.entity, row.normalization_version,
-                       row.value_digest)
+                       row.value_digest, row.record_identity_digest)
                 existing[key] = (row.id, row.detectors)
                 if row.last_seen_run_id == run_id and key in distinct:
                     # gap T115: seen in an earlier part of this read: one value, as one read
@@ -2235,14 +3138,19 @@ class Store:
         ids, updates, inserts = {}, [], []
         for key, (item, detectors) in distinct.items():
             fp = _fingerprint(item)
+            record_identity = item.record_identity
+            record_digest = record_identity.digest if record_identity is not None else ""
+            record_key_id = record_identity.key_id if record_identity is not None else ""
             if key in existing:
                 finding_id, old = existing[key]
                 updates.append(dict(b_id=finding_id, value_digest=fp.digest, key_id=fp.key_id,
+                                    record_identity_key_id=record_key_id,
+                                    record_identity_digest=record_digest,
                                     detectors=sorted(set(old) | detectors),
                                     internal_label=item.internal_label, last_seen_run_id=run_id,
                                     score=scores.get(key), validation=validations[key]))
                 ids[key] = finding_id
-            elif fp.retired:
+            elif fp.retired or (record_identity is not None and record_identity.retired):
                 for detector in sorted(detectors):  # may rewrite a retired-key row
                     ids[key], new = self._upsert_finding(
                         conn, asset_id, item.model_copy(update={
@@ -2255,7 +3163,9 @@ class Store:
                 inserts.append(dict(
                     id=ids[key], asset_id=asset_id, structural_path=item.structural_path,
                     entity=item.entity, normalization_version=fp.normalization_version,
-                    value_digest=fp.digest, key_id=fp.key_id, detectors=sorted(detectors),
+                    value_digest=fp.digest, key_id=fp.key_id,
+                    record_identity_key_id=record_key_id,
+                    record_identity_digest=record_digest, detectors=sorted(detectors),
                     internal_label=item.internal_label, validation=validations[key],
                     first_seen_run_id=run_id, last_seen_run_id=run_id, score=scores.get(key)))
                 if inserted is not None:
@@ -2263,6 +3173,8 @@ class Store:
         refresh = (findings.update().where(findings.c.id == sa.bindparam("b_id"))
                    .values(value_digest=sa.bindparam("value_digest"),
                            key_id=sa.bindparam("key_id"),
+                           record_identity_key_id=sa.bindparam("record_identity_key_id"),
+                           record_identity_digest=sa.bindparam("record_identity_digest"),
                            detectors=sa.bindparam("detectors"),
                            internal_label=sa.bindparam("internal_label"),
                            last_seen_run_id=sa.bindparam("last_seen_run_id"),
@@ -2280,15 +3192,19 @@ class Store:
                 sa.select(findings, assets.c.locator, assets.c.coverage,
                           suppressions.c.actor.label("suppressed_by"))
                 .join(assets, findings.c.asset_id == assets.c.id)
+                .join(sources, sources.c.id == assets.c.source_id)
                 .outerjoin(suppressions, suppressions.c.finding_id == findings.c.id)
                 .where(assets.c.source_id == source_id)
+                .where(~sa.exists().where(source_revocations.c.name == sources.c.name))
                 .order_by(assets.c.locator, findings.c.structural_path, findings.c.entity)
             ).all())
 
     def assets_for_source(self, source_id: str) -> list[Any]:
         with self._read() as conn:
             return list(conn.execute(
-                sa.select(assets).where(assets.c.source_id == source_id)
+                sa.select(assets).join(sources, sources.c.id == assets.c.source_id)
+                .where(assets.c.source_id == source_id)
+                .where(~sa.exists().where(source_revocations.c.name == sources.c.name))
                 .order_by(assets.c.locator)
             ).all())
 
@@ -2379,6 +3295,7 @@ class Store:
         with self._read() as conn:
             return conn.execute(
                 sa.select(sources.c.id).where(sources.c.name == name)
+                .where(~sa.exists().where(source_revocations.c.name == name))
             ).scalar_one_or_none()
 
     def latest_run(self, source_id: str, statuses: tuple[str, ...] | None = None) -> Any:
@@ -2396,7 +3313,9 @@ class Store:
         """The source's runs, newest first (every status, for `privacy-scan runs`)."""
         with self._read() as conn:
             return list(conn.execute(
-                sa.select(runs).where(runs.c.source_id == source_id)
+                sa.select(runs).join(sources, sources.c.id == runs.c.source_id)
+                .where(runs.c.source_id == source_id)
+                .where(~sa.exists().where(source_revocations.c.name == sources.c.name))
                 .order_by(runs.c.started_ms.desc()).limit(limit)
             ).all())
 
@@ -2518,7 +3437,8 @@ class Store:
 
     def scheduled_sources(self) -> list[dict[str, Any]]:
         """Every source a scan job owns (not an upload's), with its latest run (status,
-        error code, times), how many assets it has read, and the values its latest read
+        error code, times), latest fully completed read time, latest explicit connection-test
+        outcome/time, how many assets it has read, and the values its latest read
         found per data type and tier, without suppressed ones and without assets the
         latest listing no longer names. Counts only: values per location (web K15).
         web W129: first_seen, the same values by when the read that first found them ended.
@@ -2527,31 +3447,51 @@ class Store:
         A source with none kept yet is counted once and kept."""
         with self._read() as conn:
             rows = conn.execute(sa.select(sources).where(sources.c.kind != "upload")
+                                .where(~sa.exists().where(source_revocations.c.name == sources.c.name))
                                 .order_by(sources.c.name)).all()
             ids = [r.id for r in rows]
             if not ids:
                 return []
+            names = {r.id: r.name for r in rows}
             kept = {r.source_id: r for r in conn.execute(
                 sa.select(source_summaries).where(source_summaries.c.source_id.in_(ids)))}
-            latest: dict[str, dict[str, Any] | None] = {}
-            for source_id in ids:
-                run = conn.execute(
-                    sa.select(runs.c.status, runs.c.error_code, runs.c.started_ms,
-                              runs.c.finished_ms, runs.c.kind, runs.c.job_snapshot)
-                    .where(runs.c.source_id == source_id)
-                    .where(runs.c.status != "skipped_locked")
-                    .order_by(runs.c.started_ms.desc()).limit(1)).first()
-                if run is None:
-                    latest[source_id] = None
-                    continue
+            latest: dict[str, dict[str, Any] | None] = dict.fromkeys(ids)
+            latest_tests: dict[str, dict[str, Any] | None] = dict.fromkeys(ids)
+            latest_successful_reads: dict[str, int | None] = dict.fromkeys(ids)
+            recent_runs = sa.select(
+                runs.c.source_id, runs.c.status, runs.c.error_code, runs.c.started_ms,
+                runs.c.finished_ms, runs.c.kind, runs.c.job_snapshot,
+                sa.func.row_number().over(
+                    partition_by=runs.c.source_id,
+                    order_by=(runs.c.started_ms.desc(), runs.c.id.desc())).label("rank"),
+            ).where(runs.c.source_id.in_(ids)).where(runs.c.status != "skipped_locked").subquery()
+            run_rows = conn.execute(sa.select(recent_runs).where(recent_runs.c.rank == 1)).all()
+            for run in run_rows:
                 # web W22: only the schedule from the job the run used; never its paths,
                 # hosts or secret-file names.
                 job = run.job_snapshot if isinstance(run.job_snapshot, dict) else {}
-                latest[source_id] = {
+                latest[run.source_id] = {
                     "status": run.status, "error_code": run.error_code,
                     "started_ms": run.started_ms, "finished_ms": run.finished_ms,
                     "kind": run.kind,
                     "schedule": {key: job.get(key) for key in SCHEDULE_FIELDS}}
+            successful_rows = conn.execute(
+                sa.select(runs.c.source_id, sa.func.max(runs.c.finished_ms).label("finished_ms"))
+                .where(runs.c.source_id.in_(ids)).where(runs.c.status == "completed")
+                .group_by(runs.c.source_id)).all()
+            latest_successful_reads.update({r.source_id: r.finished_ms for r in successful_rows})
+            recent_tests = (sa.select(
+                source_events.c.name, source_events.c.outcome, source_events.c.created_ms,
+                sa.func.row_number().over(
+                    partition_by=source_events.c.name,
+                    order_by=(source_events.c.id.desc())).label("rank"),
+            ).where(source_events.c.name.in_(list(names.values())))
+                .where(source_events.c.action == "tested").subquery())
+            test_rows = conn.execute(sa.select(recent_tests).where(recent_tests.c.rank == 1)).all()
+            source_id_by_name = {name: source_id for source_id, name in names.items()}
+            for test_event in test_rows:
+                latest_tests[source_id_by_name[test_event.name]] = {
+                    "ok": test_event.outcome == "ok", "created_ms": test_event.created_ms}
         figures: dict[str, dict[str, Any]] = {
             i: {"assets_scanned": r.assets_scanned, "findings": r.findings,
                 "first_seen": r.first_seen, "figures_ms": r.computed_ms} for i, r in kept.items()}
@@ -2562,7 +3502,9 @@ class Store:
                 for i, counted in self._keep_summaries(conn, missing).items():
                     figures[i] = {**counted, "figures_ms": now}
         return [{"id": r.id, "name": r.name, "kind": r.kind, "created_ms": r.created_ms,
-                 "latest_run": latest[r.id], **figures[r.id]} for r in rows]
+                 "latest_run": latest[r.id], "latest_test": latest_tests[r.id],
+                 "last_completed_ms": latest_successful_reads[r.id],
+                 **figures[r.id]} for r in rows]
 
     # web W25: the Findings page's rows for scheduled sources
     @staticmethod
@@ -2583,6 +3525,7 @@ class Store:
                  .join(seen, seen.c.id == assets.c.last_seen_run_id)
                  .outerjoin(suppressions, suppressions.c.finding_id == findings.c.id)
                  .where(sources.c.kind != "upload")
+                 .where(~sa.exists().where(source_revocations.c.name == sources.c.name))
                  .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
                  .where(sa.or_(latest_listing.is_(None), seen.c.started_ms >= latest_listing))
                  .where(assets.c.removed_run_id.is_(None)))
@@ -2698,6 +3641,7 @@ class Store:
                  .join(assets, findings.c.asset_id == assets.c.id)
                  .join(sources, sources.c.id == assets.c.source_id)
                  .where(sources.c.kind != "upload")
+                 .where(~sa.exists().where(source_revocations.c.name == sources.c.name))
                  .where(self._listed_now())
                  .where(sa.or_(current, assets.c.coverage.notin_(COMPLETE_COVERAGES)))
                  .group_by(*keys, findings.c.entity, findings.c.internal_label, current_flag,
@@ -2727,6 +3671,7 @@ class Store:
                  .join(sources, sources.c.id == assets.c.source_id)
                  .outerjoin(read, read.c.id == assets.c.last_scanned_run_id)
                  .where(sources.c.kind != "upload")
+                 .where(~sa.exists().where(source_revocations.c.name == sources.c.name))
                  .where(self._listed_now())
                  .group_by(assets.c.source_id, klass))
         with self._read() as conn:
@@ -2768,8 +3713,10 @@ class Store:
         query = (sa.select(assets.c.id, assets.c.locator, assets.c.coverage,
                            assets.c.asset_metadata, assets.c.last_scanned_run_id.label("run_id"),
                            sa.func.coalesce(read.c.finished_ms, read.c.started_ms).label("read_ms"))
+                 .join(sources, sources.c.id == assets.c.source_id)
                  .outerjoin(read, read.c.id == assets.c.last_scanned_run_id)
                  .where(assets.c.source_id == source_id)
+                 .where(~sa.exists().where(source_revocations.c.name == sources.c.name))
                  .where(self._listed_now())
                  .order_by(assets.c.locator))
         with self._read() as conn:
@@ -2787,6 +3734,8 @@ class Store:
         """web W62: each scheduled source's newest finished run id (any outcome), the key of the
         inventory's per-source caches: a new finished run replaces them."""
         newest = (sa.select(runs.c.source_id, sa.func.max(runs.c.started_ms).label("started"))
+                  .join(sources, sources.c.id == runs.c.source_id)
+                  .where(~sa.exists().where(source_revocations.c.name == sources.c.name))
                   .where(runs.c.finished_ms.is_not(None)).group_by(runs.c.source_id).subquery())
         query = (sa.select(runs.c.source_id, runs.c.id)
                  .join(newest, sa.and_(newest.c.source_id == runs.c.source_id,
@@ -2801,6 +3750,7 @@ class Store:
         query = (sa.select(assets.c.source_id, assets.c.id, assets.c.asset_metadata)
                  .join(sources, sources.c.id == assets.c.source_id)
                  .where(sources.c.kind != "upload")
+                 .where(~sa.exists().where(source_revocations.c.name == sources.c.name))
                  .where(assets.c.coverage == "metadata_only")
                  .where(self._listed_now()))
         if source_id is not None:
@@ -2932,6 +3882,9 @@ class Store:
                "requested_ms": now if scan_now else None, "last_attempt_ms": None}
         try:
             with self.engine.begin() as conn:
+                if conn.execute(sa.select(source_revocations.c.name)
+                                .where(source_revocations.c.name == name)).first():
+                    raise StoreError("source_revoked")
                 if conn.execute(sa.select(sources.c.id).where(sources.c.name == name)).first():
                     raise StoreError("source_name_taken")
                 conn.execute(folder_sources.insert().values(**row))
@@ -3139,6 +4092,9 @@ class Store:
             known: set[str] = set(conn.execute(sa.select(job_sources.c.source_id).where(
                 job_sources.c.source_id.in_(list(schedules)))).scalars())
             for source_id, schedule in schedules.items():
+                if conn.execute(sa.select(source_revocations.c.name)
+                                .where(source_revocations.c.source_id == source_id)).first():
+                    continue
                 if source_id in known:
                     conn.execute(job_sources.update().where(job_sources.c.source_id == source_id)
                                  .values(schedule=schedule, seen_ms=now))
@@ -3175,7 +4131,9 @@ class Store:
         """Every source a job file defines, by source name."""
         with self._read() as conn:
             rows = conn.execute(sa.select(sources.c.name, sources.c.kind, job_sources)
-                                .join(job_sources, job_sources.c.source_id == sources.c.id)).all()
+                                .join(job_sources, job_sources.c.source_id == sources.c.id)
+                                .where(~sa.exists().where(
+                                    source_revocations.c.name == sources.c.name))).all()
         return {row.name: dict(row._mapping) for row in rows}
 
     def request_job_scan(self, name: str, actor: str) -> bool:
@@ -3183,7 +4141,9 @@ class Store:
         with self.engine.begin() as conn:
             row = conn.execute(sa.select(sources.c.id, sources.c.kind)
                                .join(job_sources, job_sources.c.source_id == sources.c.id)
-                               .where(sources.c.name == name)).first()
+                               .where(sources.c.name == name)
+                               .where(~sa.exists().where(
+                                   source_revocations.c.name == sources.c.name))).first()
             if row is None:
                 return False
             conn.execute(job_sources.update().where(job_sources.c.source_id == row.id)
@@ -3201,6 +4161,70 @@ class Store:
                 return False
             conn.execute(folder_sources.delete().where(folder_sources.c.name == name))
             self._source_event(conn, name, kind, "deleted", None, actor)
+        return True
+
+    def revoke_source(self, name: str, actor: str) -> bool:
+        """Fence a source from future runs and hide its data from ordinary result views.
+
+        This is a tombstone, not a retention purge: historical payload rows remain for the
+        configured retention/hold workflow. The tombstone is permanent so a restore cannot
+        silently make the source readable again.
+        """
+        now = self.clock()
+        with self.engine.begin() as conn:
+            if conn.execute(sa.select(source_revocations.c.name)
+                            .where(source_revocations.c.name == name)).first():
+                return True
+            source = conn.execute(sa.select(sources.c.id, sources.c.kind)
+                                  .where(sources.c.name == name)).first()
+            saved = conn.execute(sa.select(folder_sources.c.kind)
+                                 .where(folder_sources.c.name == name)).scalar()
+            if (source is None and saved is None) or (source is not None and source.kind == "upload"):
+                return False
+            kind = str(source.kind if source is not None else saved)
+            source_id = str(source.id) if source is not None else None
+            conn.execute(source_revocations.insert().values(
+                name=name, kind=kind, revoked_ms=now, revoked_by=actor, source_id=source_id))
+            if source_id is not None:
+                lease = conn.execute(sa.select(leases).where(
+                    leases.c.source_id == source_id).with_for_update()).one_or_none()
+                if lease is not None and lease.holder_run_id is not None:
+                    run_id = str(lease.holder_run_id)
+                    conn.execute(runs.update().where(runs.c.id == run_id)
+                                 .where(runs.c.status.in_(("running", "paused")))
+                                 .values(status="stopped", control="stop", control_by=actor,
+                                         control_ms=now, finished_ms=now,
+                                         error_code="source_revoked"))
+                    self._cancel_ledger_tasks(conn, run_id, source_id, now, "source_revoked")
+                    conn.execute(leases.update().where(leases.c.source_id == source_id)
+                                 .values(generation=int(lease.generation) + 1,
+                                         holder_run_id=None, heartbeat_ms=None))
+                if source_id is not None:
+                    source_run_ids = sa.select(runs.c.id).where(runs.c.source_id == source_id)
+                    conn.execute(tasks.update().where(tasks.c.run_id.in_(source_run_ids))
+                                 .where(tasks.c.status.in_(("ready", "claimed")))
+                                 .values(status="cancelled", finished_ms=now, claimed_by=None,
+                                         error_code="source_revoked", ref_sealed=None))
+                    conn.execute(partition_manifests.update()
+                                 .where(partition_manifests.c.run_id.in_(source_run_ids))
+                                 .where(partition_manifests.c.status.in_(("ready", "claimed")))
+                                 .values(status="cancelled", finished_ms=now, claimed_by=None,
+                                         ref_sealed=b"", checkpoint_sealed=None))
+                    conn.execute(run_credentials.delete()
+                                 .where(run_credentials.c.run_id.in_(source_run_ids)))
+                    conn.execute(alert_events.update()
+                                 .where(alert_events.c.run_id.in_(source_run_ids))
+                                 .where(alert_events.c.status.in_(("pending", "claimed")))
+                                 .values(status="suppressed", payload={}, claim_token=None,
+                                         claimed_ms=None, delivered_to=[]))
+                conn.execute(job_sources.delete().where(job_sources.c.source_id == source_id))
+            # Deleting the encrypted definition drops saved credentials in the same commit.
+            conn.execute(folder_sources.delete().where(folder_sources.c.name == name))
+            # Source scoped reports are materialized snapshots and may still contain the
+            # revoked source. Upload redaction records are independent and remain available.
+            conn.execute(reports.delete().where(reports.c.kind.in_(
+                ("summary", "inventory", "risk"))))
+            self._source_event(conn, name, kind, "revoked", "results_hidden", actor)
         return True
 
     def set_source_owner(self, name: str, owner: str, actor: str) -> dict[str, Any]:
@@ -3398,7 +4422,9 @@ class Store:
                           findings.c.entity, findings.c.internal_label,
                           sa.func.count().label("count"))
                 .join(assets, findings.c.asset_id == assets.c.id)
+                .join(sources, sources.c.id == assets.c.source_id)
                 .where(findings.c.first_seen_run_id == run_id)
+                .where(~sa.exists().where(source_revocations.c.name == sources.c.name))
                 .where(~sa.exists().where(suppressions.c.finding_id == findings.c.id))
                 .group_by(assets.c.id, assets.c.locator, findings.c.entity,
                           findings.c.internal_label)
@@ -3421,6 +4447,7 @@ class Store:
                 .join(sources, assets.c.source_id == sources.c.id)
                 .outerjoin(suppressions, suppressions.c.finding_id == findings.c.id)
                 .where(sources.c.kind != "upload")
+                .where(~sa.exists().where(source_revocations.c.name == sources.c.name))
                 .where(findings.c.entity == entity)
                 .where(findings.c.normalization_version == normalization_version)
                 .where(sa.or_(*[
@@ -3440,6 +4467,7 @@ class Store:
                 .join(assets, assets.c.source_id == sources.c.id)
                 .join(findings, findings.c.asset_id == assets.c.id)
                 .where(sources.c.kind != "upload")
+                .where(~sa.exists().where(source_revocations.c.name == sources.c.name))
                 .where(findings.c.entity == entity)
                 .where(findings.c.normalization_version != normalization_version)
                 .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)

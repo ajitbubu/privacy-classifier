@@ -16,7 +16,7 @@ only settle review-band findings of the same type in the same column.
 """
 
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from ..schema import StoredFinding
@@ -40,12 +40,57 @@ def classify_columns(findings: list[StoredFinding], profile: dict[str, dict[str,
         column = column_of(item)
         if column in profile and settled(item.validation):
             rows[(column, item.entity)].add(item.segment_id)
+    counts = {key: len(segments) for key, segments in rows.items()}
+    return classify_column_counts(counts, profile)
+
+
+def merge_column_profiles(profiles: Iterable[Mapping[str, Mapping[str, Any]]]
+                           ) -> dict[str, dict[str, Any]]:
+    """Combine per-partition column evidence without averaging away denominators.
+
+    A column's ``non_null`` count is additive. Name priors are a union, and a declared-type
+    conflict becomes MIXED (BOOLEAN remains excluded if any partition reports BOOLEAN).
+    """
+    merged: dict[str, dict[str, Any]] = {}
+    for profile in profiles:
+        for column, evidence in profile.items():
+            count = evidence.get("non_null", 0)
+            if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+                raise ValueError("invalid_column_evidence")
+            names = evidence.get("name_entities", ())
+            if not isinstance(names, (list, tuple, set)) or any(
+                    not isinstance(name, str) for name in names):
+                raise ValueError("invalid_column_evidence")
+            declared_type = evidence.get("type")
+            current = merged.get(column)
+            if current is None:
+                merged[column] = {"type": declared_type, "non_null": count,
+                                  "name_entities": set(names)}
+            else:
+                current["non_null"] += count
+                current["name_entities"].update(names)
+                if declared_type != current["type"]:
+                    current["type"] = ("BOOLEAN" if "BOOLEAN" in
+                                        (declared_type, current["type"]) else "MIXED")
+    return {column: {**evidence, "name_entities": sorted(evidence["name_entities"])}
+            for column, evidence in sorted(merged.items())}
+
+
+def classify_column_counts(counts: Mapping[tuple[str, str], int],
+                           profile: Mapping[str, Mapping[str, Any]]) -> dict[str, list[str]]:
+    """Apply the existing hit-ratio and name-prior rules to reduced partition counts."""
     labels: dict[str, set[str]] = defaultdict(set)
-    for (column, entity), segments in rows.items():
-        about = profile[column]
-        if about.get("type") in NEVER_LABELLED or not about.get("non_null"):
+    for (column, entity), hits in counts.items():
+        about = profile.get(column)
+        if about is None:
             continue
-        if len(segments) / about["non_null"] >= COLUMN_HIT_RATIO \
+        denominator = about.get("non_null")
+        if (isinstance(denominator, bool) or not isinstance(denominator, int)
+                or denominator <= 0 or hits <= 0):
+            continue
+        if about.get("type") in NEVER_LABELLED:
+            continue
+        if hits / denominator >= COLUMN_HIT_RATIO \
                 or entity in about.get("name_entities", ()):
             labels[column].add(entity)
     return {column: sorted(entities) for column, entities in sorted(labels.items())}

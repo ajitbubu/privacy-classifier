@@ -33,7 +33,6 @@ from pii_app.connectors.successfactors import (
 from pii_app.jobs import saved
 from pii_app.jobs.jobs import Job, RunnerConfig, build_connector, probe_source, run_job
 from pii_app.pipeline import Pipeline
-from pii_app.schema import ScanError
 from pii_app.settings import Settings
 from pii_app.store import store as store_mod
 from pii_app.store.store import Store
@@ -137,6 +136,17 @@ class Instance:
                 if not path.startswith(ROOT):
                     return self._json({"error": "not_found"}, 404)
                 name, _, tail = path.removeprefix(ROOT).partition("/")
+                if name == "$metadata":
+                    edmx = '''<?xml version="1.0"?>
+                    <edmx:Edmx xmlns:edmx="http://schemas.microsoft.com/ado/2007/06/edmx">
+                      <edmx:DataServices><Schema xmlns="http://schemas.microsoft.com/ado/2008/09/edm"
+                        Namespace="SFOData">
+                        <EntityType Name="PerEmail"><Key><PropertyRef Name="personIdExternal"/></Key><Property Name="personIdExternal" Type="Edm.String" Nullable="false"/><Property Name="emailAddress" Type="Edm.String"/><Property Name="lastModifiedDateTime" Type="Edm.DateTime"/></EntityType>
+                        <EntityType Name="User"><Property Name="userId" Type="Edm.String"/><Property Name="email" Type="Edm.String"/><Property Name="dateOfBirth" Type="Edm.DateTime"/></EntityType>
+                        <EntityType Name="PerPhone"><Property Name="phoneNumber" Type="Edm.String"/></EntityType>
+                        <EntityContainer Name="SFOData"><EntitySet Name="PerEmail" EntityType="SFOData.PerEmail"/><EntitySet Name="User" EntityType="SFOData.User"/><EntitySet Name="PerPhone" EntityType="SFOData.PerPhone"/></EntityContainer>
+                      </Schema></edmx:DataServices></edmx:Edmx>'''
+                    return self._send(200, edmx.encode(), "application/xml")
                 if name in outer.forbidden:
                     return self._json({"error": {"code": "COE_PERMISSION_DENIED"}}, 403)
                 if name not in outer.entities:
@@ -145,13 +155,23 @@ class Instance:
                 if tail == "$count":
                     return self._send(200, str(len(records)).encode(), "text/plain")
                 assert query.get("$format") == "json"
+                order = query.get("$orderby")
+                if order and records and any(field not in records[0] for field in order.split(",")):
+                    return self._json({"error": {"code": "COE_GENERAL_BAD_REQUEST"}}, 400)
+                if order:
+                    fields = order.split(",")
+                    records = sorted(records, key=lambda row: tuple(str(row.get(f, ""))
+                                                                    for f in fields))
                 start = int(query.get("$skiptoken") or query.get("$skip") or 0)
                 top = int(query.get("$top", len(records)))
                 end = start + min(top, outer.page_size or top)
                 body = {"results": records[start:end]}
                 if outer.page_size and end < min(len(records), start + top):
                     base = outer.next_base or f"http://127.0.0.1:{outer.port}"
-                    body["__next"] = f"{base}{ROOT}{name}?$skiptoken={end}&$top={top - (end - start)}"
+                    next_query = f"$skiptoken={end}&$top={top - (end - start)}"
+                    if order:
+                        next_query += f"&$orderby={order}"
+                    body["__next"] = f"{base}{ROOT}{name}?{next_query}"
                 return self._json({"d": body})
 
             def log_message(self, *args):
@@ -320,6 +340,50 @@ def test_entities_listed_and_refused(instance):
         list(connector(instance).list_assets())
 
 
+def test_effective_date_parameters_are_pinned_in_entity_pages_and_asset_identity(instance):
+    instance.page_size = 2
+    first = connector(instance, entities=["PerEmail"], mode="full",
+                      as_of_date="2025-03-04", filter_parent_date=True)
+    ref = next(first.list_assets())
+    parts, _, _ = first.scan(ref)
+    assert list(parts)
+    entity_requests = [urlsplit(path) for method, path in instance.requests
+                       if method == "GET" and "/PerEmail" in path]
+    assert entity_requests
+    assert all(parse_qs(request.query).get("asOfDate") == ["2025-03-04"]
+               for request in entity_requests)
+    assert all(parse_qs(request.query).get("filterParentDate") == ["true"]
+               for request in entity_requests)
+    assert ref.metadata["effective_dating"] == {
+        "mode": "as_of", "as_of_date": "2025-03-04", "filter_parent_date": True}
+    second = connector(instance, entities=["PerEmail"], mode="full", as_of_date="2025-03-05")
+    assert next(second.list_assets()).digest != ref.digest
+    history = connector(instance, entities=["PerEmail"], mode="full",
+                        from_date="2024-01-01", to_date="2024-12-31")
+    history_ref = next(history.list_assets())
+    history_parts, _, _ = history.scan(history_ref)
+    assert list(history_parts)
+    history_requests = [urlsplit(path) for method, path in instance.requests
+                        if method == "GET" and "/PerEmail" in path
+                        and ("fromDate" in path or "toDate" in path)]
+    assert history_requests
+    assert all(parse_qs(request.query).get("fromDate") == ["2024-01-01"]
+               and parse_qs(request.query).get("toDate") == ["2024-12-31"]
+               for request in history_requests)
+
+
+@pytest.mark.parametrize("scope", [
+    {"as_of_date": "2025-01-01", "from_date": "2025-01-01", "to_date": "2025-12-31"},
+    {"from_date": "2025-01-01"},
+    {"from_date": "2025-12-31", "to_date": "2025-01-01"},
+    {"as_of_date": "2025-02-30"},
+])
+def test_invalid_effective_date_scopes_are_rejected(instance, scope):
+    with pytest.raises(ValueError):
+        Job.model_validate({"version": 1, "name": "sf", "source": {
+            "kind": "successfactors", **source(instance), **scope}})
+
+
 # gap T103: records as rows (navigation and __metadata dropped, dates ISO); sampled, full by
 # $skip and by __next, a __next elsewhere refused, the size limit, property names only.
 def test_records_modes_and_paging(instance, monkeypatch):
@@ -336,23 +400,31 @@ def test_records_modes_and_paging(instance, monkeypatch):
     monkeypatch.setattr(odata, "PAGE", 2)
     full = connector(instance, mode="full")
     _, coverage, extra = full.scan(refs["PerEmail"])
-    assert coverage == "full" and extra["rows_read"] == 5
+    assert coverage == "partial:odata_no_snapshot" and extra["rows_read"] == 5
     instance.page_size = 2
     monkeypatch.setattr(odata, "PAGE", 500)
     _, coverage, extra = full.scan(refs["PerEmail"])
-    assert coverage == "full" and extra["rows_read"] == 5
+    assert coverage == "partial:odata_no_snapshot" and extra["rows_read"] == 5
     assert sum("$skiptoken=" in p for _, p in instance.requests) == 2
     instance.next_base = "http://evil.example:1"
     with pytest.raises(AssetReadError, match="next_link_unexpected"):
         full.scan(refs["PerEmail"])
     instance.next_base = None
     monkeypatch.setattr(odata, "MAX_CELLS", 10)
-    with pytest.raises(ScanError, match="sql_table_too_large"):
-        full.scan(refs["PerEmail"])
+    # sap R6: a full entity beyond the in-memory limit uses bounded page parts.
+    parts, coverage, extra = full.scan(refs["PerEmail"])
+    assert isinstance(parts, odata.ODataParts) and coverage == "partial:odata_no_snapshot" and extra == {}
+    batches = list(parts)
+    assert [part.number for part in batches] == [1, 2, 3]
+    assert sum(part.extra["rows_read"] for part in batches) == 5
+    assert batches[-1].last and parts.snapshot is False
     names = connector(instance, mode="metadata_only", mask=lambda n: f"<{n}>")
     documents, coverage, extra = names.scan(refs["PerEmail"])
     assert documents == [] and coverage == "metadata_only"
+    assert extra["column_types"]["<emailAddress>"] == "Edm.String"
+    assert extra["column_primary_key"]["<personIdExternal>"] is True
     assert {"column": "<emailAddress>", "entity": "EMAIL"} in extra["name_based_candidates"]
+    assert instance.requests[-1][1].endswith("/$metadata")
     assert "emp0" not in json.dumps(extra)
 
 
@@ -409,9 +481,21 @@ def test_the_saved_form_has_two_sign_in_methods():
     source_fields, secret_fields = saved._source("successfactors", form, credentials)
     assert source_fields == {"kind": "successfactors", "api_url": "https://api4.successfactors.com",
                              "company_id": COMPANY, "entities": successfactors.DEFAULT_ENTITIES,
+                             "as_of_date": None, "from_date": None, "to_date": None,
+                             "filter_parent_date": False,
                              "mode": "sampled", "sample_rows": 1000, "client_id": API_KEY,
                              "user_id": API_USER}
     assert secret_fields == {"private_key_secret": PEM}
+    history_form, history_credentials = saved.parse("successfactors", {
+        **fields, "from_date": "2024-01-01", "to_date": "2024-12-31"},
+        {"private_key": PEM})
+    history_source, _ = saved._source("successfactors", history_form, history_credentials)
+    assert history_source["from_date"] == "2024-01-01"
+    assert history_source["to_date"] == "2024-12-31"
+    with pytest.raises(saved.SavedSourceError, match="source_settings_invalid"):
+        saved.parse("successfactors", {**fields, "as_of_date": "2024-01-01",
+                                       "from_date": "2024-01-01", "to_date": "2024-12-31"},
+                    {"private_key": PEM})
     form, credentials = saved.parse("successfactors", {
         "api_url": "https://api4.successfactors.com", "company_id": COMPANY, "username": BASIC_USER,
         "entities": ["User"], "auth_method": "basic"}, {"password": PASSWORD})
@@ -432,8 +516,11 @@ def test_the_saved_form_has_two_sign_in_methods():
 # gap T103: Test Connection, then runs: findings in the entities, read again on every run; no
 # value, key, password or token is stored.
 @pytest.mark.parametrize("sign_in", ["saml", "basic"])
-def test_a_successfactors_job(instance, tmp_path, sign_in):
+def test_a_successfactors_job(instance, tmp_path, sign_in, monkeypatch):
+    # sap R6: force the full PerEmail entity through page parts and the production runner path.
+    monkeypatch.setattr(odata, "MAX_CELLS", 10)
     fields = source(instance) if sign_in == "saml" else basic(instance)
+    fields["mode"] = "full"
     job = Job.model_validate({"version": 1, "name": "sf", "source": {"kind": "successfactors", **fields}})
     assert probe_source(build_connector(job, None)) == {
         "status": "ok", "assets": 3, "more": False, "first_asset_read": "ok"}

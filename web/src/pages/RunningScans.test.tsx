@@ -218,6 +218,21 @@ describe("Running Scans", () => {
       ...extra,
     });
 
+    it("shows safe SAP request and recovery counters in run history", async () => {
+      mockFetch(routes({ "GET /v1/source-runs": { runs: [run("sap", "completed", {
+        kind: "s4hana", started_ms: now - 1000, finished_ms: now, assets_done: 2,
+        sap_telemetry: { http_requests: 23, http_failures: 2, throttled_retries: 1,
+          auth_renewals: 1, cursor_expired_restarts: 1, provider_budget_wait_ms: 4_500,
+          throttle_retry_wait_ms: 2_000, provider_budget_deferrals: 1 },
+      })], truncated: false } }));
+      renderPage();
+      await userEvent.setup().click(await screen.findByRole("tab", { name: /Completed/ }));
+      const table = await screen.findByRole("table", { name: "Completed scans" });
+      expect(within(table).getByText(
+        "SAP S/4HANA · 10 files · Average run rate: 2.00 objects/s · HTTP requests: 23 · HTTP failures: 2 · Throttle retries: 1 · Auth renewals: 1 · Cursor restarts: 1 · Provider wait: 4.5s · Retry-After wait: 2.0s · Deferred waits: 1",
+      )).toBeTruthy();
+    });
+
     it("has no number tiles and no scheduled list: the list is the page", async () => {
       mockFetch(routes());
       renderPage();

@@ -13,9 +13,14 @@ from pii_app.audit.keys import load_keyring
 from pii_app.extract.core import _batched, table_segments
 from pii_app.jobs.jobs import Job, RunnerConfig, run_job
 from pii_app.pipeline import Pipeline
-from pii_app.resolution.columns import COLUMN_HIT_RATIO
+from pii_app.resolution.columns import (
+    COLUMN_HIT_RATIO,
+    classify_column_counts,
+    classify_columns,
+    merge_column_profiles,
+)
 from pii_app.resolution.resolve import BY_COLUMN, RESOLUTION_VERSION, REVIEW
-from pii_app.schema import Detection
+from pii_app.schema import Anchor, Detection, Fingerprint, StoredFinding
 from pii_app.settings import Settings
 from pii_app.store import store as store_mod
 from pii_app.store.store import Store
@@ -65,6 +70,40 @@ def _profile(**columns):
 
 def _outcome(findings):
     return sorted(f.validation for f in findings)
+
+
+def _column_finding(segment_id, entity="PERSON", validation="rule_match"):
+    return StoredFinding(
+        segment_id=segment_id, start=0, end=1, entity=entity, detector="rules", id=segment_id,
+        anchor=Anchor(path="sql/row/1"), internal_label="CONFIDENTIAL", mappings=[],
+        structural_path="sql/name",
+        fingerprint=Fingerprint(key_id="k1", normalization_version="1", digest="a" * 64),
+        validation=validation,
+    )
+
+
+def test_partition_profiles_sum_denominators_and_match_single_table_reduction():
+    partition_profiles = [
+        {"name": {"type": "VARCHAR", "non_null": 10, "name_entities": []}},
+        {"name": {"type": "VARCHAR", "non_null": 10, "name_entities": []}},
+    ]
+    profile = merge_column_profiles(partition_profiles)
+    assert profile == {"name": {"type": "VARCHAR", "non_null": 20, "name_entities": []}}
+    findings = [_column_finding(f"part-{part}/segment-{i}")
+                for part in (1, 2) for i in range(3)]
+    labels = classify_columns(findings, profile, lambda validation: validation == "rule_match")
+    assert labels == {"name": ["PERSON"]}  # 6/20 reaches the same 0.3 ratio
+    assert classify_column_counts({("name", "PERSON"): 6}, profile) == labels
+
+
+def test_merged_column_profiles_keep_name_priors_and_never_label_boolean():
+    profile = merge_column_profiles([
+        {"email": {"type": "VARCHAR", "non_null": 10, "name_entities": ["EMAIL"]},
+         "flag": {"type": "BOOLEAN", "non_null": 8, "name_entities": []}},
+        {"email": {"type": "VARCHAR", "non_null": 10, "name_entities": []}},
+    ])
+    assert classify_column_counts({("email", "EMAIL"): 1, ("flag", "PERSON"): 8},
+                                  profile) == {"email": ["EMAIL"]}
 
 
 # gap T46

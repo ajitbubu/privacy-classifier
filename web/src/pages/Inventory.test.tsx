@@ -88,7 +88,8 @@ const UPLOADS: InventoryUploadsPage = {
 function anyObject(name: string, extra: Partial<InventoryAnyObject> = {}): InventoryAnyObject {
   return { system: "HR Postgres", source_id: "id-HR Postgres", kind: "sql", key: name, name, object_type: "table",
            shape: "structured", size_bytes: null, records: 1_200, coverage: coverage("complete"), newest_ms: NOW,
-           messages: null, last_run: "c53e5d0a-run", risk: "none_found", types: [], needs_action: 0, ...extra };
+           messages: null, last_run: "c53e5d0a-run", risk: "none_found", types: [], needs_action: 0,
+           sap_read: null, ...extra };
 }
 
 // web W121: an object's elements as the API answers
@@ -387,7 +388,8 @@ function object(name: string, extra: Partial<InventoryObject> = {}): InventoryOb
   return { key: name, name, object_type: "table", shape: "structured", risk: "CONFIDENTIAL",
            types: [{ entity: "EMAIL", name: "Email address", category: "pi", count: 1, unverified: false, from_column_names: false }],
            needs_action: 1, regulations: [], coverage: coverage("complete"), newest_ms: NOW, oldest_ms: NOW,
-           messages: null, size_bytes: null, records: 1_200, last_run: "c53e5d0a-run", elements: null, ...extra };
+           messages: null, size_bytes: null, records: 1_200, last_run: "c53e5d0a-run", elements: null,
+           sap_read: null, ...extra };
 }
 
 function systemPage(objects: InventoryObject[], extra: Partial<InventorySystemPage> = {}): InventorySystemPage {

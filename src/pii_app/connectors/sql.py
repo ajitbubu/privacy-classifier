@@ -92,8 +92,9 @@ from typing import Any
 import sqlalchemy as sa
 
 from ..extract.core import MAX_CELLS, _batched, table_segments
-from ..schema import Document, ScanError
+from ..schema import Document, RecordIdentity, ScanError
 from .base import AssetReadError, AssetRef, Part, Parts, SourceError, read_secret
+from .sap_contract import SAP_HANA_SQL, SapCapabilities
 
 STATEMENT_TIMEOUT_MS = 60_000
 EXACT_COUNT_LIMIT = 1_000_000  # above this estimate, no count(*), no sort
@@ -382,7 +383,8 @@ def _text(value: object) -> str:
 
 def rows_result(columns: list[tuple[str, str]], rows: list[tuple[Any, ...]], total: int,
                 estimated: bool, whole: str, extra: dict[str, Any], *, mask: Callable[[str], str],
-                retention_rules: list[Any], now_ms: int
+                retention_rules: list[Any], now_ms: int,
+                record_identities: list[RecordIdentity | None] | None = None,
                 ) -> tuple[list[Document], str, dict[str, Any]]:
     """(documents, coverage, extra metadata) for the rows read from one table: columns is
     each textual column's (name, declared type), in row order. Shared by every table
@@ -397,7 +399,8 @@ def rows_result(columns: list[tuple[str, str]], rows: list[tuple[Any, ...]], tot
 
         extra["retention_rows"] = column_counts(retention_rules, raw_header, rows, now_ms)
     table_rows = [header] + [[_text(value) for value in row] for row in rows]
-    documents = list(_batched(table_segments(table_rows, "sql"), "sql", []))
+    documents = list(_batched(table_segments(table_rows, "sql",
+                                             record_identities=record_identities), "sql", []))
     if estimated:  # never "full": the total is only an estimate
         coverage = f"sampled:{len(rows)}/~{total}"
     else:
@@ -434,6 +437,9 @@ class SqlConnector:
         self.now_ms = 0
         self._engine: sa.Engine | None = None
         self._tables: dict[str, sa.Table] = {}
+        # Capability is selected once the SQLAlchemy dialect is resolved. TableParts can
+        # inspect it before any row read, including for ordinary non-SAP SQL sources.
+        self.sap_capabilities: SapCapabilities | None = None
 
     # --- connection ---------------------------------------------------------------
     def engine(self) -> sa.Engine:
@@ -465,6 +471,41 @@ class SqlConnector:
         except (ImportError, sa.exc.NoSuchModuleError):
             raise SourceError("sql_driver_missing") from None
         dialect = engine.dialect.name
+        if dialect == "hana":
+            self.sap_capabilities = SAP_HANA_SQL
+            self.stats.setdefault("provider_budget_wait_ms", 0)
+            self.stats.setdefault("provider_budget_deferrals", 0)
+            if parsed.host is None:  # hana_args validates this before engine creation
+                raise SourceError("sql_url_invalid")
+            budget_host = f"{parsed.host.lower()}:{parsed.port or 30015}"
+
+            @sa.event.listens_for(engine, "before_cursor_execute")
+            def _hana_request_budget(conn: sa.Connection, _cursor: Any, _statement: str,
+                                     _parameters: Any, _context: Any, _many: bool) -> None:
+                from . import budget
+
+                active = budget.current()
+                if active is None:
+                    return
+                try:
+                    slot = conn.info.get("provider_slot")
+                    if active.max_concurrent is not None and slot is None:
+                        slot = active.acquire_slot(budget_host)
+                        conn.info["provider_slot"] = slot
+                    if slot is not None and slot.lost:
+                        active.deferred_until = int(active.store.clock()) + 30_000
+                        raise budget.Deferred(active.deferred_until)
+                    budget.wait_turn(budget_host, time.sleep,
+                                     on_wait=lambda seconds: self._add_budget_wait(seconds))
+                except budget.Deferred:
+                    self.stats["provider_budget_deferrals"] += 1
+                    raise AssetReadError("throttled") from None
+
+            @sa.event.listens_for(engine, "checkin")
+            def _release_hana_slot(_dbapi_connection: Any, record: Any) -> None:
+                slot = record.info.pop("provider_slot", None)
+                if slot is not None:
+                    slot.close()
 
         @sa.event.listens_for(engine, "connect")
         def _read_only(dbapi_connection: Any, _record: Any) -> None:
@@ -516,6 +557,9 @@ class SqlConnector:
         self._engine = engine
         return engine
 
+    def _add_budget_wait(self, seconds: float) -> None:
+        self.stats["provider_budget_wait_ms"] += max(0, int(round(seconds * 1000)))
+
     def close(self) -> None:
         if self._engine is not None:
             self._engine.dispose()
@@ -538,6 +582,8 @@ class SqlConnector:
                 names = inspector.get_table_names(schema=schema) + inspector.get_view_names(schema=schema)
                 for table in sorted(set(names)):
                     found.append((schema, table))
+        except AssetReadError as exc:
+            raise SourceError(exc.code) from None
         except sa.exc.SQLAlchemyError:
             raise SourceError("sql_catalog_unreadable") from None
         for schema, table in found:
@@ -613,7 +659,11 @@ class SqlConnector:
     def read(self, ref: AssetRef) -> bytes:
         raise AssetReadError("sql_tables_are_read_as_rows")
 
-    def scan(self, ref: AssetRef) -> tuple["list[Document] | TableParts", str, dict[str, Any]]:
+    def scan(self, ref: AssetRef, *, checkpoint_state: tuple[tuple[str, ...], tuple[Any, ...], int]
+             | None = None, checkpoint_key: Any = None, checkpoint_context: str | None = None,
+             start_part: int = 0, previous_metadata: dict[str, Any] | None = None,
+             record_fingerprinter: Callable[[list[tuple[str, Any]]], RecordIdentity] | None = None
+             ) -> tuple["list[Document] | TableParts", str, dict[str, Any]]:
         """(documents, coverage, extra metadata) for one table; for a table read in parts
         (gap T115), its TableParts instead of the documents."""
         table = self._table(ref)
@@ -623,6 +673,11 @@ class SqlConnector:
         extra = {"columns": len(table.columns),
                  "column_names": sorted(self.mask(c.name) for c in table.columns),
                  "binary_columns_skipped": sorted(self.mask(c.name) for c in binary)}
+        identity_key = part_key(table) or []
+        identity_columns = [column for column in identity_key if column in textual]
+        identity_available = bool(identity_key and len(identity_columns) == len(identity_key)
+                                   and record_fingerprinter is not None)
+        extra["record_identity_available"] = identity_available
 
         if self.mode == "metadata_only":
             candidates = [{"column": self.mask(c.name), "entity": entity}
@@ -650,7 +705,25 @@ class SqlConnector:
                         # Refuse before reading: the rows would be held in memory.
                         raise ScanError("sql_table_too_large")
                     # gap T115: read in key ranges, each part committed on its own (jobs.py)
-                    return TableParts(self, table, textual, key, total, whole, extra), whole, {}
+                    resumed_key: tuple[Any, ...] | None = None
+                    resumed_part = 0
+                    prior_binary: list[str] = []
+                    if (conn.dialect.name == "hana" and checkpoint_state is not None
+                            and checkpoint_key is not None and checkpoint_context is not None):
+                        names, values, checkpoint_total = checkpoint_state
+                        if (names == _key_signature(key)
+                                and len(values) == len(key) and checkpoint_total == total):
+                            resumed_key, resumed_part = values, start_part
+                            prior_binary = list((previous_metadata or {}).get(
+                                "binary_columns_skipped", []))
+                    return TableParts(
+                        self, table, textual, key, total, whole, extra,
+                        checkpoint=resumed_key, checkpoint_key=checkpoint_key
+                        if conn.dialect.name == "hana" else None,
+                        checkpoint_context=checkpoint_context,
+                        start_part=resumed_part, prior_binary_columns=prior_binary,
+                        record_key=identity_key if identity_available else [],
+                        record_fingerprinter=record_fingerprinter), whole, {}
                 rows = self._rows(conn, table, textual, total, estimated, pages)
         except sa.exc.SQLAlchemyError:
             raise AssetReadError("sql_read_failed") from None
@@ -668,8 +741,12 @@ class SqlConnector:
             textual = [textual[i] for i in keep]
             rows = [tuple(row[i] for i in keep) for row in rows]
         columns = [(c.name, type(c.type).__name__.upper()) for c in textual]
+        identities, missing = _sql_record_identities(textual, rows, identity_key,
+                                                       record_fingerprinter if identity_available else None)
+        extra["records_without_identity"] = missing
         return rows_result(columns, rows, total, estimated, whole, extra, mask=self.mask,
-                           retention_rules=self.retention_rules, now_ms=self.now_ms)
+                           retention_rules=self.retention_rules, now_ms=self.now_ms,
+                           record_identities=identities)
 
     def _random_rows(self, table: sa.Table, columns: list[Any], total: int, estimated: bool,
                      dialect: str, pages: bool) -> Any:
@@ -735,6 +812,21 @@ def part_key(table: sa.Table) -> list[Any] | None:
     return min(usable, key=lambda cols: (len(cols), [c.name for c in cols])) if usable else None
 
 
+def _sql_record_identities(columns: list[Any], rows: list[tuple[Any, ...]], key: list[Any] | None,
+                           fingerprinter: Callable[[list[tuple[str, Any]]], RecordIdentity]
+                           | None) -> tuple[list[RecordIdentity | None], int]:
+    """Create private identities only when every stable key column is present in the rows."""
+    indexes = {column.name: index for index, column in enumerate(columns)}
+    if not key or fingerprinter is None or any(column.name not in indexes for column in key):
+        return [None] * len(rows), len(rows)
+    identities: list[RecordIdentity | None] = []
+    for row in rows:
+        values = [(column.name, row[indexes[column.name]]) for column in key]
+        identities.append(fingerprinter(values) if all(value is not None for _, value in values)
+                          else None)
+    return identities, sum(identity is None for identity in identities)
+
+
 def after(key: list[Any], last: tuple[Any, ...]) -> Any:
     """Rows whose key comes after `last`, written out as OR terms (a > x OR (a = x AND b > y))
     rather than a row comparison, which SQL Server and Oracle do not take. A key of several
@@ -759,8 +851,18 @@ class TableParts(Parts):
     total: int
     whole: str
     extra: dict[str, Any]
+    checkpoint: tuple[Any, ...] | None = None
+    checkpoint_key: Any = None
+    checkpoint_context: str | None = None
+    start_part: int = 0
+    prior_binary_columns: list[str] = field(default_factory=list)
+    record_key: list[Any] = field(default_factory=list)
+    record_fingerprinter: Callable[[list[tuple[str, Any]]], RecordIdentity] | None = None
     raw: set[str] = field(default_factory=set)  # columns found holding bytes, left out from then on
-    counted = ("rows_read", "null_cells")
+    counted = ("rows_read", "null_cells", "records_without_identity")  # sap R11: summed
+
+    def __post_init__(self) -> None:
+        self.appended = self.start_part > 0
 
     @property
     def size(self) -> int:
@@ -774,15 +876,22 @@ class TableParts(Parts):
 
     def coverage(self) -> str:
         """The table's coverage once every part is read."""
-        return "partial:binary_columns_skipped" if self.raw else self.whole
+        if self.connector.sap_capabilities is SAP_HANA_SQL and not self.raw \
+                and not self.prior_binary_columns:
+            return "partial:hana_keyset_no_snapshot"
+        return "partial:binary_columns_skipped" if self.raw or self.prior_binary_columns else self.whole
 
     def metadata(self) -> dict[str, Any]:
         """scan()'s extra metadata for the whole table, with the columns found holding bytes."""
-        if not self.raw:
-            return dict(self.extra)
+        if not self.raw and not self.prior_binary_columns:
+            return {**self.extra, **({"consistency": "best_effort"}
+                                     if self.connector.sap_capabilities is SAP_HANA_SQL else {})}
         mask = self.connector.mask
-        return {**self.extra, "binary_columns_skipped": sorted(
-            {*self.extra["binary_columns_skipped"], *(mask(name) for name in self.raw)})}
+        return {**self.extra, **({"consistency": "best_effort"}
+                                  if self.connector.sap_capabilities is SAP_HANA_SQL else {}),
+                "binary_columns_skipped": sorted(
+            {*self.extra["binary_columns_skipped"], *self.prior_binary_columns,
+             *(mask(name) for name in self.raw)})}
 
     def sample(self) -> tuple[list[Document], dict[str, Any]]:
         try:
@@ -800,7 +909,9 @@ class TableParts(Parts):
         return documents, extra
 
     def __iter__(self) -> Iterator[Part]:
-        width, last, number = len(self.textual), None, 0
+        from ..jobs.tasks import LedgerError, seal_keyset_checkpoint
+
+        width, last, number = len(self.textual), self.checkpoint, self.start_part
         while True:
             number += 1
             query = sa.select(*self.textual, *self.key).order_by(*self.key).limit(self.size)
@@ -815,12 +926,26 @@ class TableParts(Parts):
             if rows:
                 last = rows[-1][width:]
             columns, values = self._text_only([row[:width] for row in rows])
+            identities, missing = _sql_record_identities(
+                self.textual, [row[:width] for row in rows], self.record_key,
+                self.record_fingerprinter)
             documents, _, extra = rows_result(
                 columns, values, self.total, False, self.whole, {}, mask=self.connector.mask,
-                retention_rules=self.connector.retention_rules, now_ms=self.connector.now_ms)
+                retention_rules=self.connector.retention_rules, now_ms=self.connector.now_ms,
+                record_identities=identities)
+            extra["records_without_identity"] = missing
             extra.pop("column_profile", None)
-            yield Part(number, documents, extra, len(rows) < self.size)
-            if len(rows) < self.size:
+            final = len(rows) < self.size
+            if not final and last is not None and self.checkpoint_key is not None \
+                    and self.checkpoint_context is not None:
+                try:
+                    extra["sql_checkpoint"] = seal_keyset_checkpoint(
+                        self.checkpoint_key, self.checkpoint_context,
+                        _key_signature(self.key), last, self.total)
+                except LedgerError:
+                    pass  # unsupported key value types replay from part one after interruption
+            yield Part(number, documents, extra, final)
+            if final:
                 return
 
     def _text_only(self, rows: list[tuple[Any, ...]]
@@ -836,3 +961,8 @@ class TableParts(Parts):
         columns = [(self.textual[i].name, type(self.textual[i].type).__name__.upper())
                    for i in keep]
         return columns, [tuple(row[i] for i in keep) for row in rows]
+
+
+def _key_signature(key: list[Any]) -> tuple[str, ...]:
+    """Schema identity for a keyset cursor, including SQL types so DDL changes replay safely."""
+    return tuple(f"{column.name}:{type(column.type).__name__}:{column.type}" for column in key)

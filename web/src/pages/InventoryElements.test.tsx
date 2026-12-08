@@ -41,10 +41,10 @@ function answer(extra: Partial<ObjectElements> = {}): ObjectElements {
            policy: { status: "set" }, elements: ROWS, ...extra };
 }
 
-function open(role: Session["role"] = "reviewer") {
+function open(role: Session["role"] = "reviewer", object: ElementsObject = OBJECT) {
   return render(
     <AsRole role={role}><MemoryRouter><AnnouncerProvider>
-      <ElementsDialog object={OBJECT} system="HR Postgres" sourceId="id-hr" onClose={() => {}} />
+      <ElementsDialog object={object} system="HR Postgres" sourceId="id-hr" onClose={() => {}} />
     </AnnouncerProvider></MemoryRouter></AsRole>);
 }
 
@@ -55,6 +55,30 @@ const puts = (fetchMock: ReturnType<typeof mockFetch>) => fetchMock.mock.calls
 afterEach(() => vi.unstubAllGlobals());
 
 describe("ElementsDialog (web W121)", () => {
+  it("explains SAP best-effort consistency and missing record keys", async () => {
+    const fetchMock = mockFetch({ [`GET ${PATH}`]: answer() });
+    open("viewer", { ...OBJECT, sap_read: { product: "s4hana_odata_v2", contract_version: "1", mode: "full",
+      consistency: "best_effort", resumable: true, resume_key_required: true,
+      checkpoint_available: true, records_without_identity: 2 } });
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("without a shared source snapshot");
+    expect(dialog.textContent).toContain("SAP connector contract v1");
+    expect(dialog.textContent).toContain("An encrypted resume checkpoint is stored for this SAP object");
+    expect(dialog.textContent).toContain("2 records could not be linked to a stable source key");
+    expect(fetchMock).toHaveBeenCalled();
+  });
+
+  it("explains when SAP resume requires a checkpoint key that is not configured", async () => {
+    mockFetch({ [`GET ${PATH}`]: answer() });
+    open("viewer", { ...OBJECT, sap_read: { product: "s4hana_odata_v2", mode: "full",
+      consistency: "best_effort", resumable: true, resume_key_required: true,
+      checkpoint_available: false } });
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain(
+      "Resuming this SAP read requires a configured checkpoint key; no checkpoint is currently stored for this object",
+    );
+  });
+
   it("shows the four figures, how each element was confirmed and its tag", async () => {
     const fetchMock = mockFetch({ [`GET ${PATH}`]: answer() });
     open("viewer");

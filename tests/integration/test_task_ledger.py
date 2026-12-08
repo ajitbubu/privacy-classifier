@@ -13,9 +13,10 @@ import sqlalchemy as sa
 
 from pii_app.audit.keys import LedgerKey
 from pii_app.connectors.base import AssetRef
-from pii_app.jobs.tasks import object_key, seal_ref, unseal_ref
+from pii_app.jobs.tasks import object_key, seal_partition_ref, seal_ref, unseal_ref
+from pii_app.schema import Anchor, Fingerprint, StoredFinding
 from pii_app.store import store as store_mod
-from pii_app.store.store import AssetRecord, LeaseLost, Store
+from pii_app.store.store import AssetRecord, LeaseLost, Store, StoreError
 
 URL = os.getenv("PII_TEST_POSTGRES_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="PII_TEST_POSTGRES_URL not set")
@@ -65,6 +66,35 @@ def add(env, count, start=0):
 
 def record(locator):
     return AssetRecord(locator, "d", "h", "full", "UNDETERMINED", {})
+
+
+def partition_items(*names):
+    items = []
+    for name in names:
+        partition_id = name.encode().hex().ljust(64, "0")[:64]
+        ref = AssetRef(f"SAP/CRM/{name}", name, "digest", {})
+        sealed, digest = seal_partition_ref(KEY, "test-run", partition_id, ref,
+                                            {"partition": name})
+        items.append({"partition_id": partition_id, "ref_sealed": sealed,
+                      "ref_digest": digest})
+    return items
+
+
+def register_partitions(env, object_key, plan_version, items,
+                        locator="SAP/CRM/CONTACT"):
+    return env["store"].register_partitions(env["lease"], object_key, plan_version,
+                                            locator, items)
+
+
+def staged_finding(detector, score, validation, segment_id=None, digest=None, entity="EMAIL"):
+    return StoredFinding(
+        segment_id=segment_id or detector, start=0, end=5, entity=entity, detector=detector,
+        score=score, validation=validation, id=f"finding-{detector}",
+        anchor=Anchor(path="sql/row/1"), internal_label="CONFIDENTIAL", mappings=[],
+        structural_path="sql/name",
+        fingerprint=Fingerprint(key_id="k1", normalization_version="1",
+                                digest=digest or "d" * 64),
+    )
 
 
 def assets(env):
@@ -135,6 +165,354 @@ def test_a_task_delivered_twice_is_written_once(ledger):  # infra F3
         store.commit_task(claim, record("HR/a.txt"), [])
     assert store.claim_tasks("w2") == []  # done: never offered again
     assert assets(ledger) == ["HR/a.txt"]
+
+
+def test_a_partition_manifest_is_versioned_idempotent_and_does_not_make_assets(ledger):
+    store = ledger["store"]
+    key = "a" * 64
+    entries = partition_items("left", "right")
+    assert register_partitions(ledger, key, "plan-1", entries) == 2
+    assert register_partitions(ledger, key, "plan-1", entries) == 0
+    assert register_partitions(ledger, key, "plan-2", entries) == 2
+    assert store.partition_counts(ledger["run_id"], key, "plan-1") == {
+        "ready": 2, "expected": 2}
+    with pytest.raises(StoreError, match="partition_manifest_conflict"):
+        register_partitions(ledger, key, "plan-1", partition_items("other"))
+    assert assets(ledger) == []  # partition descriptors are not fake logical assets
+
+
+def test_partition_plan_idempotency_uses_keyed_digest_not_randomized_ciphertext(ledger):
+    key = "w" * 64
+    entries = partition_items("stable")
+    assert register_partitions(ledger, key, "plan-1", entries) == 1
+    retried = [{**entries[0], "ref_sealed": b"a different nonce and ciphertext"}]
+    assert register_partitions(ledger, key, "plan-1", retried) == 0
+    changed_descriptor = [{**retried[0],
+                           "ref_digest": partition_items("different-scope")[0]["ref_digest"]}]
+    with pytest.raises(StoreError, match="partition_manifest_conflict"):
+        register_partitions(ledger, key, "plan-1", changed_descriptor)
+
+
+def test_partition_claims_are_fenced_and_abandoned_work_is_recoverable(ledger):
+    store, clock = ledger["store"], ledger["clock"]
+    key = "b" * 64
+    register_partitions(ledger, key, "plan-1", partition_items("one"))
+    [stalled] = store.claim_partitions("w1", run_id=ledger["run_id"])
+    store.save_partition_checkpoint(stalled, b"sealed-checkpoint")
+    clock.now += 61_000
+    store.heartbeat(ledger["lease"])
+    assert store.sweep_partitions(stale_after_ms=60_000) == {"ready": 1, "failed": 0}
+    [current] = store.claim_partitions("w2", run_id=ledger["run_id"])
+    assert current.generation == stalled.generation + 1
+    assert current.checkpoint_sealed == b"sealed-checkpoint"
+    with pytest.raises(LeaseLost):
+        store.finish_partition(stalled, status="committed", checkpoint_sealed=None,
+                               coverage={"read": 10}, consistency={"snapshot": "none"})
+    store.finish_partition(current, status="committed", checkpoint_sealed=b"sealed-cursor",
+                            coverage={"read": 10, "failed": 0},
+                            consistency={"snapshot": "none"})
+    assert store.partition_counts(ledger["run_id"], key, "plan-1") == {
+        "committed": 1, "expected": 1}
+    assert assets(ledger) == []  # completion still awaits the staged publisher
+
+
+def test_partition_retry_after_is_durable_and_does_not_consume_an_attempt(ledger):
+    store, clock = ledger["store"], ledger["clock"]
+    key = "x" * 64
+    register_partitions(ledger, key, "plan-1", partition_items("one"))
+    [first] = store.claim_partitions("w1", run_id=ledger["run_id"])
+    store.save_partition_checkpoint(first, b"sealed-page")
+    until = clock.now + 90_000
+    store.defer_partition(first, "provider_throttled", until)
+    assert store.claim_partitions("w2", run_id=ledger["run_id"]) == []
+    clock.now = until
+    [retry] = store.claim_partitions("w2", run_id=ledger["run_id"])
+    assert retry.generation == first.generation + 1
+    assert retry.deferrals == 1
+    assert retry.checkpoint_sealed == b"sealed-page"
+    store.finish_partition(retry, status="committed", checkpoint_sealed=None,
+                           coverage={"read": 1, "complete": True},
+                           consistency={"consistent": True, "consistency_id": "c" * 64},
+                           table_profile={"email": {"type": "VARCHAR", "non_null": 1,
+                                                    "name_entities": []}})
+
+
+def test_exhausted_partition_claim_fails_its_plan_in_the_reaper(ledger):
+    store, clock = ledger["store"], ledger["clock"]
+    key = "y" * 64
+    register_partitions(ledger, key, "plan-1", partition_items("one"))
+    store.claim_partitions("w1", run_id=ledger["run_id"])
+    clock.now += 61_000
+    assert store.sweep_partitions(stale_after_ms=60_000, max_attempts=1) == {
+        "ready": 0, "failed": 1}
+    assert store.partition_counts(ledger["run_id"], key, "plan-1") == {
+        "failed": 1, "expected": 1}
+    with store.engine.connect() as conn:
+        status, error = conn.execute(sa.select(store_mod.partition_plans.c.publication_status,
+                                               store_mod.partition_plans.c.publication_error)
+            .where(store_mod.partition_plans.c.run_id == ledger["run_id"])
+            .where(store_mod.partition_plans.c.object_key == key)).one()
+    assert (status, error) == ("failed", "partition_attempts_exhausted")
+
+
+def test_partition_sibling_failure_remains_visible_and_not_full(ledger):
+    store = ledger["store"]
+    key = "c" * 64
+    register_partitions(ledger, key, "plan-1", partition_items("ok", "bad"))
+    claims = store.claim_partitions("w1", limit=2, run_id=ledger["run_id"])
+    assert len(claims) == 2
+    store.finish_partition(claims[0], status="committed", checkpoint_sealed=None,
+                           coverage={"read": 4}, consistency={"snapshot": "none"})
+    store.finish_partition(claims[1], status="failed", checkpoint_sealed=None,
+                           coverage={"failed": 1}, consistency={"snapshot": "none"})
+    assert store.partition_counts(ledger["run_id"], key, "plan-1") == {
+        "committed": 1, "failed": 1, "expected": 2}
+    assert assets(ledger) == []
+
+
+def test_partition_findings_are_deduplicated_provisionally_and_not_public(ledger):
+    store = ledger["store"]
+    key = "d" * 64
+    register_partitions(ledger, key, "plan-1", partition_items("one"))
+    [claim] = store.claim_partitions("w1", run_id=ledger["run_id"])
+    assert store.stage_partition_findings(claim, [
+        staged_finding("regex", 0.4, "model_candidate_needs_review"),
+        staged_finding("dictionary", 0.9, "rule_match"),
+    ]) == 1
+    assert store.stage_partition_findings(claim, [
+        staged_finding("regex", 0.4, "model_candidate_needs_review")]) == 1
+    with store.engine.connect() as conn:
+        rows = conn.execute(sa.select(store_mod.partition_findings)).all()
+    assert len(rows) == 1
+    assert rows[0].detectors == ["dictionary", "regex"]
+    assert rows[0].score == 0.9 and rows[0].validation == "rule_match"
+    assert rows[0].value_digest == "d" * 64
+    assert store.findings_for_source(ledger["source_id"]) == []
+    assert assets(ledger) == []
+
+
+def test_partition_column_evidence_combines_denominators_and_ignores_review_band(ledger):
+    store = ledger["store"]
+    key = "e" * 64
+    profile = {"name": {"type": "VARCHAR", "non_null": 10, "name_entities": []}}
+    register_partitions(ledger, key, "plan-1", partition_items("p1", "p2"))
+    claims = store.claim_partitions("w1", limit=2, run_id=ledger["run_id"])
+    assert len(claims) == 2
+    for index, claim in enumerate(claims):
+        findings = [staged_finding(f"settled-{index}-{i}", 0.9, "rule_match",
+                                   f"part-{index}-settled-{i}") for i in range(3)]
+        findings.extend(staged_finding(f"review-{index}-{i}", 0.4,
+                                       "model_candidate_needs_review",
+                                       f"part-{index}-review-{i}") for i in range(7))
+        assert store.stage_partition_findings(claim, findings) == 1
+        store.finish_partition(claim, status="committed", checkpoint_sealed=None,
+                               coverage={"read": 10, "complete": True},
+                                   consistency={"consistent": True,
+                                                "consistency_id": "snapshot-1"},
+                                   table_profile=profile)
+    reduced_profile, labels = store.partition_column_evidence(ledger["lease"], key, "plan-1")
+    assert reduced_profile["name"]["non_null"] == 20
+    assert labels == {"name": ["EMAIL"]}  # six of twenty settled cells; reviews do not count
+    assert store.apply_partition_column_prior(ledger["lease"], key, "plan-1") == labels
+    with store.engine.connect() as conn:
+        validation_counts = dict(conn.execute(sa.select(
+            store_mod.partition_finding_segments.c.validation, sa.func.count()
+        ).group_by(store_mod.partition_finding_segments.c.validation)).all())
+    assert validation_counts == {"model_candidate_accepted_by_column": 14, "rule_match": 6}
+    assert store.findings_for_source(ledger["source_id"]) == []
+    assert assets(ledger) == []
+
+
+def test_partition_column_evidence_refuses_partial_manifests(ledger):
+    store = ledger["store"]
+    key = "f" * 64
+    register_partitions(ledger, key, "plan-1", partition_items("p1"))
+    [claim] = store.claim_partitions("w1", run_id=ledger["run_id"])
+    store.finish_partition(claim, status="committed", checkpoint_sealed=None,
+                           coverage={"read": 2, "complete": False},
+                           consistency={"snapshot": "none"},
+                           table_profile={"name": {"type": "VARCHAR", "non_null": 2,
+                                                   "name_entities": []}})
+    with pytest.raises(StoreError, match="partition_plan_incomplete"):
+        store.partition_column_evidence(ledger["lease"], key, "plan-1")
+
+
+def test_partition_column_evidence_refuses_mixed_source_consistency_contexts(ledger):
+    store = ledger["store"]
+    key = "g" * 64
+    profile = {"name": {"type": "VARCHAR", "non_null": 1, "name_entities": []}}
+    register_partitions(ledger, key, "plan-1", partition_items("p1", "p2"))
+    claims = store.claim_partitions("w1", limit=2, run_id=ledger["run_id"])
+    for index, claim in enumerate(claims):
+        store.finish_partition(claim, status="committed", checkpoint_sealed=None,
+                               coverage={"read": 1, "complete": True},
+                               consistency={"consistent": True,
+                                            "consistency_id": f"snapshot-{index}"},
+                               table_profile=profile)
+    with pytest.raises(StoreError, match="partition_plan_inconsistent"):
+        store.partition_column_evidence(ledger["lease"], key, "plan-1")
+
+
+def test_partition_publication_is_atomic_idempotent_and_keeps_one_asset_identity(ledger):
+    store = ledger["store"]
+    key = "h" * 64
+    profile = {"name": {"type": "VARCHAR", "non_null": 2, "name_entities": []}}
+    register_partitions(ledger, key, "plan-1", partition_items("one"),
+                        locator="hana/CRM/CONTACT")
+    [claim] = store.claim_partitions("w1", run_id=ledger["run_id"])
+    store.stage_partition_findings(claim, [
+        staged_finding("rules", 0.9, "rule_match", "settled", "a" * 64),
+        staged_finding("model", 0.4, "model_candidate_needs_review", "review", "b" * 64),
+    ])
+    store.finish_partition(claim, status="committed", checkpoint_sealed=None,
+                           coverage={"read": 2, "complete": True},
+                           consistency={"consistent": True, "consistency_id": "snapshot-1"},
+                           table_profile=profile)
+    logical = AssetRecord("hana/CRM/CONTACT", "digest", "config", "full", "CONFIDENTIAL",
+                          {"kind": "table"})
+    with pytest.raises(StoreError, match="partition_asset_identity_mismatch"):
+        store.publish_partition_plan(ledger["lease"], key, "plan-1",
+                                     AssetRecord("hana/CRM/OTHER", "digest", "config",
+                                                 "full", "CONFIDENTIAL", {"kind": "table"}))
+    assert assets(ledger) == []
+    published = store.publish_partition_plan(ledger["lease"], key, "plan-1", logical)
+    assert published["published"] and published["new_findings"] == 2
+    assert published["column_labels"] == {"name": ["EMAIL"]}
+    again = store.publish_partition_plan(ledger["lease"], key, "plan-1", logical)
+    assert again == {"asset_id": published["asset_id"], "published": False,
+                     "new_finding_ids": []}
+    [asset] = store.assets_for_source(ledger["source_id"])
+    assert asset.id == published["asset_id"] and asset.locator == logical.locator
+    assert asset.asset_metadata["column_labels"] == {"name": ["EMAIL"]}
+    findings = store.findings_for_source(ledger["source_id"])
+    assert len(findings) == 2
+    assert sorted(row.validation for row in findings) == [
+        "model_candidate_accepted_by_column", "rule_match"]
+
+
+def test_partition_publication_reconciles_a_prior_asset_generation(ledger):
+    store, old_lease = ledger["store"], ledger["lease"]
+    locator = "hana/CRM/CONTACT"
+    store.record_asset(old_lease, AssetRecord(locator, "old", "old-config", "full",
+                                              "CONFIDENTIAL", {}),
+                       [staged_finding("rules", 0.9, "rule_match", "old-row", "c" * 64,
+                                       entity="PHONE")])
+    store.finish_run(old_lease, "completed", {"status": "completed"})
+    run_id, lease = store.start_run(ledger["source_id"], {}, {}, stale_after_ms=STALE)
+    current = {**ledger, "run_id": run_id, "lease": lease}
+    key = "i" * 64
+    register_partitions(current, key, "plan-2", partition_items("p1"), locator=locator)
+    [claim] = store.claim_partitions("w1", run_id=run_id)
+    store.stage_partition_findings(claim, [
+        staged_finding("rules", 0.9, "rule_match", "new-row", "d" * 64)])
+    store.finish_partition(claim, status="committed", checkpoint_sealed=None,
+                           coverage={"read": 2, "complete": True},
+                           consistency={"consistent": True, "consistency_id": "snapshot-2"},
+                           table_profile={"name": {"type": "VARCHAR", "non_null": 2,
+                                                   "name_entities": []}})
+    store.publish_partition_plan(lease, key, "plan-2",
+                                 AssetRecord(locator, "new", "new-config", "full",
+                                             "CONFIDENTIAL", {"kind": "table"}))
+    [asset] = store.assets_for_source(ledger["source_id"])
+    assert asset.last_scanned_run_id == run_id
+    assert store.asset_entities(asset.id) == {"EMAIL"}
+    rows = store.findings_for_source(ledger["source_id"])
+    old = next(row for row in rows if row.entity == "PHONE")
+    assert old.last_seen_run_id == old_lease.run_id
+
+
+def test_a_ledger_run_waits_for_partition_publication(ledger):
+    store, lease, run_id = ledger["store"], ledger["lease"], ledger["run_id"]
+    discover_id = str(uuid.uuid4())
+    store.add_tasks(lease, [{"id": discover_id, "kind": "discover",
+                             "object_key": "j" * 64}])
+    [discover] = store.claim_tasks("w1", run_id=run_id)
+    store.finish_task(discover)
+
+    key, locator = "k" * 64, "SAP/CRM/CONTACT"
+    register_partitions(ledger, key, "plan-1", partition_items("one"), locator=locator)
+    assert store.finish_ledger_runs() == []  # discovery is done; partition is still pending
+    [claim] = store.claim_partitions("w2", run_id=run_id)
+    store.finish_partition(claim, status="committed", checkpoint_sealed=None,
+                           coverage={"read": 1, "complete": True},
+                           consistency={"consistent": True, "consistency_id": "snapshot-1"},
+                           table_profile={"name": {"type": "VARCHAR", "non_null": 1,
+                                                   "name_entities": []}})
+    assert store.finish_ledger_runs() == []  # committed partitions are still provisional
+    store.publish_partition_plan(lease, key, "plan-1",
+                                 AssetRecord(locator, "digest", "config", "full",
+                                             "CONFIDENTIAL", {"kind": "table"}))
+    assert store.finish_ledger_runs() == [run_id]
+    assert store.latest_run(ledger["source_id"]).status == "completed"
+
+
+def test_ledger_progress_does_not_count_a_pending_partition_asset_as_done(ledger):
+    store, lease, run_id = ledger["store"], ledger["lease"], ledger["run_id"]
+    discover_id = str(uuid.uuid4())
+    read_id = str(uuid.uuid4())
+    key = "v" * 64
+    store.add_tasks(lease, [{"id": discover_id, "kind": "discover",
+                             "object_key": "u" * 64}])
+    [discover] = store.claim_tasks("w1", run_id=run_id)
+    store.finish_task(discover)
+    store.add_tasks(lease, [{"id": read_id, "kind": "read", "object_key": key}])
+    [read] = store.claim_tasks("w1", run_id=run_id)
+    store.finish_task(read, outcome={"result": "partitioned"})
+    register_partitions(ledger, key, "plan-1", partition_items("one"))
+
+    assert store.ledger_progress(run_id)
+    with store.engine.connect() as conn:
+        total, done = conn.execute(sa.select(store_mod.runs.c.assets_total,
+                                             store_mod.runs.c.assets_done)
+                                   .where(store_mod.runs.c.id == run_id)).one()
+    assert (total, done) == (1, 0)
+
+
+def test_failed_partition_plan_settles_the_run_as_partial(ledger):
+    store, lease, run_id = ledger["store"], ledger["lease"], ledger["run_id"]
+    discover_id = str(uuid.uuid4())
+    store.add_tasks(lease, [{"id": discover_id, "kind": "discover",
+                             "object_key": "m" * 64}])
+    [discover] = store.claim_tasks("w1", run_id=run_id)
+    store.finish_task(discover)
+
+    key = "n" * 64
+    register_partitions(ledger, key, "plan-1", partition_items("one"))
+    [claim] = store.claim_partitions("w2", run_id=run_id)
+    store.finish_partition(claim, status="failed", checkpoint_sealed=None,
+                           coverage={"read": 0, "complete": False},
+                           consistency={"consistent": False})
+    assert store.fail_partition_plan(lease, key, "plan-1", "partition_attempts_exhausted")
+    assert not store.fail_partition_plan(lease, key, "plan-1", "partition_attempts_exhausted")
+    assert store.finish_ledger_runs() == [run_id]
+    run = store.latest_run(ledger["source_id"])
+    assert run.status == "partial"
+    assert run.summary["failures"]["partition_attempts_exhausted"] == 1
+    with pytest.raises(StoreError, match="partition_plan_not_pending"):
+        store.publish_partition_plan(lease, key, "plan-1",
+                                     AssetRecord("SAP/CRM/CONTACT", "d", "c", "full",
+                                                 "CONFIDENTIAL", {}))
+
+
+@pytest.mark.parametrize("action,expected_run,expected_partition", [
+    ("pause", "paused", "ready"),
+    ("stop", "stopped", "cancelled"),
+])
+def test_run_control_preserves_or_cancels_pending_partition_work(
+        ledger, action, expected_run, expected_partition):
+    store, lease, run_id = ledger["store"], ledger["lease"], ledger["run_id"]
+    discover_id = str(uuid.uuid4())
+    store.add_tasks(lease, [{"id": discover_id, "kind": "discover",
+                             "object_key": "o" * 64}])
+    [discover] = store.claim_tasks("w1", run_id=run_id)
+    store.finish_task(discover)
+    key = "p" * 64
+    register_partitions(ledger, key, "plan-1", partition_items("one"))
+
+    assert store.control_run(run_id, action, "test") == f"{action}_requested"
+    assert store.finish_ledger_runs() == [run_id]
+    assert store.latest_run(ledger["source_id"]).status == expected_run
+    assert store.partition_counts(run_id, key, "plan-1")[expected_partition] == 1
 
 
 def test_a_task_whose_workers_keep_dying_is_dead_not_empty(ledger):

@@ -388,7 +388,7 @@ export function problemOf(code: string | null | undefined): "signin" | "unreacha
   return "other";
 }
 
-type SourceStateKey = "scanning" | "queued" | "signin" | "unreachable" | "failed" | "never" | "connected";
+type SourceStateKey = "scanning" | "queued" | "signin" | "unreachable" | "failed" | "partial" | "never" | "connected";
 /** web W99 (canvas 00b): a source's state in words, scanning and queued first. */
 export function sourceState(s: SourceView, going?: string): { key: SourceStateKey; label: string;
                                                               variant: string; bad: boolean } {
@@ -401,6 +401,7 @@ export function sourceState(s: SourceView, going?: string): { key: SourceStateKe
       : { key: "failed", label: "Last run failed", variant: "destructive", bad: true };
   }
   if (s.status === "never_run") return { key: "never", label: "Not scanned yet", variant: "secondary", bad: false };
+  if (s.status === "partial") return { key: "partial", label: "Partial scan", variant: "secondary", bad: false };
   return { key: "connected", label: "Connected", variant: "success", bad: false };
 }
 
@@ -622,6 +623,14 @@ export function Sources() {
                                 : scheduleText(s.schedule)} · {s.saved_source || s.folder_source ? "added in this app" : "from job file"}</span>
                               {s.schedule_on !== false && s.saved_source && s.next_run_ms !== null && (
                                 <span className="cell-sub">next {formatDateTime(s.next_run_ms)}</span>
+                              )}
+                              {s.latest_test && <span className="cell-sub" title={formatDateTime(s.latest_test.created_ms)}>
+                                Connection test {s.latest_test.ok ? "passed" : "failed"} · {formatAgo(s.latest_test.created_ms)}
+                              </span>}
+                              {s.latest_run && s.latest_run.status !== "completed" && s.last_completed_ms !== null && (
+                                <span className="cell-sub" title={formatDateTime(s.last_completed_ms)}>
+                                  Last completed scan · {formatAgo(s.last_completed_ms)}
+                                </span>
                               )}
                               {s.saved_source && (s.schedule.interval_minutes !== null || s.schedule.at) && (
                                 <label className="src-schedule-switch cell-sub">

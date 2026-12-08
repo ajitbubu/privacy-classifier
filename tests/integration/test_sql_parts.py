@@ -44,6 +44,8 @@ def test_a_table_over_the_cap_is_read_in_parts_and_finds_what_one_read_finds(env
     assert parts.coverage == "partial:binary_columns_skipped"  # the photo column, as one read
     meta = parts.asset_metadata
     assert meta["rows_read"] == 300 and meta["snapshot"] is False
+    # sap R11: every part's rows without a record identity, summed (not the last part's 0)
+    assert meta["records_without_identity"] == 300
     assert meta["read_in_parts"] == 31  # 30 full parts, then one that finds nothing more
     assert meta["column_entities"] == one.asset_metadata["column_entities"]
     assert outcome.summary["new_findings"] == len(found_in_parts)  # each value once, not a part
@@ -67,7 +69,8 @@ def test_while_parts_remain_earlier_findings_are_unverified_never_gone(env, monk
     monkeypatch.setattr(Store, "record_asset", watch)
     monkeypatch.setattr(sql_mod, "MAX_CELLS", 404)  # 100 rows a part
     run(env, j)
-    assert [coverage for coverage, _ in seen] == ["reading:1/3", "reading:2/3", "reading:3/3"]
+    # sap R20: the third part is not the last (an empty fourth ends the read), so never 3/3
+    assert [coverage for coverage, _ in seen] == ["reading:1/3", "reading:2/3", "reading:3/4"]
     assert all(statuses == {"unverified"} for _, statuses in seen)
     customers, after = findings(env, j)
     assert after == before

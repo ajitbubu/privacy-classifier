@@ -329,6 +329,11 @@ export interface SourceRun {
   error_code: string | null;
   /** Why a run ended early: "requested" (someone paused or stopped it) or "uploads_first". */
   reason: string | null;
+  /** SAP protocol counters only; provider URLs, records, and arbitrary connector metadata are excluded. */
+  sap_telemetry?: { http_requests?: number; http_failures?: number; throttled_retries?: number;
+                    auth_renewals?: number; cursor_expired_restarts?: number;
+                    provider_budget_wait_ms?: number; provider_budget_deferrals?: number;
+                    throttle_retry_wait_ms?: number } | null;
   /** The worker runs this source, so Resume can ask for it again. */
   resumable: boolean;
   /** web W92: running, but no worker is behind it (killed or restarted): only Stop helps, at once. */
@@ -470,9 +475,13 @@ export interface ScanScheduleSpec {
 /** web W22: a scheduled source as the Scans and Sources pages show it (read-only). */
 export interface SourceView {
   id: string; name: string; kind: string; created_ms: number;
-  status: "ok" | "failing" | "never_run";
+  status: "ok" | "partial" | "failing" | "never_run";
   latest_run: { status: string; error_code: string | null; started_ms: number;
                 finished_ms: number | null; kind: string | null } | null;
+  /** Most recent explicit Test Connection probe, with no credentials or error payload. */
+  latest_test: { ok: boolean; created_ms: number } | null;
+  /** Finish time of the most recent fully completed scan; partial and failed runs do not advance it. */
+  last_completed_ms: number | null;
   schedule: { interval_minutes: number | null; hint: string | null; watch: boolean;
               full_rescan_every: number | null;
               /** web W93: a saved source's dated schedule */
@@ -651,6 +660,15 @@ export interface InventoryObject {
   size_bytes: number | null; records: number | null;  // web W114: as the connector recorded them
   last_run: string | null;  // web W131: the run of its newest read
   elements: { listed: number; read: number } | null;  // web W132: a table's columns, else null
+  sap_read: SapReadDetails | null;
+}
+export interface SapReadDetails {
+  product: string; contract_version?: string; mode?: string; bounded?: boolean; resumable?: boolean;
+  resume_key_required?: boolean;
+  resume_strategy?: string; consistent_snapshot?: boolean; partitioning?: string;
+  checkpoint_available?: boolean;
+  consistency?: "best_effort" | "consistent"; record_identity_available?: boolean;
+  records_without_identity?: number;
 }
 /** web W121: one data object's elements (a column or field path and data type; a file's data
  *  types), how each is confirmed and its tag from the policy file; never a value */
@@ -681,7 +699,7 @@ export interface InventoryAnyObject {
   system: string; source_id: string; kind: string; key: string; name: string; object_type: string;
   shape: string; size_bytes: number | null; records: number | null; coverage: InventoryCoverage;
   newest_ms: number | null; messages: number | null; last_run: string | null;  // web W131
-  risk: InventoryRisk; types: InventoryType[]; needs_action: number;
+  risk: InventoryRisk; types: InventoryType[]; needs_action: number; sap_read: SapReadDetails | null;
 }
 export interface InventoryObjectsPage {
   objects: InventoryAnyObject[]; total: number; offset: number; page: number;

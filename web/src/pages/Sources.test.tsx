@@ -13,6 +13,8 @@ import { assetCount, CONNECTORS, jobFile, NOT_AVAILABLE, problemOf, queuedText, 
 function source(id: string, extra: Partial<SourceView> = {}): SourceView {
   return { id, name: `src-${id}`, kind: "fs", created_ms: 1, status: "ok",
            latest_run: { status: "completed", error_code: null, started_ms: Date.now(), finished_ms: Date.now(), kind: null },
+           latest_test: null,
+           last_completed_ms: Date.now(),
            schedule: { interval_minutes: 1440, hint: null, watch: false, full_rescan_every: 7, at: null },
            next_run_ms: null, assets_scanned: 12, values: 31, top_category: "pi", risk: "high", packs: ["GDPR", "HIPAA"],
            folder_source: false, scan_requested: false, saved_source: false, job_file: false,
@@ -62,6 +64,35 @@ describe("Sources", () => {
     expect(within(await rowMenu(table, "src-a")).getByRole("menuitem", { name: "Findings" }).getAttribute("href"))
       .toBe("/findings?scope=sources&source=a");
     expect(screen.getByText("1 working normally. 1 needs you to fix a connection problem.")).toBeTruthy();
+  });
+
+  it("labels a partial latest run without calling it connected or failed", async () => {
+    mockFetch({ "GET /v1/sources": { sources: [source("sap", { kind: "s4hana", status: "partial",
+      latest_run: { status: "partial", error_code: null, started_ms: Date.now(), finished_ms: Date.now(), kind: "full" } })] } });
+    render(<Sources />);
+    const row = (await screen.findByRole("table", { name: "Connected sources" })).querySelector("tbody tr");
+    expect(row?.textContent).toContain("Partial scan");
+    expect(row?.textContent).not.toContain("Connected");
+    expect(row?.textContent).not.toContain("failed");
+  });
+
+  it("shows the latest explicit connection probe with its time", async () => {
+    mockFetch({ "GET /v1/sources": { sources: [source("sap", { kind: "s4hana",
+      latest_test: { ok: false, created_ms: Date.now() - 60_000 } })] } });
+    renderPage();
+    const row = (await connections()).querySelector("tbody tr");
+    expect(row?.textContent).toContain("Connection test failed");
+    expect(row?.textContent).toContain("1 min ago");
+  });
+
+  it("shows the last fully completed scan when the latest run is partial", async () => {
+    mockFetch({ "GET /v1/sources": { sources: [source("sap", { kind: "s4hana", status: "partial",
+      latest_run: { status: "partial", error_code: null, started_ms: Date.now(), finished_ms: Date.now(), kind: "full" },
+      last_completed_ms: Date.now() - 3_600_000 })] } });
+    renderPage();
+    const row = (await connections()).querySelector("tbody tr");
+    expect(row?.textContent).toContain("Last completed scan");
+    expect(row?.textContent).toContain("1 h ago");
   });
 
   // web K13: only connectors this release has; the rest are named as not available.

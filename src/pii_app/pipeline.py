@@ -194,6 +194,7 @@ class Pipeline:
                             segment, detection.start, detection.end
                         ),
                         fingerprint=fingerprint,
+                        record_identity=segment.record_identity,
                         shape=value_shape,
                     )
                 )

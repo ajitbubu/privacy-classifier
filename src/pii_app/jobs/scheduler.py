@@ -35,7 +35,9 @@ still keep a second scheduler or a manual `run` from overlapping a run.
 A run that raises is logged with the job name and exception type only (never
 the message, which can carry document text); its lease goes stale and the
 next attempt marks it abandoned. Store errors propagate: the supervisor
-restarts the process and the failure is visible.
+restarts the process and the failure is visible. sap R18: the one exception is a revoked
+source (source_revoked): its job is left out, logged with the code, at start and whenever its
+run meets the revocation, and the other jobs go on.
 """
 
 import logging
@@ -77,11 +79,18 @@ class Scheduler:
         self.jobs, self.store, self.run_one, self.on_outcome = jobs, store, run_one, on_outcome
         self.watchers, self.run_changes, self.run_delta = watchers or {}, run_changes, run_delta
         self.stale_after_ms = stale_after_ms
-        self.source_ids = {job.name: store.ensure_source(job.name, job.source.kind)
-                           for job in jobs}
+        self.source_ids: dict[str, str] = {}
+        for job in jobs:
+            try:
+                self.source_ids[job.name] = store.ensure_source(job.name, job.source.kind)
+            except StoreError as exc:
+                if exc.code != "source_revoked":
+                    raise
+                self._revoked(job)
+        self.jobs = [job for job in jobs if job.name in self.source_ids]
         store.register_job_sources({  # web W23: listed in the web UI, read-only
             self.source_ids[job.name]: {key: getattr(job, key) for key in SCHEDULE_FIELDS}
-            for job in jobs})
+            for job in self.jobs})
         self.requested: dict[str, int] = {}  # web W23: source id -> when Scan Now was asked
         # A run can fail before it records anything in the store; remembering
         # local attempts keeps such a job from retrying in a tight loop.
@@ -124,11 +133,21 @@ class Scheduler:
             self.on_outcome(job, self._guarded(job, run))
         return started
 
+    def _revoked(self, job: Job) -> None:
+        """sap R18: a revoked source's job is fenced, never run again by this process; the
+        others keep their schedule."""
+        log.warning("job skipped", extra={"job": job.name, "code": "source_revoked"})
+        self.jobs = [kept for kept in self.jobs if kept.name != job.name]
+        self.source_ids.pop(job.name, None)
+
     def _guarded(self, job: Job, run: Callable[[], RunOutcome]) -> RunOutcome | None:
         try:
             return run()
-        except StoreError:
-            raise
+        except StoreError as exc:
+            if exc.code != "source_revoked":
+                raise
+            self._revoked(job)  # revoked while this process ran (sap R18)
+            return None
         except Exception as exc:  # keep other jobs running; never log the message
             log.error("scheduled run crashed",
                       extra={"job": job.name, "error_type": type(exc).__name__})
@@ -185,7 +204,8 @@ class Scheduler:
         return self.store.source_busy(self.source_ids[job.name], self.stale_after_ms)
 
     def seconds_until_next(self) -> float:
-        next_due = min(min(self.due_ms(job), self.delta_due_ms(job)) for job in self.jobs)
+        next_due = min((min(self.due_ms(job), self.delta_due_ms(job)) for job in self.jobs),
+                       default=NEVER_MS)  # every job revoked: look again in a while
         limit = WATCH_WAIT_SECONDS if self.watchers else MAX_WAIT_SECONDS
         return max(0.0, min(limit, (next_due - self.store.clock()) / 1000))
 

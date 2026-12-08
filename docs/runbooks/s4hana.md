@@ -1,7 +1,7 @@
 # SAP S/4HANA sources
 
 A scheduled job, or a source added in the web UI (Sources, SAP S/4HANA, Set up), scans an S/4HANA
-system's business data through SAP's released OData v2 APIs with `source: {kind: s4hana}` (gap
+system's business data through the configured released OData V2 or V4 APIs with `source: {kind: s4hana}` (gap
 T102). The default service is the Business Partner API, `/sap/opu/odata/sap/API_BUSINESS_PARTNER`:
 business partners, customers, suppliers, their addresses, email addresses, phone numbers and bank
 details. `services` names others.
@@ -10,14 +10,17 @@ details. `services` names others.
 |---|---|
 | one per entity set of each service, `<service path>/<entity set>` | a table: the records' properties are the columns |
 
-**Not yet run against a real system.** The connector follows SAP Gateway's OData v2 JSON format
-(service document, `$format=json`, `$top`, `$skip`, `__next`, `$count`). It is tested against a
-local fake built to the same shapes. Before relying on it, run it against a test system
+**Not yet run against a real system.** V2 uses SAP Gateway's JSON format (service document,
+`$format=json`, `$top`, `$skip`, `__next`, `$count`). V4 uses the OData JSON service document,
+`value` record collections, `$top`, and opaque `@odata.nextLink` continuations. Both are tested
+against synthetic responses. Before relying on either path, run it against a test system
 ([real-service-tests.md](real-service-tests.md), `PII_TEST_S4HANA_*`).
 
 ## What you need
 
-- **The services**, reachable over https from the scanner. On premise, Basis activates them in
+- **The services**, reachable over https from the scanner. Set `odata_version` to the version
+  published by the selected released API and provide that version's exact service root path. The
+  default Business Partner path is a V2 example; SAP V4 API paths can differ. On premise, Basis activates them in
   `/IWFND/MAINT_SERVICE`. In S/4HANA Cloud, a communication arrangement exposes them
   (SAP_COM_0008 for Business Partner).
 - **A user, in one of two ways** (the panel's sign-in methods):
@@ -41,6 +44,7 @@ version: 1
 name: s4-prod
 source:
   kind: s4hana
+  odata_version: v2                  # v2 | v4; select the exact API's published version
   base_url: https://my-s4.example.com
   sap_client: "100"                  # optional
   username: SCANNER_COMM             # Basic: the user and a file holding its password
@@ -59,19 +63,35 @@ source:
 
 ## What is read, and how
 
-- **Listing.** Each service's document (`GET <service>/?$format=json`) names its entity sets. A
+- **Listing.** Each service's document names its entity sets. V2 requests `?$format=json`; V4 uses
+  the standard JSON service document. A
   service the system does not have (404) is counted (`services_not_found`); one the user may not
   use (403) is counted too (`services_not_permitted`). If no service is there, the source fails.
-- **Rows.** The columns are the first record's properties. `__metadata` and navigation properties
+- **Rows.** The connector reads the bounded OData EDMX metadata document for declared property
+  types, nullability, primary keys and maximum lengths. The columns are the entity's declared
+  properties; `__metadata` and navigation properties
   (links to other entity sets) are left out. A complex value (a structure) or a list is one cell
-  of JSON text, so its parts are scanned too. Dates (`/Date(...)/`) become ISO 8601 text in UTC. No
-  `$metadata` document is read.
-- `sampled` reads the first `sample_rows` records in the service's order (OData v2 has no random
+  of JSON text, so its parts are scanned too. Dates (`/Date(...)/`) become ISO 8601 text in UTC.
+- `sampled` reads the first `sample_rows` records in the service's order (OData has no random
   order). The total comes from `<set>/$count`; without one, the total shows as an estimate.
-- `full` reads every page: `__next` when the service gives one, else `$skip`. A set over the
-  extraction limit is refused (`sql_table_too_large`), before reading when `$count` gives the
-  total; it is never cut short.
-- `metadata_only` reads one record's property names, and scans no value.
+- `full` reads every page: V2 `__next`, V4 opaque `@odata.nextLink`/`@nextLink`, or `$skip` when
+  the service does not provide a continuation. V4 continuation URLs are never modified; they must
+  remain under the configured service root. Large entity sets
+  are processed as bounded page parts and committed incrementally; a single page that exceeds
+  the configured extraction cell limit is refused (`sql_table_too_large`), never silently cut
+  short. Set `PII_LEDGER_KEY_FILE` to a protected 32-byte key file to resume an interrupted read
+  from its last committed provider cursor. Cursor values are encrypted in asset metadata and
+  bound to the source, entity digest and scan configuration. Without that key, interrupted reads
+  restart from the beginning. If the key changes or SAP rejects a saved cursor with 400, 404 or
+  410, the connector safely replays the entity from page one. Resume does not provide a stable
+  SAP snapshot. Multi-page reads are reported as `partial:odata_no_snapshot`; a single response
+  can report full coverage.
+- `metadata_only` reads EDMX properties and scans no record values. If EDMX is unavailable, it
+  reports metadata unavailable instead of sampling entity values.
+- Primary keys declared in EDMX become keyed, value-free record identities. Raw SAP key values are
+  not stored or emitted in findings; keys that are missing from a record are counted.
+- Configure the job's `requests_per_minute` to apply a shared SAP-system request budget. Jobs with
+  the same S/4HANA base URL share rate-limit and `Retry-After` state.
 - Records change in place, so every run reads them again.
 - Some entity sets cannot be read without a parent's key (a 400 from the service): they fail as
   that asset (`sql_read_failed`). Exclude them.
@@ -94,4 +114,5 @@ source:
 | `s4hana_list_failed` | An answer the scanner did not expect | Report it with the run's ID |
 
 For a single asset: `permission_denied`, `asset_vanished`, `throttled`, `sql_read_failed`,
-`next_link_unexpected` and `sql_table_too_large` (past the extraction limit).
+`next_link_unexpected`, `odata_page_repeated` (the server repeated a page while using `$skip`),
+and `sql_table_too_large` (one response exceeds the extraction limit).

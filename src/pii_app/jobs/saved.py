@@ -169,6 +169,12 @@ class SqlForm(_Rows):
         "HANA, schemas; default: the database above, or on Oracle the user's own"))
     include: Patterns = Field(default_factory=lambda: ["*"], json_schema_extra=_meta("Include"))
     exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
+    requests_per_minute: int | None = Field(None, ge=1, le=1_000_000,
+                                            json_schema_extra=_meta(
+                                                "Maximum database requests per minute"))
+    max_concurrent_requests: int | None = Field(None, ge=1, le=256,
+                                                json_schema_extra=_meta(
+                                                    "SAP HANA concurrent connections"))
 
     _host = field_validator("host")(_host)
 
@@ -497,7 +503,11 @@ class S4HanaForm(_Rows):
         "Client", bound=True, hint="sap-client, three digits; empty: the system's default"))
     services: list[S4Service] = Field(
         default_factory=lambda: ["/sap/opu/odata/sap/API_BUSINESS_PARTNER"], min_length=1,
-        max_length=50, json_schema_extra=_meta("Services", hint="OData v2 service paths"))
+        max_length=50, json_schema_extra=_meta(
+            "Services", hint="Exact OData service paths published by the SAP system/version"))
+    odata_version: Literal["v2", "v4"] = Field(default="v2", json_schema_extra=_meta(
+        "OData version", options={"v2": "OData V2", "v4": "OData V4"},
+        hint="Select the version exposed by the configured SAP service"))
     username: SapUser | None = Field(None, json_schema_extra=_meta(
         "User", bound=True, hint="The communication user"))
     token_url: str | None = Field(None, max_length=2048, json_schema_extra=_meta(
@@ -547,6 +557,16 @@ class SuccessFactorsForm(_Rows):
                                  "PerAddressDEFLT", "PerNationalId", "PerEmergencyContacts",
                                  "EmpEmployment", "EmpJob"],
         min_length=1, max_length=200, json_schema_extra=_meta("Entities"))
+    as_of_date: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$",
+                                   json_schema_extra=_meta(
+                                       "Effective as-of date", hint="YYYY-MM-DD; blank uses "
+                                       "SuccessFactors' current date"))
+    from_date: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$",
+                                  json_schema_extra=_meta("History from", hint="YYYY-MM-DD"))
+    to_date: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$",
+                                json_schema_extra=_meta("History through", hint="YYYY-MM-DD"))
+    filter_parent_date: bool = Field(False, json_schema_extra=_meta(
+        "Filter parent effective date", hint="Use for composite effective-dated child entities"))
     client_id: str | None = Field(None, min_length=1, max_length=255, json_schema_extra=_meta(
         "API key", bound=True, hint="The OAuth client application's API key"))
     user_id: SapUser | None = Field(None, json_schema_extra=_meta(
@@ -555,6 +575,18 @@ class SuccessFactorsForm(_Rows):
         "User name", bound=True, hint="Without @company: it is added"))
 
     _api = field_validator("api_url")(_successfactors_url)
+
+    @model_validator(mode="after")
+    def _effective_date_scope(self) -> "SuccessFactorsForm":
+        from ..connectors.base import SourceError
+        from ..connectors.successfactors import effective_date_query
+
+        try:
+            effective_date_query(self.as_of_date, self.from_date, self.to_date,
+                                 self.filter_parent_date)
+        except SourceError:
+            raise ValueError("invalid effective date scope") from None
+        return self
 
 
 class SuccessFactorsSecrets(_Form):
@@ -628,9 +660,22 @@ class SapRfcForm(_Rows):
     user: str = Field(min_length=1, max_length=40, json_schema_extra=_meta("RFC user", bound=True))
     tables: list[Annotated[str, Field(pattern=r"^[A-Z0-9_/]{1,30}$")]] = Field(
         default_factory=_sap_default_tables, min_length=1, max_length=500, json_schema_extra=_meta(
-            "Tables", hint="default: KNA1, LFA1, ADRC, ADR6, ADR2, BUT000, PA0002, PA0006, PA0009, PA0105"))
+            "Tables", hint="default: KNA1, LFA1, ADRC, ADR6, ADR2, BUT000; add HR tables only "
+                           "after HR owner approval"))
+    max_rows: int = Field(100_000, ge=1, le=10_000_000,
+                          json_schema_extra=_meta("Maximum rows per table",
+                                                  hint="Full scans stop with partial coverage at "
+                                                       "this limit"))
+    hr_approved: bool = Field(False, json_schema_extra=_meta(
+        "HR owner approved", hint="Required when selecting any PA* table"))
 
     _base = field_validator("base_url")(_sap_base_url)
+
+    @model_validator(mode="after")
+    def _hr_scope_requires_approval(self) -> "SapRfcForm":
+        if any(table.startswith("PA") for table in self.tables) and not self.hr_approved:
+            raise ValueError("sap_rfc_hr_approval_required")
+        return self
 
 
 class PasswordOnly(_Form):
@@ -641,7 +686,8 @@ class _None(_Form):
     pass
 
 
-READING = {"include", "exclude", "mode", "sample_rows"}
+READING = {"include", "exclude", "mode", "sample_rows", "max_rows", "as_of_date",
+           "from_date", "to_date", "filter_parent_date"}
 FORMS: dict[str, tuple[type[_Form], type[_Form] | None, str]] = {
     # kind: (settings, credentials or None, the name shown)
     "fs": (FsForm, None, "Folder on this server"),
@@ -890,7 +936,8 @@ METHODS: dict[str, tuple[AuthMethod, ...]] = {
 }
 # web W43a: what to scan rather than where or how to connect; shown closed by default
 SCAN_FIELDS = {"include", "exclude", "mode", "sample_rows", "schemas", "databases", "since_days",
-               "entities"}  # gap T103
+               "entities", "requests_per_minute", "max_concurrent_requests", "max_rows",
+               "hr_approved", "as_of_date", "from_date", "to_date", "filter_parent_date"}  # gap T103/T117
 
 
 # web W43b: a secret named instead of pasted: an environment variable or a file, by name only
@@ -1284,7 +1331,9 @@ def _source(kind: str, form: dict[str, Any],
         schemas = form["schemas"]
         if not schemas and form["engine"] == "hana":  # gap T104: the database field is a schema
             schemas = [form["database"]]
-        return ({"kind": "sql", "schemas": schemas, **common},
+        return ({"kind": "sql", "schemas": schemas,
+                 "max_concurrent_requests": form.get("max_concurrent_requests")
+                 if form["engine"] == "hana" else None, **common},
                 {"url_secret": sql_url(form, credentials["password"])})
     if kind == "mongodb":
         return ({"kind": "mongodb", "databases": form["databases"], **common},
@@ -1345,6 +1394,7 @@ def _source(kind: str, form: dict[str, Any],
                 {"credentials_secret": credentials["service_account_json"]})
     if kind == "s4hana":  # gap T102: Basic, or OAuth 2.0 client credentials
         source = {"kind": "s4hana", "base_url": form["base_url"], "services": form["services"],
+                  "odata_version": form["odata_version"],
                   "sap_client": form["sap_client"], **common}
         if method_of(kind, form).id == "basic":
             return {**source, "username": form["username"]}, {"password_secret": credentials["password"]}
@@ -1352,7 +1402,9 @@ def _source(kind: str, form: dict[str, Any],
                 {"client_secret_secret": credentials["client_secret"]})
     if kind == "successfactors":  # gap T103: SAML bearer, or Basic
         source = {"kind": "successfactors", "api_url": form["api_url"],
-                  "company_id": form["company_id"], "entities": form["entities"], **common}
+                  "company_id": form["company_id"], "entities": form["entities"],
+                  **{k: form[k] for k in ("as_of_date", "from_date", "to_date",
+                                          "filter_parent_date")}, **common}
         if method_of(kind, form).id == "basic":
             return {**source, "username": form["username"]}, {"password_secret": credentials["password"]}
         return ({**source, "client_id": form["client_id"], "user_id": form["user_id"]},
@@ -1379,7 +1431,8 @@ def _source(kind: str, form: dict[str, Any],
                      "refresh_token_secret": credentials["refresh_token"]})
         return source, {"credentials_secret": credentials["service_account_json"]}
     if kind == "sap_rfc":  # gap T105
-        return ({"kind": "sap_rfc", **{k: form[k] for k in ("base_url", "sap_client", "user", "tables")},
+        return ({"kind": "sap_rfc", **{k: form[k] for k in ("base_url", "sap_client", "user",
+                                                               "tables", "max_rows", "hr_approved")},
                  **common}, {"password_secret": credentials["password"]})
     if kind == "db2i":
         return ({"kind": "db2i", "host": form["host"], "user": form["user"],
@@ -1408,6 +1461,9 @@ class _Prepared:
         try:
             return Job.model_validate({"version": 1, "name": self.name,
                                        "interval_minutes": self.interval_minutes,
+                                       **({"requests_per_minute": self.form["requests_per_minute"]}
+                                          if self.kind == "sql" and self.form.get(
+                                              "requests_per_minute") is not None else {}),
                                        "source": {**source, **refs}})
         except ValidationError:
             self._held.__exit__(None, None, None)

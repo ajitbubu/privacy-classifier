@@ -70,6 +70,9 @@ def test_a_stream_retries_throttling_before_the_body(server):
     c = client()
     assert b"".join(c.stream(urllib.request.Request(url))) == b"hello"
     assert c.stats["throttled_retries"] == 2
+    assert c.stats["http_requests"] == 3
+    assert c.stats["http_failures"] == 2
+    assert c.stats["throttle_retry_wait_ms"] == 2_000
 
 
 def test_capped_takes_one_byte_past_the_limit_and_closes(monkeypatch):

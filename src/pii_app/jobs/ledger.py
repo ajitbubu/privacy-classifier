@@ -60,10 +60,24 @@ from ..audit.keys import KeyRing, LedgerKey
 from ..connectors.base import SourceError, discovery, mask_locator
 from ..connectors.budget import Budget
 from ..connectors.budget import using as using_budget
+from ..connectors.partition import (
+    PartitionPlan,
+    validate_partition_chunk,
+    validate_partition_plan,
+)
+from ..connectors.sap_contract import bind_connector_contract, capabilities_of
 from ..connectors.tokens import using as using_tokens
 from ..pipeline import Pipeline
 from ..settings import Settings
-from ..store.store import AssetRecord, LeaseLost, Store, TaskClaim, new_by_label
+from ..store.store import (
+    AssetRecord,
+    LeaseLost,
+    PartitionClaim,
+    Store,
+    StoreError,
+    TaskClaim,
+    new_by_label,
+)
 from .alerts import build_sink, drain
 from .credentials import SharedTokens
 from .jobs import (
@@ -81,7 +95,16 @@ from .jobs import (
     source_budget,
     with_layouts,
 )
-from .tasks import LedgerError, object_key, seal_ref, unseal_ref
+from .tasks import (
+    LedgerError,
+    object_key,
+    seal_partition_checkpoint,
+    seal_partition_ref,
+    seal_ref,
+    unseal_partition_checkpoint,
+    unseal_partition_ref,
+    unseal_ref,
+)
 
 log = logging.getLogger(__name__)
 
@@ -91,6 +114,7 @@ PROGRESS_SECONDS = 5.0
 MAX_DEFERRALS = 12  # gap T117: then the object is recorded throttled, never waited on forever
 MISMATCH_WAIT_MS = 60_000  # gap T114: a task handed back for a worker that reads as the run does
 CRASH_RETRY_MS = 60_000  # gap T114: a task whose read raised what no one expected, tried again
+PARTITION_FINDING_BATCH = 1000
 
 
 def check_ledger_job(job: Job) -> None:
@@ -122,7 +146,10 @@ def start_ledger_run(job: Job, *, store: Store, pipeline: Pipeline, keyring: Key
     config_hash = scan_config_hash(pipeline, settings)
     if getattr(job.source, "copybooks", None):  # gap T125: a bad copybook stops it here
         config_hash = with_layouts(config_hash, build_connector(job, keyring))
-    versions = {**run_versions(pipeline, keyring, config_hash),
+    protocol_version = getattr(job.source, "odata_version", None)
+    config_hash = bind_connector_contract(config_hash, job.source.kind, protocol_version)
+    versions = {**run_versions(pipeline, keyring, config_hash, job.source.kind,
+                               store.schema_revision(), protocol_version),
                 # gap T123: the run's date for retention, the same for every worker
                 "ledger": {"full_rescan": full_rescan, "first_run": completed_before == 0,
                            "now_ms": store.clock(), "retention": bool(job.retention_rules_ref)},
@@ -204,6 +231,7 @@ def compose_events(snapshot: dict[str, Any], versions: dict[str, Any] | None, ru
 @dataclass
 class _RunContext:
     connector: Any
+    connector_kind: str
     config_hash: str
     full_rescan: bool
     budget: Budget  # gap T117: the provider budget every worker of the run shares
@@ -257,13 +285,11 @@ class _TaskStore:
     def record_asset(self, lease: Any, asset: AssetRecord, stored: list[Any] | None,
                      events: Any = None, looked_for: set[str] | None = None,
                      carried: bool = False) -> dict[str, Any]:
-        if carried:  # gap T144: only a log read from its offset, which a ledger run refuses
-            raise LedgerError("ledger_unsupported")
         if asset.coverage.startswith("reading:"):  # gap T115: a part, not the last
             if self._before is _UNREAD and "column_names" in asset.metadata:
                 self._before = self._store.asset_state(lease.source_id, asset.locator)
             result = self._store.commit_task(self._claim, asset, stored, events, looked_for,
-                                             done=False)
+                                             done=False, carried=carried)
             self._found += len(stored or [])
             self._new += len(result["new_keys"])
             for label, n in new_by_label(stored, result["new_keys"]).items():
@@ -286,7 +312,7 @@ class _TaskStore:
         return self._store.commit_task(self._claim, asset, stored, events, looked_for,
                                        outcome={**outcome, "new": self._new,
                                                 "new_by": self._new_by,
-                                                **self._drift(lease, asset)})
+                                                **self._drift(lease, asset)}, carried=carried)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._store, name)
@@ -295,7 +321,7 @@ class _TaskStore:
 class _Beat(threading.Thread):
     """The claim's heartbeat while its task is done; a lost claim is noted, never raised here."""
 
-    def __init__(self, store: Store, claim: TaskClaim, interval: float):
+    def __init__(self, store: Store, claim: TaskClaim | PartitionClaim, interval: float):
         super().__init__(daemon=True)
         self.store, self.claim, self.interval = store, claim, interval
         self.stop = threading.Event()
@@ -303,7 +329,10 @@ class _Beat(threading.Thread):
     def run(self) -> None:
         while not self.stop.wait(self.interval):
             try:
-                self.store.heartbeat_task(self.claim)
+                if isinstance(self.claim, PartitionClaim):
+                    self.store.heartbeat_partition(self.claim)
+                else:
+                    self.store.heartbeat_task(self.claim)
             except LeaseLost:
                 return
             except sa.exc.DBAPIError as exc:  # a database blip: beat again next time, never stop
@@ -325,6 +354,7 @@ class LedgerWorker:
         """One pass: sweep, finish what is done, do one task. False when there was nothing."""
         stale_ms = int(self.config.stale_after_seconds * 1000)
         swept = self.store.sweep_tasks(stale_ms, self.max_attempts)
+        swept_partitions = self.store.sweep_partitions(stale_ms, self.max_attempts)
         self.store.keep_waiting_runs(int(self.config.heartbeat_seconds * 1000))  # gap T127
         finished = self.store.finish_ledger_runs(compose_events)
         for run_id in finished:
@@ -333,6 +363,9 @@ class LedgerWorker:
         claims = self.store.claim_tasks(self.name, limit=1)
         for claim in claims:
             self._do(claim)
+        partition_claims = self.store.claim_partitions(self.name, limit=1)
+        for partition_claim in partition_claims:
+            self._do_partition(partition_claim)
         # Progress at most every PROGRESS_SECONDS, not after every task (each is a count over
         # the run's tasks); a run no longer running (ended by another worker) is let go here.
         if time.monotonic() - self._progress_at >= PROGRESS_SECONDS:
@@ -340,7 +373,8 @@ class LedgerWorker:
             for run_id in list(self._contexts):
                 if not self.store.ledger_progress(run_id):
                     self._close(run_id)
-        return bool(claims or finished or any(swept.values()))
+        return bool(claims or partition_claims or finished or any(swept.values())
+                    or any(swept_partitions.values()))
 
     def serve(self, stop: threading.Event, idle_seconds: float = 2.0,
               max_wait_seconds: float = 60.0) -> None:
@@ -381,7 +415,7 @@ class LedgerWorker:
             drain(self.store, source_id, job.name, [build_sink(a) for a in job.alerts],
                   int(self.config.claim_ttl_seconds * 1000))
 
-    def _context(self, claim: TaskClaim) -> _RunContext:
+    def _context(self, claim: TaskClaim | PartitionClaim) -> _RunContext:
         if claim.run_id not in self._contexts:
             snapshot, versions = self.store.run_job_state(claim.run_id)
             job = Job.model_validate(snapshot)
@@ -396,7 +430,7 @@ class LedgerWorker:
                 connector.name_digest = partial(self.keyring.mac, "change-folder")
                 connector.digest_key_id = self.keyring.active
             self._contexts[claim.run_id] = _RunContext(
-                connector, str(versions["scan_config_hash"]),
+                connector, job.source.kind, str(versions["scan_config_hash"]),
                 bool(ledger_versions.get("full_rescan", False)),
                 source_budget(job, self.store), rules, now_ms, feed, versions.get("key_id"))
         return self._contexts[claim.run_id]
@@ -412,7 +446,10 @@ class LedgerWorker:
                 return
             # gap T125: with this worker's own copybooks, as the run started with them; and the
             # run's key ring (locators masked and values fingerprinted under one key; gap T114)
-            if context.config_hash != with_layouts(self.config_hash, context.connector) \
+            expected_hash = bind_connector_contract(
+                with_layouts(self.config_hash, context.connector), context.connector_kind,
+                getattr(context.connector, "odata_version", None))
+            if context.config_hash != expected_hash \
                     or context.key_id not in (None, self.keyring.active):
                 self._mismatch(claim)
                 return
@@ -509,6 +546,41 @@ class LedgerWorker:
             return
         locator = mask_locator(ref.locator, self.keyring.fingerprint)
         try:
+            capabilities = capabilities_of(context.connector)
+            if (capabilities is not None and capabilities.partitioning != "none"
+                    and getattr(context.connector, "mode", None) == "full"
+                    and context.rules is None and not context.feed):
+                planner = getattr(context.connector, "plan_partitions", None)
+                if not callable(planner):
+                    self.store.fail_task(claim, "sap_partition_provider_unsupported")
+                    return
+                # sap R9: only the plan's own ValueError is sap_partition_plan_invalid; a read's
+                # unexpected error stays task_crashed and is retried (gap T114)
+                try:
+                    plan = planner(ref)
+                    if not isinstance(plan, PartitionPlan):
+                        raise ValueError("sap_partition_plan_invalid")
+                    validate_partition_plan(
+                        plan, partitioning=capabilities.partitioning,
+                        consistent_snapshot=capabilities.consistent_snapshot)
+                    items = []
+                    for part in plan.partitions:
+                        sealed, digest = seal_partition_ref(
+                            self.key, claim.run_id, part.partition_id, ref,
+                            {"consistency_id": plan.consistency_id,
+                             "descriptor": part.descriptor})
+                        items.append({"partition_id": part.partition_id, "ref_sealed": sealed,
+                                      "ref_digest": digest})
+                except ValueError:
+                    self.store.fail_task(claim, "sap_partition_plan_invalid")
+                    return
+                asset_key = object_key(self.key, claim.run_id, ref.locator)
+                self.store.register_partitions(claim.lease, asset_key, plan.plan_version,
+                                               locator, items)
+                self.store.finish_task(claim, outcome={"result": "partitioned",
+                                                       "partition_count": len(items)})
+                self.store.ledger_progress(claim.run_id)
+                return
             before = _counted(context.connector)
 
             def counted() -> dict[str, int]:
@@ -521,6 +593,170 @@ class LedgerWorker:
                         context.rules, context.now_ms)
         except _Deferral as deferral:
             self.store.defer_task(claim, "throttled", deferral.until_ms)
+        except StoreError as exc:
+            if exc.code == "partition_manifest_conflict":
+                self.store.fail_task(claim, exc.code)
+            else:
+                raise
         except SourceError as exc:  # the source went away: this object later, or another worker
             self.store.fail_task(claim, exc.code, retry_after_ms=60_000,
                                  max_attempts=self.max_attempts)
+
+    def _do_partition(self, claim: PartitionClaim) -> None:
+        """Read one provider partition into provisional findings and publish only as a full plan.
+
+        Provider/runtime errors leave the fenced claim for the stale-claim reaper, which retries
+        from the last sealed checkpoint and eventually marks exhausted work failed.
+        """
+        beat = _Beat(self.store, claim, self.config.heartbeat_seconds)
+        beat.start()
+        context = None
+        try:
+            context = self._context(claim)
+            expected_hash = bind_connector_contract(
+                with_layouts(self.config_hash, context.connector), context.connector_kind,
+                getattr(context.connector, "odata_version", None))
+            if context.config_hash != expected_hash or context.key_id not in (
+                    None, self.keyring.active):
+                self._fail_partition(claim, "ledger_config_mismatch")
+                return
+            capabilities = capabilities_of(context.connector)
+            reader = getattr(context.connector, "read_partition", None)
+            if (capabilities is None or capabilities.partitioning == "none"
+                    or not capabilities.consistent_snapshot or not callable(reader)):
+                self._fail_partition(claim, "sap_partition_provider_unsupported")
+                return
+            ref, sealed_plan = unseal_partition_ref(
+                self.key, claim.run_id, claim.partition_id, claim.ref_sealed)
+            consistency_id = sealed_plan.get("consistency_id")
+            descriptor = sealed_plan.get("descriptor")
+            if (not isinstance(consistency_id, str) or len(consistency_id) != 64
+                    or not isinstance(descriptor, dict)):
+                self._fail_partition(claim, "sap_partition_plan_invalid")
+                return
+            checkpoint = unseal_partition_checkpoint(
+                self.key, claim.run_id, claim.partition_id, claim.checkpoint_sealed)
+            final_chunk = None
+            pending_checkpoint = claim.checkpoint_sealed
+            context.budget.deferred_until = None
+            with using_budget(context.budget), \
+                    using_tokens(SharedTokens(self.store, self.key, claim.run_id)):
+                for chunk in reader(ref, descriptor, checkpoint):
+                    if self.store.run_control(claim.run_id) is not None:
+                        self.store.release_partition(claim)
+                        return
+                    if final_chunk is not None:
+                        raise ValueError("sap_partition_outcome_early")
+                    validate_partition_chunk(chunk, consistency_id)
+                    batch = []
+                    for document in chunk.documents:
+                        batch.extend(self.pipeline.scan_document_split(
+                            document, self.keyring.fingerprint))
+                        while len(batch) >= PARTITION_FINDING_BATCH:
+                            self.store.stage_partition_findings(
+                                claim, batch[:PARTITION_FINDING_BATCH])
+                            del batch[:PARTITION_FINDING_BATCH]
+                    if batch:
+                        self.store.stage_partition_findings(claim, batch)
+                    if chunk.checkpoint is not None:
+                        pending_checkpoint = seal_partition_checkpoint(
+                            self.key, claim.run_id, claim.partition_id, chunk.checkpoint)
+                        self.store.save_partition_checkpoint(claim, pending_checkpoint)
+                    if chunk.complete:
+                        final_chunk = chunk
+            if final_chunk is None:
+                raise ValueError("sap_partition_outcome_incomplete")
+            if self.store.run_control(claim.run_id) is not None:
+                self.store.release_partition(claim)
+                return
+            self.store.finish_partition(
+                claim, status="committed", checkpoint_sealed=pending_checkpoint,
+                coverage=final_chunk.coverage or {},
+                consistency={"consistent": True, "consistency_id": consistency_id},
+                table_profile=final_chunk.table_profile)
+            self._settle_partition_plan(claim, ref, context)
+        except LeaseLost:
+            log.info("partition given up: claim lost", extra={"partition_id": claim.partition_id})
+        except _Deferral as deferral:
+            if claim.deferrals < MAX_DEFERRALS:
+                self.store.defer_partition(claim, "throttled", deferral.until_ms)
+            else:
+                self._fail_partition(claim, "partition_attempts_exhausted")
+        except SourceError as exc:
+            until = context.budget.deferred_until if context is not None else None
+            if exc.code.endswith("_throttled") and until is not None \
+                    and claim.deferrals < MAX_DEFERRALS:
+                self.store.defer_partition(claim, exc.code, until)
+            else:
+                self._fail_partition(claim, exc.code)
+        except ValueError as exc:
+            code = str(exc)
+            if not code.startswith("sap_partition_"):
+                code = "sap_partition_plan_invalid"
+            self._fail_partition(claim, code)
+        except (LedgerError, StoreError) as exc:
+            if exc.code in {"ledger_partition_ref_unreadable",
+                            "ledger_partition_checkpoint_unreadable"}:
+                self._fail_partition(claim, exc.code)
+            elif exc.code.startswith("partition_"):
+                self._fail_partition(claim, "sap_partition_outcome_incomplete")
+            else:
+                raise
+        except Exception as exc:  # noqa: BLE001
+            if isinstance(exc, sa.exc.DBAPIError) and (
+                    isinstance(exc, sa.exc.OperationalError) or exc.connection_invalidated):
+                raise
+            log.warning("ledger_partition_crashed %s", type(exc).__name__,
+                        extra={"partition_id": claim.partition_id})
+        finally:
+            beat.stop.set()
+            beat.join(timeout=5)
+
+    def _fail_partition(self, claim: PartitionClaim, code: str) -> None:
+        try:
+            self.store.finish_partition(claim, status="failed", checkpoint_sealed=None,
+                                        coverage={"complete": False},
+                                        consistency={"consistent": False})
+        except LeaseLost:
+            return
+        counts = self.store.partition_counts(claim.run_id, claim.object_key,
+                                            claim.plan_version)
+        if counts.get("ready", 0) == 0 and counts.get("claimed", 0) == 0:
+            plan_error = ("partition_attempts_exhausted" if code == "partition_attempts_exhausted"
+                          else "partition_incomplete")
+            try:
+                self.store.fail_partition_plan(claim.lease, claim.object_key,
+                                               claim.plan_version, plan_error)
+            except StoreError as exc:
+                if exc.code != "partition_incomplete":
+                    raise
+
+    def _settle_partition_plan(self, claim: PartitionClaim, ref: Any,
+                               context: _RunContext) -> None:
+        if self.store.run_control(claim.run_id) is not None:
+            return
+        counts = self.store.partition_counts(claim.run_id, claim.object_key,
+                                            claim.plan_version)
+        if counts.get("failed", 0) and not counts.get("ready", 0) \
+                and not counts.get("claimed", 0):
+            self.store.fail_partition_plan(claim.lease, claim.object_key,
+                                           claim.plan_version, "partition_incomplete")
+            return
+        if counts.get("committed", 0) != counts.get("expected", -1):
+            return
+        tier = self.store.partition_tier(claim.lease, claim.object_key, claim.plan_version)
+        locator = mask_locator(ref.locator, self.keyring.fingerprint)
+        metadata = {**ref.metadata, "snapshot_consistent": True}
+        asset = AssetRecord(locator, ref.digest, context.config_hash, "full", tier, metadata)
+        try:
+            self.store.publish_partition_plan(claim.lease, claim.object_key,
+                                              claim.plan_version, asset)
+        except StoreError as exc:
+            if exc.code == "partition_plan_inconsistent":
+                error_code = "partition_inconsistent"
+            elif exc.code == "partition_plan_incomplete":
+                error_code = "partition_incomplete"
+            else:
+                error_code = "partition_publication_failed"
+            self.store.fail_partition_plan(claim.lease, claim.object_key,
+                                          claim.plan_version, error_code)

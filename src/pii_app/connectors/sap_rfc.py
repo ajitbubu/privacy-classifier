@@ -35,16 +35,18 @@ from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
 
 from ..extract.core import MAX_BYTES, MAX_CELLS
-from ..schema import Document, ScanError
-from .base import AssetReadError, AssetRef, SourceError, read_secret
+from ..schema import Document, RecordIdentity, ScanError
+from .base import AssetReadError, AssetRef, Part, Parts, SourceError, read_secret
 from .http import Http, HttpStatus, _NoRedirect, check_endpoint
+from .sap_contract import SAP_RFC
 from .sql import name_candidates, rows_result
 
 # The tables that usually hold personal data: customers, vendors, addresses (with e-mail and
 # phone), business partners, and HR master data (personal data, addresses, bank details, and
 # communication).
-DEFAULT_TABLES = ["KNA1", "LFA1", "ADRC", "ADR6", "ADR2", "BUT000",
-                  "PA0002", "PA0006", "PA0009", "PA0105"]
+# HR tables are deliberately excluded: adding one requires an explicit administrator scope choice
+# and the SAP-side HR authorization policy.
+DEFAULT_TABLES = ["KNA1", "LFA1", "ADRC", "ADR6", "ADR2", "BUT000"]
 TABLE_NAME = re.compile(r"^[A-Z0-9_/]{1,30}$")
 FIELD_NAME = re.compile(r"^[A-Z0-9_/]{1,30}$")
 CLIENT = re.compile(r"^[0-9]{3}$")
@@ -166,10 +168,13 @@ def parse_answer(data: bytes, function: str) -> Element:
 
 class SapRfcConnector:
     kind = "sap_rfc"
+    sap_capabilities = SAP_RFC
     resample = True  # rows change in place: never skipped as unchanged (gap O1)
 
     def __init__(self, *, base_url: str, sap_client: str, user: str, password_secret: str,
                  tables: list[str] | None = None, mode: str = "sampled", sample_rows: int = 1000,
+                 max_rows: int = 100_000,
+                 hr_approved: bool = False,
                  mask: Callable[[str], str] = lambda name: name,
                  sleep: Callable[[float], None] | None = None):
         self.base_url = check_base_url(base_url)
@@ -178,9 +183,14 @@ class SapRfcConnector:
         tables = list(DEFAULT_TABLES) if tables is None else tables
         if not tables or not all(TABLE_NAME.match(t) for t in tables):
             raise SourceError("sap_rfc_table_name_invalid")
+        if any(table.startswith("PA") for table in tables) and not hr_approved:
+            raise SourceError("sap_rfc_hr_approval_required")
+        if not 1 <= max_rows <= 10_000_000:
+            raise SourceError("sap_rfc_row_limit_invalid")
         self.sap_client, self.user, self.password_secret = sap_client, user, password_secret
         self.tables = list(dict.fromkeys(tables))
-        self.mode, self.sample_rows = mode, sample_rows
+        self.hr_approved = hr_approved
+        self.mode, self.sample_rows, self.max_rows = mode, sample_rows, max_rows
         self.mask = mask
         self.retention_rules: list[Any] = []  # set by the runner (gap O3)
         self.now_ms = 0
@@ -271,7 +281,36 @@ class SapRfcConnector:
     def read(self, ref: AssetRef) -> bytes:
         raise AssetReadError("sql_tables_are_read_as_rows")
 
-    def scan(self, ref: AssetRef) -> tuple[list[Document], str, dict[str, Any]]:
+    def scan_parts(self, ref: AssetRef, record_fingerprinter: Any = None) -> "RfcParts":
+        """Stream a full table in bounded ROWSKIPS pages for the runner.
+
+        RFC_READ_TABLE has no stable continuation key, so these parts are deliberately not
+        resumable. An interrupted read restarts from row zero on the next run.
+        """
+        table = self._table(ref)
+        try:
+            fields = self._fields(table)
+            keys, chunks, wide = _plan(fields)
+        except (HttpStatus, _Fault) as exc:
+            raise _read_error(exc) from None
+        binary = [field for field in fields if field.binary]
+        self.stats["binary_columns_skipped"] += len(binary)
+        self.stats["fields_skipped"] += len(wide)
+        readable = list(dict.fromkeys([*keys, *(field for chunk in chunks for field in chunk)]))
+        whole = "partial:fields_skipped" if wide else (
+            "partial:binary_columns_skipped" if binary else "full")
+        extra: dict[str, Any] = {
+            "columns": len(fields),
+            "column_names": sorted(self.mask(field.name) for field in fields),
+            "binary_columns_skipped": sorted(self.mask(field.name) for field in binary),
+            "fields_skipped": sorted(self.mask(field.name) for field in wide),
+            "record_identity_available": bool(keys and record_fingerprinter),
+        }
+        return RfcParts(self, table, readable, keys, chunks, whole, extra,
+                        record_fingerprinter=record_fingerprinter)
+
+    def scan(self, ref: AssetRef, record_fingerprinter: Any = None
+             ) -> tuple[list[Document], str, dict[str, Any]]:
         """(documents, coverage, extra metadata) for one table, as SqlConnector.scan."""
         table = self._table(ref)
         try:
@@ -287,11 +326,12 @@ class SapRfcConnector:
                                                           + name_candidates(f.text))]
                 return [], "metadata_only", {**extra, "name_based_candidates": candidates}
             keys, chunks, wide = _plan(fields)
+            extra["record_identity_available"] = bool(keys and record_fingerprinter)
             self.stats["binary_columns_skipped"] += len(binary)
             self.stats["fields_skipped"] += len(wide)
             extra["fields_skipped"] = sorted(self.mask(f.name) for f in wide)
             readable = [f for f in fields if f in keys or any(f in c for c in chunks)]
-            limit = None if self.mode == "full" else self.sample_rows + 1
+            limit = self.max_rows if self.mode == "full" else self.sample_rows + 1
             parts = [self._read_chunk(table, [*keys, *chunk], limit, len(readable))
                      for chunk in chunks]
         except (HttpStatus, _Fault) as exc:
@@ -304,13 +344,20 @@ class SapRfcConnector:
         whole = ("partial:rows_changed_during_read" if dropped
                  else "partial:fields_skipped" if wide
                  else "partial:binary_columns_skipped" if binary else "full")
+        identities, missing = _record_identities(rows, keys, record_fingerprinter)
+        extra["records_without_identity"] = missing
         documents, coverage, meta = rows_result(
             [(f.name, f.datatype) for f in readable],
             [tuple(row.get(f.name) for f in readable) for row in rows], len(rows), False, whole,
-            extra, mask=self.mask, retention_rules=self.retention_rules, now_ms=self.now_ms)
+            extra, mask=self.mask, retention_rules=self.retention_rules, now_ms=self.now_ms,
+            record_identities=identities)
         if more:  # no cheap count: more rows may exist
-            coverage = f"sampled:{len(rows)}/{len(rows)}+"
+            coverage = ("partial:rfc_row_cap_reached" if self.mode == "full"
+                        else f"sampled:{len(rows)}/{len(rows)}+")
             meta["rows_total"] = None
+        if self.mode == "full":
+            meta["row_limit"] = self.max_rows
+            meta["row_limit_reached"] = more
         return documents, coverage, meta
 
     def _read_chunk(self, table: str, fields: list[_Field], limit: int | None,
@@ -346,6 +393,145 @@ class SapRfcConnector:
                 raise ScanError("sql_table_too_large")
             if len(page) < count or (limit is not None and len(rows) >= limit):
                 return rows
+
+    def _read_chunk_page(self, table: str, fields: list[_Field], offset: int,
+                         count: int, columns: int
+                         ) -> tuple[list[dict[str, str | None]], bool]:
+        """Read one bounded RFC page and return whether the provider filled it completely."""
+        answer = self._call("RFC_READ_TABLE", {
+            "QUERY_TABLE": table, "ROWSKIPS": str(offset), "ROWCOUNT": str(count)},
+            {"OPTIONS": [], "FIELDS": [{"FIELDNAME": f.name} for f in fields], "DATA": []})
+        wanted = {field.name for field in fields}
+        try:
+            layout = [(_text(item, "FIELDNAME").strip(), int(_text(item, "OFFSET") or 0),
+                       int(_text(item, "LENGTH") or 0)) for item in _items(answer, "FIELDS")]
+        except ValueError:
+            raise AssetReadError("sap_rfc_bad_response") from None
+        if {name for name, _, _ in layout} != wanted or len(layout) != len(wanted) or any(
+                offset < 0 or length < 0 or offset + length > ROW_WIDTH
+                for _, offset, length in layout):
+            raise AssetReadError("sap_rfc_bad_response")
+        lines = [_text(item, "WA") for item in _items(answer, "DATA")]
+        if len(lines) > count:
+            raise AssetReadError("sap_rfc_bad_response")
+        rows = [{name: line[offset:offset + length].rstrip() or None
+                 for name, offset, length in layout} for line in lines]
+        if len(rows) * columns > MAX_CELLS:
+            raise ScanError("sql_table_too_large")
+        return rows, len(lines) == count
+
+
+@dataclass
+class RfcParts(Parts):
+    """A full RFC table as bounded, sequential pages. ROWSKIPS is not a durable cursor."""
+    connector: SapRfcConnector
+    table: str
+    readable: list[_Field]
+    keys: list[_Field]
+    chunks: list[list[_Field]]
+    whole: str
+    extra: dict[str, Any]
+    record_fingerprinter: Any = None
+    total_rows: int = 0
+    dropped_rows: int = 0
+    page_count: int = 0
+    finished: bool = False
+    row_cap_reached: bool = False
+    counted = ("rows_read", "null_cells", "rows_dropped", "read_pages",
+               "records_without_identity")
+
+    @property
+    def page_size(self) -> int:
+        # Include the table header row in the same cell budget used by table_segments().
+        if len(self.readable) + 1 > MAX_CELLS:
+            raise ScanError("sql_table_too_large")
+        return max(1, min(PAGE_ROWS, MAX_CELLS // (len(self.readable) + 1)))
+
+    @property
+    def expected(self) -> int:
+        # The source offers no cheap count; this is only a lower-bound estimate.
+        return 1
+
+    def coverage(self) -> str:
+        if self.row_cap_reached:
+            return "partial:rfc_row_cap_reached"
+        if self.dropped_rows:
+            return "partial:rows_changed_during_read"
+        if self.page_count > 1:
+            if self.whole.startswith("partial:"):
+                return "partial:rfc_rowskips_no_snapshot_and_skipped_columns"
+            return "partial:rfc_rowskips_no_snapshot"
+        return self.whole
+
+    def metadata(self) -> dict[str, Any]:
+        result = {**self.extra, "rows_dropped": self.dropped_rows,
+                  "read_pages": self.page_count, "consistency": "best_effort",
+                  "row_limit": self.connector.max_rows,
+                  "row_limit_reached": self.row_cap_reached}
+        if self.finished:
+            result.update(rows_total=self.total_rows, rows_total_estimated=False)
+        else:
+            result.update(rows_total=None, rows_total_estimated=False)
+        return result
+
+    def table_sample(self) -> tuple[list[Document], dict[str, Any]]:
+        documents, extra, _ = self._read_page(0, self.page_size, update_totals=False)
+        return documents, extra
+
+    def _read_page(self, offset: int, count: int, *, update_totals: bool = True
+                   ) -> tuple[list[Document], dict[str, Any], bool]:
+        page_rows: list[list[dict[str, str | None]]] = []
+        full = False
+        try:
+            for chunk in self.chunks:
+                selected = list(dict.fromkeys([*self.keys, *chunk]))
+                rows, more = self.connector._read_chunk_page(
+                    self.table, selected, offset, count, len(self.readable))
+                page_rows.append(rows)
+                full = full or more
+        except (HttpStatus, _Fault) as exc:
+            raise _read_error(exc) from None
+        rows, dropped = _join(page_rows, [field.name for field in self.keys])
+        columns = [(field.name, field.datatype) for field in self.readable]
+        identities, missing = _record_identities(rows, self.keys, self.record_fingerprinter)
+        documents, _, extra = rows_result(
+            columns, [tuple(row.get(field.name) for field in self.readable) for row in rows],
+            len(rows), False, self.whole, {}, mask=self.connector.mask,
+            retention_rules=self.connector.retention_rules, now_ms=self.connector.now_ms,
+            record_identities=identities)
+        extra["rows_dropped"] = dropped
+        extra["records_without_identity"] = missing
+        if update_totals:
+            max_rows = MAX_CELLS // max(1, len(self.readable))
+            if self.total_rows + len(rows) > max_rows:
+                raise ScanError("sql_table_too_large")
+            self.dropped_rows += dropped
+            self.total_rows += len(rows)
+        if update_totals:
+            extra.pop("column_profile", None)
+            extra.pop("rows_total", None)
+            extra.pop("rows_total_estimated", None)
+        return documents, extra, full
+
+    def __iter__(self) -> Iterator[Part]:
+        offset = number = 0
+        while True:
+            number += 1
+            remaining = self.connector.max_rows - self.total_rows
+            if remaining <= 0:
+                return
+            count = min(self.page_size, remaining)
+            documents, extra, full = self._read_page(offset, count)
+            self.row_cap_reached = self.total_rows >= self.connector.max_rows and full
+            final = not full or self.row_cap_reached
+            self.finished = final
+            self.page_count += 1
+            extra["read_pages"] = 1
+            self.connector.stats["rows_dropped"] += int(extra["rows_dropped"])
+            yield Part(number, documents, extra, final)
+            if final:
+                return
+            offset += count
 
 
 def check_base_url(url: str) -> str:
@@ -384,6 +570,18 @@ def _plan(fields: list[_Field]) -> tuple[list[_Field], list[list[_Field]], list[
     if not keys and not chunks[0]:
         raise AssetReadError("sap_rfc_no_readable_field")
     return keys, chunks, skipped
+
+
+def _record_identities(rows: list[dict[str, str | None]], keys: list[_Field],
+                       fingerprinter: Any) -> tuple[list[RecordIdentity | None], int]:
+    if not keys or fingerprinter is None:
+        return [None] * len(rows), len(rows)
+    identities: list[RecordIdentity | None] = []
+    for row in rows:
+        values = [(key.name, row.get(key.name)) for key in keys]
+        identities.append(fingerprinter(values) if all(value is not None for _, value in values)
+                          else None)
+    return identities, sum(identity is None for identity in identities)
 
 
 def _join(parts: list[list[dict[str, str | None]]],

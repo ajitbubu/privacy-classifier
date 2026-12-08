@@ -219,6 +219,7 @@ class ObjectBase:
     records: int | None = None  # web W114: a table's rows_total
     last_run: str | None = None  # web W131: the run of its newest read (a mailbox's newest message)
     columns: dict[str, int] | None = None  # web W132: a table's columns listed and read (columns_of)
+    sap_read: dict[str, Any] | None = None  # safe connector/consistency details; never credentials
 
 
 def _size(metadata: dict[str, Any]) -> int | None:
@@ -229,6 +230,34 @@ def _size(metadata: dict[str, Any]) -> int | None:
 def _records(metadata: dict[str, Any]) -> int | None:
     rows = metadata.get("rows_total")
     return int(rows) if isinstance(rows, int) and not isinstance(rows, bool) and rows >= 0 else None
+
+
+def _sap_read(metadata: dict[str, Any]) -> dict[str, Any] | None:
+    """Whitelist operator fields from SAP asset metadata; never expose source keys or secrets."""
+    plan = metadata.get("sap_scan_plan")
+    if not isinstance(plan, dict) or not isinstance(plan.get("product"), str):
+        return None
+    result: dict[str, Any] = {key: plan[key] for key in
+                              ("product", "contract_version", "mode", "bounded", "resumable", "resume_key_required",
+                               "resume_strategy",
+                               "consistent_snapshot", "partitioning")
+                              if isinstance(plan.get(key), (str, bool))}
+    result["checkpoint_available"] = any(
+        isinstance(metadata.get(key), str) and bool(metadata[key])
+        for key in ("odata_checkpoint", "sql_checkpoint"))
+    consistency = metadata.get("consistency")
+    if consistency in ("best_effort", "consistent"):
+        result["consistency"] = consistency
+    available = metadata.get("record_identity_available")
+    if isinstance(available, bool):
+        result["record_identity_available"] = available
+    ordered = metadata.get("stable_key_ordering")
+    if isinstance(ordered, bool):
+        result["stable_key_ordering"] = ordered
+    missing = metadata.get("records_without_identity")
+    if isinstance(missing, int) and not isinstance(missing, bool) and missing >= 0:
+        result["records_without_identity"] = missing
+    return result
 
 
 _lock = threading.Lock()
@@ -248,7 +277,7 @@ def _derive_objects(store: Store, source_id: str, source_kind: str) -> list[Obje
                                   [r["coverage"]], [r["read_ms"]] if r["read_ms"] else [],
                                   _size(metadata), _records(metadata), r["run_id"],
                                   {"listed": columns["listed"], "read": columns["read"]}
-                                  if columns else None))
+                                  if columns else None, _sap_read(metadata)))
         return out
     mailboxes: dict[str, ObjectBase] = {}
     for r in rows:
@@ -652,6 +681,7 @@ def system_objects(store: Store, name: str, filters: Filters, group: str | None 
             "size_bytes": base.size_bytes, "records": base.records,  # web W114
             "last_run": base.last_run,  # web W131
             "elements": base.columns,  # web W132: a table's columns listed and read, else None
+            "sap_read": base.sap_read,
             "_standing": held,
         })
 
@@ -742,6 +772,7 @@ def all_objects(store: Store, q: str = "", offset: int = 0, limit: int = 10, *,
                 "coverage": _coverage_view(classes, base.coverage),
                 "newest_ms": max(base.read_ms, default=None), "last_run": base.last_run,  # web W131
                 "messages": len(base.asset_ids) if base.object_type == "mailbox" else None,
+                "sap_read": base.sap_read,
                 "_assets": base.asset_ids,
             })
     statuses = _status_counts(rows)
