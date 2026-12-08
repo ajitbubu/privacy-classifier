@@ -6,6 +6,7 @@ in SAP Gateway's JSON shapes, over invented data. Synthetic data only."""
 import base64
 import json
 import os
+import re
 import secrets
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -770,7 +771,9 @@ def test_a_partial_odata_read_resumes_from_its_sealed_cursor(
         request_start = len(system.requests)
         second = run()
         assert second.status == "completed", second.summary
-        assert second.summary["connector"].get("cursor_expired_restarts", 0) == int(expire_cursor)
+        # sap R9 (the user, 2026-12-07): a cursor kept inside the first $top window either
+        # expired or ends that window, and either way the entity is read again from page one
+        assert second.summary["connector"].get("cursor_expired_restarts", 0) == 1
         resumed = [path for method, path in system.requests[request_start:]
                    if method == "GET" and "A_BusinessPartner" in path]
         assert system.expired_cursor_hits == int(expire_cursor)
@@ -822,6 +825,138 @@ def _partners(store, job):
               if f.asset_id == asset.id and f.entity == "EMAIL"]
     return asset, emails
 
+
+# sap R6 (review B2): a server that pages inside our $top window with links of its own ends
+# the window without a link; when the window was full, the read goes on with $skip, so no row
+# past the first window is missed (it read 3 of 5 rows and ended "partial:odata_no_snapshot").
+@pytest.mark.parametrize("server_page", [None, 1, 2, 3, 4])
+def test_a_full_read_goes_on_past_a_window_the_server_paged(system, tmp_path, monkeypatch,
+                                                            server_page):
+    monkeypatch.setattr(odata, "PAGE", 3)  # our $top window: 3 of the 5 records
+    monkeypatch.setattr(odata, "MAX_CELLS", 21)
+    system.page_size = server_page
+    job, store, run = _resume_env(system, tmp_path, "s4-window")
+    try:
+        assert run().status == "completed"
+        asset, emails = _partners(store, job)
+        assert asset.asset_metadata["rows_read"] == 5 and len(emails) == 5
+    finally:
+        store.close()
+
+
+def _interrupt_after_first_part(monkeypatch):
+    original = odata.ODataParts.__iter__
+    state = {"failed": False}
+
+    def fail_after_first_commit(parts):
+        for index, part in enumerate(original(parts)):
+            yield part
+            if index == 0 and not state["failed"]:
+                state["failed"] = True
+                raise AssetReadError("s4hana_unreachable")
+
+    monkeypatch.setattr(odata.ODataParts, "__iter__", fail_after_first_commit)
+
+
+# sap R9 (review R4-B1; the user, 2026-12-07: "Restart that entity set"): a read resumed from a
+# server cursor whose $top window ends where more rows may follow never takes $skip from a count
+# kept across runs: the entity set is read again from page one, in the same run.
+def test_a_resumed_read_restarts_where_its_window_ends(system, tmp_path, monkeypatch):
+    monkeypatch.setattr(odata, "PAGE", 3)
+    monkeypatch.setattr(odata, "MAX_CELLS", 21)
+    system.page_size = 2
+    job, store, run = _resume_env(system, tmp_path, "s4-window-resume")
+    _interrupt_after_first_part(monkeypatch)
+    try:
+        assert run().status == "partial"
+        start = len(system.requests)
+        second = run()
+        assert second.status == "completed"
+        assert second.summary["connector"].get("cursor_expired_restarts") == 1
+        reads = [p for m, p in system.requests[start:] if "A_BusinessPartner?" in p
+                 and ("$skiptoken" in p or "$top=1&" not in p)]  # the one-record check aside
+        at = next(i for i, p in enumerate(reads) if "$skiptoken=2" in p)  # the kept cursor
+        assert "$skip" not in reads[at + 1]  # then page one, never $skip from a kept count
+        asset, emails = _partners(store, job)
+        assert asset.asset_metadata["rows_read"] == 5
+        assert sum(e.last_seen_run_id == asset.last_scanned_run_id for e in emails) == 5
+    finally:
+        store.close()
+
+
+# sap R9 (review R4-B1): the case the rule is for. A key-stable server cursor, a row before it
+# deleted between runs: every row still there is read, and the deleted row's finding is no
+# longer current. (Taking $skip from the kept count read 4 of the 5 places and never row 3.)
+def test_a_delete_before_a_kept_cursor_misses_no_row(system, tmp_path, monkeypatch):
+    monkeypatch.setattr(odata, "PAGE", 3)
+    monkeypatch.setattr(odata, "MAX_CELLS", 21)
+    system.page_size = 2
+    deleted = {"n": 0}
+    real_send = odata.ODataService._send
+
+    def send(self, url, accept):
+        # the kept cursor (issued before the delete) still points at the same next row, as a
+        # key-based $skiptoken does; links issued after the delete are already right
+        found = re.search(r"\$skiptoken=(\d+)", url)
+        if found and deleted["n"]:
+            url = url.replace(found.group(0), f"$skiptoken={int(found.group(1)) - deleted['n']}")
+            deleted["n"] = 0
+        return real_send(self, url, accept)
+
+    monkeypatch.setattr(odata.ODataService, "_send", send)
+    job, store, run = _resume_env(system, tmp_path, "s4-r9-delete")
+    _interrupt_after_first_part(monkeypatch)
+    try:
+        assert run().status == "partial"
+        first, emails = _partners(store, job)
+        first_ids = {e.id for e in emails if e.last_seen_run_id == first.last_scanned_run_id}
+        assert len(first_ids) == 2
+        del system.sets["A_BusinessPartner"][0]  # a row before the cursor
+        deleted["n"] = 1
+        assert run().status == "completed"
+        asset, emails = _partners(store, job)
+        current = {e.id for e in emails if e.last_seen_run_id == asset.last_scanned_run_id}
+        assert asset.asset_metadata["rows_read"] == 4 and len(current) == 4
+        assert len(first_ids & current) == 1  # the deleted row's finding is not current
+    finally:
+        store.close()
+
+
+# sap R9 (review R5-m2): a cursor kept in the entity's last $top window, with rows its window may
+# still give, finishes the read from that cursor: no restart, no $skip, every row read.
+def test_a_resume_in_the_last_window_finishes_from_its_cursor(system, tmp_path, monkeypatch):
+    monkeypatch.setattr(odata, "PAGE", 4)
+    monkeypatch.setattr(odata, "MAX_CELLS", 28)
+    system.sets["A_BusinessPartner"] = [_partner(i) for i in range(7)]
+    system.page_size = 2
+    job, store, run = _resume_env(system, tmp_path, "s4-r9-last-window")
+    original = odata.ODataParts.__iter__
+    interrupted = False
+
+    def fail_after_third_part(parts):
+        nonlocal interrupted
+        for index, part in enumerate(original(parts)):
+            yield part
+            if index == 2 and not interrupted:
+                interrupted = True
+                raise AssetReadError("s4hana_unreachable")
+
+    monkeypatch.setattr(odata.ODataParts, "__iter__", fail_after_third_part)
+    try:
+        assert run().status == "partial"
+        start = len(system.requests)
+        second = run()
+        assert second.status == "completed", second.summary
+        assert second.summary["connector"].get("cursor_expired_restarts", 0) == 0
+        reads = [path for _, path in system.requests[start:]
+                 if "A_BusinessPartner?" in path and "$top=1&" not in path]
+        assert reads and "$skiptoken" in reads[0]
+        assert not any("$skip=" in path for path in reads)
+        asset, emails = _partners(store, job)
+        current = [e for e in emails if e.last_seen_run_id == asset.last_scanned_run_id]
+        assert asset.asset_metadata["rows_read"] == 7 and len(current) == 7
+    finally:
+        store.close()
 
 # sap R9: a $skip offset is never kept as a cursor. A row deleted before the offset would make
 # a resumed read land one row late and never read the row it skipped, while the deleted row's
@@ -988,5 +1123,123 @@ def test_a_moved_source_never_resumes_the_old_root_cursor(system, tmp_path, monk
         assert outcome.status == "completed", outcome.summary
         assert starts[1] == (False, 0)
         assert _bp(store, job).coverage == "partial:odata_no_snapshot"
+    finally:
+        store.close()
+
+
+# sap R9 (review N1): a resumed read whose first request is throttled (429/503, or a budget
+# wait the HTTP client turns into 429) keeps its cursor: throttling is the provider's state, not
+# the cursor's, and the next run resumes where the read stopped instead of starting over.
+def test_a_throttled_resume_keeps_its_cursor(system, tmp_path, monkeypatch):
+    monkeypatch.setattr(odata, "PAGE", 3)
+    monkeypatch.setattr(odata, "MAX_CELLS", 21)
+    system.page_size = 2
+    job, store, run = _resume_env(system, tmp_path, "s4-throttled")
+    starts = []
+    _interrupt_once(monkeypatch, starts)
+    real_send = odata.ODataService._send
+    throttle = {"on": False}
+
+    def send(self, url, accept):
+        if throttle["on"] and "$skiptoken" in url:
+            throttle["on"] = False
+            raise HttpStatus(429)
+        return real_send(self, url, accept)
+
+    monkeypatch.setattr(odata.ODataService, "_send", send)
+    try:
+        assert run().status == "partial"
+        throttle["on"] = True
+        run()
+        asset = _bp(store, job)
+        assert asset.coverage == "failed:throttled"
+        assert "odata_checkpoint" in asset.asset_metadata
+        assert asset.asset_metadata["read_in_parts"] == 1
+        assert run().status == "completed"
+        assert starts[1] == (True, 1) and starts[2] == (True, 1)  # resumed both times
+    finally:
+        store.close()
+
+
+# sap R9 (review N2): the S/4 asset digest covers the SAP client, so a source moved to another
+# client never resumes the old client's cursor; it reads from page one with the new client.
+def test_another_sap_client_never_resumes_the_old_clients_cursor(system, tmp_path, monkeypatch):
+    monkeypatch.setattr(odata, "PAGE", 3)
+    monkeypatch.setattr(odata, "MAX_CELLS", 21)
+    system.page_size = 2
+    job, store, run = _resume_env(system, tmp_path, "s4-client")
+    job = Job.model_validate({"version": 1, "name": job.name, "source": {
+        **job.source.model_dump(), "sap_client": "100"}})
+    settings = Settings(provider="none", ocr=False, ledger_key_file=str(tmp_path / "ledger.key"))
+    keyring = load_keyring(str(tmp_path / "ring.json"))
+    starts = []
+    _interrupt_once(monkeypatch, starts)
+    try:
+        first = run_job(job, store=store, pipeline=Pipeline(), keyring=keyring,
+                        settings=settings, config=RunnerConfig(60, 120, 300))
+        assert first.status == "partial"
+        assert "odata_checkpoint" in _bp(store, job).asset_metadata
+        assert _bp(store, job).asset_digest.endswith(":client=100")
+        moved = Job.model_validate({"version": 1, "name": job.name, "source": {
+            **job.source.model_dump(), "sap_client": "200"}})
+        before = len(system.requests)
+        outcome = run_job(moved, store=store, pipeline=Pipeline(), keyring=keyring,
+                          settings=settings, config=RunnerConfig(60, 120, 300))
+        assert outcome.status == "completed", outcome.summary
+        assert starts[1] == (False, 0)
+        reads = [p for m, p in system.requests[before:] if m == "GET" and BP + "/" in p]
+        assert reads and not any("sap-client=100" in p for p in reads)
+    finally:
+        store.close()
+
+
+# sap R9 (review N2): the cursor's sealing context names the tenant, S/4's client or
+# SuccessFactors' company, so a cursor sealed for one never unseals for another.
+def test_the_cursor_context_names_the_tenant():
+    from types import SimpleNamespace
+
+    from pii_app.jobs.jobs import odata_checkpoint_context
+
+    def context(**fields):
+        return odata_checkpoint_context("base", "product", SimpleNamespace(**fields))
+
+    s4 = {"base_url": "https://s4.example.com"}
+    assert context(**s4, sap_client="100") != context(**s4, sap_client="200")
+    assert context(**s4, sap_client="100") != context(**s4, sap_client=None)
+    sf = {"api_url": "https://api4.successfactors.com"}
+    assert context(**sf, company_id="ACME") != context(**sf, company_id="OTHERCO")
+
+
+# sap R14 (review N3): a gateway that stops serving $metadata leaves the columns unread, not
+# dropped: the previous read's columns stay, no schema drift is reported for the object, and
+# the coverage says partial:metadata_unavailable.
+def test_metadata_unavailable_keeps_the_columns_and_reports_no_drift(system, tmp_path):
+    job, store, run = _resume_env(system, tmp_path, "s4-meta-gone")
+    meta_job = Job.model_validate({"version": 1, "name": job.name, "source": {
+        **job.source.model_dump(), "mode": "metadata_only"}})
+    settings = Settings(provider="none", ocr=False)
+    keyring = load_keyring(str(tmp_path / "ring.json"))
+    events = []
+    store_enqueue = store.enqueue_event
+
+    def enqueue(lease, kind, payload, *args, **kwargs):
+        events.append(kind)
+        return store_enqueue(lease, kind, payload, *args, **kwargs)
+
+    store.enqueue_event = enqueue
+    meta = lambda: run_job(meta_job, store=store, pipeline=Pipeline(), keyring=keyring,  # noqa: E731
+                           settings=settings, config=RunnerConfig(60, 120, 300))
+    try:
+        assert meta().status == "completed"
+        before = _bp(store, job).asset_metadata
+        assert before["column_names"]
+        system.status_for = {BP + "/$metadata": 404}
+        second = meta()
+        asset = _bp(store, job)
+        assert asset.coverage == "partial:metadata_unavailable"
+        assert asset.asset_metadata["column_names"] == before["column_names"]
+        assert asset.asset_metadata["columns"] == before["columns"]
+        assert not second.summary.get("schema_drift")
+        assert "schema_drift" not in events
     finally:
         store.close()

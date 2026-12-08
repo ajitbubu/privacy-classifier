@@ -694,8 +694,9 @@ def create_folder_source(body: FolderSourceBody, request: Request,
         return up.store.add_folder_source(body.name, root, body.interval_minutes, actor,
                                           body.scan_now)
     except StoreError as exc:
-        if exc.code == "source_name_taken":
-            raise HTTPException(409, exc.code) from None
+        # sap R18: as /v1/saved-sources (a revoked name is 410, never an unhandled 500)
+        if exc.code in _NAME_REFUSALS:
+            raise _source_error(exc.code) from None
         raise
 
 
@@ -720,8 +721,9 @@ def scan_folder_source(name: str, actor: str = Depends(authenticate),
 @app.delete("/v1/folder-sources/{name}", status_code=204, response_model=None)
 def delete_folder_source(name: str, actor: str = Depends(authenticate),
                          up: Uploads = Depends(uploads)) -> Response:
+    # sap R18 (user decision 2026-12-07): a delete leaves no tombstone; only revoke does
     saved = up.store.saved_source(name)
-    if saved is None or saved["kind"] != "fs" or not up.store.revoke_source(name, actor):
+    if saved is None or saved["kind"] != "fs" or not up.store.delete_folder_source(name, actor):
         raise HTTPException(404, "folder_source_not_found")
     return Response(status_code=204)
 
@@ -834,7 +836,11 @@ class SavedSourceTest(BaseModel):
 _SOURCE_STATUS = {"source_name_taken": 409, "saved_source_not_found": 404,
                   "source_key_not_configured": 503,
                   "source_revoked": 410,
+                  # sap R18 (user decision 2026-12-07): a deleted source's history keeps its name
+                  "source_name_has_history": 409,
                   "source_not_found": 404, "scheduler_not_running": 409}  # web W23
+# Why a new source's name is refused (sap R18).
+_NAME_REFUSALS = {"source_name_taken", "source_revoked", "source_name_has_history"}
 
 
 def _source_error(code: str) -> HTTPException:
@@ -1035,7 +1041,7 @@ def create_saved_source(body: SavedSourceBody, request: Request,
     except saved_sources.SavedSourceError as exc:
         raise _source_error(exc.code) from None
     except StoreError as exc:
-        if exc.code in {"source_name_taken", "source_revoked"}:
+        if exc.code in _NAME_REFUSALS:
             raise _source_error(exc.code) from None
         raise
     return _saved_view({**row, "credentials_set": blob is not None})
@@ -1246,7 +1252,7 @@ def scan_job_source(name: str, actor: str = Depends(authenticate),
 @app.delete("/v1/saved-sources/{name}", status_code=204, response_model=None)
 def delete_saved_source(name: str, actor: str = Depends(authenticate),
                         up: Uploads = Depends(uploads)) -> Response:
-    if up.store.saved_source(name) is None or not up.store.revoke_source(name, actor):
+    if not up.store.delete_folder_source(name, actor):  # sap R18: no tombstone
         raise _source_error("saved_source_not_found")
     return Response(status_code=204)
 
@@ -1254,11 +1260,14 @@ def delete_saved_source(name: str, actor: str = Depends(authenticate),
 @app.post("/v1/sources/{name}/revoke", response_model=None)
 def revoke_source(name: str, actor: str = Depends(authenticate),
                   up: Uploads = Depends(uploads)) -> dict[str, Any]:
-    """Fence a source and hide its prior results. Physical retention purge is a separate policy job."""
+    """Fence a source for good and hide its prior results. sap R18 (user decision 2026-12-07):
+    nothing is purged; the response says so."""
     if not up.store.revoke_source(name, actor):
         raise _source_error("saved_source_not_found")
     return {"source": name, "status": "revoked", "results_hidden": True,
-            "purge": "pending_retention_policy"}
+            "purge": "not_performed",
+            "note": ("Its runs and findings are hidden, not erased: they stay in storage until "
+                     "retention or a manual purge removes them.")}
 
 
 @app.get("/v1/saved-sources/{name}/events", dependencies=[Depends(authenticate)],

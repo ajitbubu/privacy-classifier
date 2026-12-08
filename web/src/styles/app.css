@@ -487,8 +487,14 @@ button.dl:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .cov-zero { color: var(--muted-foreground); }
 .cov-label { font-size: 12px; font-weight: 600; padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px; }
 
-/* Buttons rendered as links keep button styling on hover. */
-a.dsg-btn:hover { text-decoration: none; }
+/* Buttons rendered as links keep button styling on hover; a link-variant one keeps the kit's
+   underline, its only hover cue. */
+a.dsg-btn:not(.dsg-btn--link):hover { text-decoration: none; }
+/* The kit names a button's size class after its size, so a link with the default size also
+   carries .dsg-btn--default, the filled variant, whose hover filled it blue under blue text.
+   A link keeps no fill on hover (the kit's link hover is the underline). Two classes, so it
+   outranks the kit's .dsg-btn--default:hover, which is injected after this file. */
+.dsg-btn.dsg-btn--link:hover { background: transparent; color: var(--primary); }
 
 /* Count Tile, row form (handoff spec; Overview.dc.html "Count Tile Row"). */
 .ctile { display: grid; grid-template-columns: 130px minmax(0, 1fr) 210px; align-items: center;

@@ -233,6 +233,22 @@ describe("Running Scans", () => {
       )).toBeTruthy();
     });
 
+    // sap R18 (app check): a run stopped because its source was deleted says so, in the style a
+    // failed run's reason uses; a run a person stopped has no reason to show
+    it("says why a run was stopped when it has a reason", async () => {
+      mockFetch(routes({ "GET /v1/source-runs": { runs: [
+        run("gone", "stopped", { finished_ms: now - 1000, error_code: "source_deleted" }),
+        run("asked", "stopped", { finished_ms: now - 2000, control: "stop", control_by: "Priya Menon" }),
+      ], truncated: false } }));
+      renderPage();
+      await userEvent.setup().click(await screen.findByRole("tab", { name: /Stopped/ }));
+      const table = await screen.findByRole("table", { name: "Stopped scans" });
+      const note = within(table).getByText("The scan stopped because its source was deleted.");
+      expect(note.className).toBe("sc-problem");
+      expect(within(table).queryByText("source_deleted")).toBeNull();
+      expect(table.querySelectorAll(".sc-problem")).toHaveLength(1);
+    });
+
     it("has no number tiles and no scheduled list: the list is the page", async () => {
       mockFetch(routes());
       renderPage();

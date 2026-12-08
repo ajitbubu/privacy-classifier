@@ -618,6 +618,9 @@ def _ledger_start(store: Any, job: Any) -> Any:
 def _print_outcome(job: Any, outcome: Any) -> None:
     if outcome is None:
         print(json.dumps({"job": job.name, "status": "crashed"}), flush=True)
+    elif not outcome.run_id:  # sap R18 (review N4): skipped, no run (source_revoked)
+        print(json.dumps({"job": job.name, "status": outcome.status,
+                          "code": outcome.summary.get("code")}), flush=True)
     else:
         print(json.dumps({"job": job.name, "run_id": outcome.run_id, "status": outcome.status,
                           "summary": outcome.summary}), flush=True)

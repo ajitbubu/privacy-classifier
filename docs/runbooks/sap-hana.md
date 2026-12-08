@@ -100,8 +100,10 @@ convention); a name created in quotes with mixed case, or with characters like `
   never stored in findings.
 - **metadata_only:** column names only, no values read.
 - When `requests_per_minute` is configured, HANA SQL statements use a shared host-level request
-  budget across jobs, including catalog reads. This limits request rate; it does not impose a
-  guarantee of source-side workload capacity.
+  budget across jobs, including catalog reads (the host and port the connector connects to;
+  the job's URL secret is not read to choose it). The strictest limit any job on the host sets
+  applies to all of them (sap R8). `SET TRANSACTION READ ONLY` is not counted. This limits
+  request rate; it does not impose a guarantee of source-side workload capacity.
 - `max_concurrent_requests` is an optional cross-worker ceiling for checked-out HANA connections
   across jobs on the same host. Workers renew short-lived permits while a connection is open;
   permits expire after worker loss. When all permits stay occupied for five seconds, the scan is

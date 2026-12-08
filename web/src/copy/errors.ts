@@ -187,6 +187,14 @@ const TABLE: Record<string, ErrorCopy> = {
   source_secret_ref_missing: { title: "The named secret isn't on the server.",
                                fix: "Check the variable or file name with your server admin; it must exist and not be empty." },
   saved_source_not_found: { title: "That source was removed.", fix: "Reload the page." },
+  // sap R18: a revoked name stays blocked; a delete only stops the run that was going
+  source_revoked: { title: "A source with this name was revoked, so the name can't be used again.",
+                    fix: "Choose another name. Its earlier results stay hidden." },
+  source_deleted: { title: "The scan stopped because its source was deleted.",
+                    fix: "What it read before it stopped stays in the results." },
+  // sap R18 (user decision 2026-12-07): a deleted source that ran keeps its history and name
+  source_name_has_history: { title: "A deleted source with this name has scan history, so the name stays taken.",
+                             fix: "Choose another name. Its earlier results stay under the old one." },
   sftp_host_key_unconfirmed: { title: "Confirm the server's host key first.", fix: "Test the connection, then trust the key shown." },
   sftp_host_key_mismatch: { title: "The server's host key isn't the one you trusted.",
                             fix: "Ask the server's owner whether its key changed before you trust the new one." },

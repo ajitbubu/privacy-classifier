@@ -62,25 +62,19 @@ def test_sap_sources_share_rate_limit_scope_by_system_and_tenant():
     assert source_budget(sf_a, object()).scope != source_budget(sf_b, object()).scope
 
 
-def test_hana_sql_jobs_share_the_database_host_budget_without_exposing_credentials(tmp_path):
-    first_url = tmp_path / "first.url"
-    second_url = tmp_path / "second.url"
-    other_url = tmp_path / "other.url"
-    first_url.write_text("hana://scanner:first-secret@hana.internal:30015")
-    second_url.write_text("hana://different:second-secret@hana.internal:30015")
-    other_url.write_text("hana://scanner:first-secret@hana-2.internal:30015")
-
-    def hana_job(name, secret):
+# sap R8: HANA jobs on one database host share its budget, keyed by the host the connector
+# connected to; the job's URL secret is never read to choose it (it may not even be readable).
+def test_hana_sql_jobs_share_the_database_host_budget_without_reading_the_secret(tmp_path):
+    def hana_job(name):
         return Job.model_validate({"version": 1, "name": name, "requests_per_minute": 30,
-                                   "source": {"kind": "sql", "url_secret": str(secret),
+                                   "source": {"kind": "sql",
+                                              "url_secret": str(tmp_path / "missing.url"),
                                               "mode": "full", "max_concurrent_requests": 2}})
 
-    first = source_budget(hana_job("first", first_url), object())
-    second = source_budget(hana_job("second", second_url), object())
-    other = source_budget(hana_job("other", other_url), object())
-    assert first.scope == second.scope and first.scope != other.scope
-    assert "first-secret" not in first.scope and "second-secret" not in second.scope
-    assert first.max_concurrent == 2
+    first, second = source_budget(hana_job("first"), object()), source_budget(hana_job("second"), object())
+    assert first._key("hana.internal:30015") == second._key("hana.internal:30015")
+    assert first._key("hana.internal:30015") != first._key("hana-2.internal:30015")
+    assert first.max_concurrent == 2 and first.per_minute == 30
 
 
 def test_provider_connection_slots_are_shared_renewable_and_expire(store, tmp_path):
@@ -350,3 +344,24 @@ def test_the_last_throttled_answer_is_kept_for_every_worker(store, server):
     with budget.using(Budget(store, "source:crm")):
         assert get(worker(store, slept_b), url) == b"ok"
     assert slept_b == [5.0]
+
+
+# sap R8: jobs sharing a provider scope (one SAP system) combine their per-minute limits by the
+# strictest: a looser job, or one with no limit, cannot raise a stricter job's limit. A limit
+# holds while its job keeps asking; once it stops for SHARED_LIMIT_TTL_MS, the others' apply.
+def test_jobs_sharing_a_scope_are_held_to_the_strictest_limit(store):
+    store.clock.now = 1_699_999_980_000  # the start of a minute
+    strict = Budget(store, "sap:s4hana:https://s4.example.com", per_minute=1)
+    loose = Budget(store, "sap:s4hana:https://s4.example.com", per_minute=5)
+    unlimited = Budget(store, "sap:s4hana:https://s4.example.com")
+    other = Budget(store, "sap:s4hana:https://other.example.com", per_minute=5)
+    host = "s4.example.com"
+    assert strict.wait_before(host) == 0  # the minute's one request
+    assert loose.wait_before(host) == 60.0  # held to 1, not its own 5
+    assert unlimited.wait_before(host) == 60.0  # counted against it too
+    assert other.wait_before(host) == 0  # another system keeps its own
+    store.clock.now += 60_000
+    assert loose.wait_before(host) == 0  # a new minute: still 1, the strict job is live
+    assert strict.wait_before(host) == 60.0
+    store.clock.now += budget.SHARED_LIMIT_TTL_MS + 60_000  # the strict job stopped asking
+    assert [loose.wait_before(host) for _ in range(6)] == [0] * 5 + [60.0]

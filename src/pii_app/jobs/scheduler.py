@@ -56,6 +56,13 @@ NEVER_MS = 2**62  # gap T112: an archive job is never due on its own
 WATCH_WAIT_SECONDS = 1.0  # how often pending changes are looked at
 
 
+def revoked_outcome() -> RunOutcome:
+    """sap R18 (review N4): what on_outcome gets for a job skipped because its source was
+    revoked: no run, status skipped, the code; never a crash."""
+    return RunOutcome(run_id="", status="skipped", summary={"code": "source_revoked"},
+                      exit_code=0)
+
+
 def check_jobs(jobs: list[Job]) -> None:
     names = [job.name for job in jobs]
     if len(set(names)) != len(names):
@@ -72,7 +79,7 @@ class Scheduler:
                  run_changes: Callable[[Job, set[str]], RunOutcome] | None = None,
                  run_delta: Callable[[Job], RunOutcome] | None = None,
                  stale_after_ms: int = 120_000):
-        """watchers: job name -> an object with take() and discard() (watch.ChangeWatcher).
+        """watchers: job name -> an object with take(), discard() and stop() (watch.ChangeWatcher).
         run_delta: a changes run from a job's change feed (gap T117 S9c). stale_after_ms: how
         long a run's lease holds the source without a beat (changes runs wait meanwhile)."""
         check_jobs(jobs)
@@ -135,10 +142,13 @@ class Scheduler:
 
     def _revoked(self, job: Job) -> None:
         """sap R18: a revoked source's job is fenced, never run again by this process; the
-        others keep their schedule."""
+        others keep their schedule. Review N4: its file watch is stopped and let go."""
         log.warning("job skipped", extra={"job": job.name, "code": "source_revoked"})
         self.jobs = [kept for kept in self.jobs if kept.name != job.name]
         self.source_ids.pop(job.name, None)
+        watcher = self.watchers.pop(job.name, None)
+        if watcher is not None:
+            watcher.stop()
 
     def _guarded(self, job: Job, run: Callable[[], RunOutcome]) -> RunOutcome | None:
         try:
@@ -147,7 +157,7 @@ class Scheduler:
             if exc.code != "source_revoked":
                 raise
             self._revoked(job)  # revoked while this process ran (sap R18)
-            return None
+            return revoked_outcome()
         except Exception as exc:  # keep other jobs running; never log the message
             log.error("scheduled run crashed",
                       extra={"job": job.name, "error_type": type(exc).__name__})

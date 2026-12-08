@@ -278,7 +278,9 @@ export function RunningScans() {
         source: run.kind, state,
         note: run.stale ? "The worker is not running this scan; Stop ends it"  // web W92
           : run.reason === "uploads_first" && run.status === "paused" ? "Gave way to an upload; goes on after it"
-          : under === "failed" && run.error_code ? errorCopy(run.error_code).title : null,
+          // sap R18: a run stopped for a reason (its source deleted or revoked) says why, as a
+          // failed run does; one a person stopped has no code
+          : (under === "failed" || under === "stopped") && run.error_code ? errorCopy(run.error_code).title : null,
         pct: total ? Math.round(((run.assets_done ?? 0) / total) * 100) : 0,
         findings: run.findings_found,
         timeMain: run.stale ? "Not running" : run.status === "running" ? runTimeLeft(run, now)

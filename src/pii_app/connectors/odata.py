@@ -235,15 +235,25 @@ class ODataService:
 
     def page_stream(self, name: str, want: int | None = None, width: int = 0,
                     page_size: int | None = None, start_url: str | None = None,
-                    order_by: list[str] | None = None
+                    order_by: list[str] | None = None, window_left: int | None = None,
+                    position: dict[str, int | None] | None = None
                     ) -> Iterator[tuple[list[dict[str, Any]], str | None]]:
         """Yield each bounded page with the URL for the next page, if any.
 
         The continuation is sensitive provider state. Callers must seal it before persisting.
+        position, when given, is set before each yield to "left": the rows our $top window may
+        still give after this page (None when unknown). window_left resumes a server cursor
+        with it. A resumed read never counts rows: where its window ends and more rows may
+        follow, it raises WindowEndedOnResume (sap R9, the user 2026-12-07: "Restart that
+        entity set").
         """
         page_size = page_size or PAGE
         read = 0
         asked = _size(want, 0, page_size)
+        # sap R6 (review B2): a server may page inside our $top window with links of its own;
+        # the rows that window may still give, so a full window that ends without a link goes
+        # on with $skip instead of ending the read short
+        left: int | None = asked
         order = ",".join(order_by or ())
         url: str | None = start_url or self._page_url(name, 0, asked, order)
         if start_url is not None and not self._inside(start_url):
@@ -262,18 +272,36 @@ class ODataService:
             # nextLink), so the read stays on server paging: a full last page with no link ends
             # it, never a $skip from 0 that would read earlier pages again.
             server_paging = "$skip" not in query
+            if server_paging:  # sap R6 (review B2): what the cursor's window may still give
+                left = window_left
+            else:
+                try:
+                    left = int(query.get("$top", asked))
+                except ValueError:
+                    raise AssetReadError("odata_checkpoint_unreadable") from None
         last_page: str | None = None
+        window_first: str | None = None  # the first page of the last window we asked for
+        ours = start_url is None or not server_paging  # this URL is one we built ($skip/$top)
+        resumed = start_url is not None and server_paging  # from a kept server cursor
         while url is not None:
             page, following = self._page(url)
             if width and len(page) * width > MAX_CELLS:
                 raise ScanError("sql_table_too_large")
-            if not following and not server_paging and page:
+            if page and ((not following and not server_paging) or ours):
                 fingerprint = hashlib.sha256(json.dumps(
                     page, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
                     default=str).encode()).hexdigest()
-                if fingerprint == last_page:
-                    raise AssetReadError("odata_page_repeated")
-                last_page = fingerprint
+                if not following and not server_paging:
+                    if fingerprint == last_page:
+                        raise AssetReadError("odata_page_repeated")
+                    last_page = fingerprint
+                if ours:  # a server that ignores $skip answers every window with its first page
+                    if fingerprint == window_first:
+                        raise AssetReadError("odata_page_repeated")
+                    window_first = fingerprint
+            ours = False
+            if left is not None:
+                left -= len(page)
             if following is not None:
                 server_paging = True
                 link = self._next(following, url)
@@ -286,14 +314,31 @@ class ODataService:
                     if query.get("$orderby", "").replace(" ", "") != order.replace(" ", ""):
                         raise AssetReadError("odata_ordering_not_preserved")
                 next_url: str | None = link
-            elif not server_paging and page and len(page) >= asked:
-                asked = _size(want, read, page_size)
+            elif resumed and page and (left is None or left == 0):
+                # sap R9 (review R4-B1; the user, 2026-12-07: "Restart that entity set"): a
+                # resumed read's window ended where more rows may follow (or where it is not
+                # known whether they do). Going on would take $skip from a count kept across
+                # runs, which lands late after a delete; a $skip offset is never kept, so the
+                # entity set is read again from page one.
+                raise WindowEndedOnResume
+            elif page and ((not server_paging and len(page) >= asked)
+                           or (server_paging and left == 0)):
+                # sap R6: the next $top counts this page too, so a sample asks for no more
+                # records than it still needs. Review B2: a window the server paged and filled
+                # exactly ends without a link; more rows may follow it, so $skip goes on from
+                # here, within this one read only. A server that gave more than our $top
+                # ignores it: its links were the whole read.
+                server_paging = False
+                asked = left = _size(want, read + len(page), page_size)
                 next_url = self._page_url(name, read + len(page), asked, order)
+                ours = True
             else:
                 next_url = None
             if want is not None and read + len(page) >= want:
                 next_url = None
                 page = page[:max(0, want - read)]
+            if position is not None:
+                position.update(left=left)
             if page:
                 yield page, next_url
             read += len(page)
@@ -347,6 +392,28 @@ class ODataService:
         if not missing:
             return absolute
         return absolute + ("&" if query else "?") + urllib.parse.urlencode(missing, safe="$")
+
+
+class WindowEndedOnResume(Exception):
+    """sap R9: a resumed read reached its $top window's end where more rows may follow;
+    ODataParts reads the entity set again from page one."""
+
+
+def _resume_state(cursor: str | None) -> tuple[str | None, int | None]:
+    """A sealed cursor's (URL, rows its $top window may still give; None when unknown).
+    Review B2, R4-B1: the window is kept so a resumed read can tell its entity's end from a
+    filled window; never a row count (sap R9). One kept before that is its URL alone."""
+    if cursor is None or not cursor.startswith("{"):
+        return cursor, None
+    try:
+        state = json.loads(cursor)
+    except ValueError:
+        raise AssetReadError("odata_checkpoint_unreadable") from None
+    url, left = (state.get("url"), state.get("left")) if isinstance(state, dict) else (None, None)
+    if not isinstance(url, str) or not (left is None or (isinstance(left, int)
+                                                         and not isinstance(left, bool))):
+        raise AssetReadError("odata_checkpoint_unreadable")
+    return url, left
 
 
 def offset_cursor(url: str) -> bool:
@@ -566,15 +633,21 @@ class ODataParts(Parts):
     def _page_parts(self, cursor: str | None, start_part: int) -> Iterator[Part]:
         from ..jobs.tasks import seal_checkpoint
 
-        pages = self.service.page_stream(self.name, None, len(self.columns), page_size=self.size,
-                                         start_url=cursor, order_by=self.key_columns or None)
+        url, window_left = _resume_state(cursor)
+        position: dict[str, int | None] = {}
+        stream = self.service.page_stream(self.name, None, len(self.columns), page_size=self.size,
+                                          start_url=url, order_by=self.key_columns or None,
+                                          window_left=window_left, position=position)
+        # each page with what its window may still give (review B2), taken as the page arrives
+        pages = ((records, following, position.get("left")) for records, following in stream)
         number = start_part
         # sap R14: an entity with no $count may have no record at all; one empty last part ends
         # its read (the runner needs a part to record the object), never zero parts
-        pending: tuple[list[dict[str, Any]], str | None] | None = next(pages, None) or ([], None)
+        pending: tuple[list[dict[str, Any]], str | None, int | None] | None = \
+            next(pages, None) or ([], None, None)
         self.cursor_answered = True  # sap R9: the saved cursor itself was accepted
         while pending is not None:
-            records, following = pending
+            records, following, left = pending
             next_page = next(pages, None) if following is not None else None
             last = following is None or next_page is None
             if next_page is not None:
@@ -600,26 +673,42 @@ class ODataParts(Parts):
             # $skip pages restarts from page one, as RFC ROWSKIPS reads do.
             if not last and following is not None and not offset_cursor(following) \
                     and self.checkpoint_key is not None and self.checkpoint_context is not None:
+                # review B2, R4-B1: with what the cursor's window may still give, so a resumed
+                # read tells its entity's end from a filled window; never a row count
                 extra["odata_checkpoint"] = seal_checkpoint(
-                    self.checkpoint_key, self.checkpoint_context, following)
+                    self.checkpoint_key, self.checkpoint_context,
+                    json.dumps({"url": following, "left": left}))
             yield Part(number, documents, extra, last)
+
+    def _restart(self) -> None:
+        """Read the entity from page one in this run (an expired cursor, or a resumed window
+        that ended where $skip would be needed): counted as a cursor restart."""
+        self.start_part = 0
+        self.appended = False
+        self.restarted = True
+        if self.stats is not None:
+            self.stats["cursor_expired_restarts"] = (
+                self.stats.get("cursor_expired_restarts", 0) + 1)
 
     def __iter__(self) -> Iterator[Part]:
         resumed = self.checkpoint is not None
         try:
             yield from self._page_parts(self.checkpoint, self.start_part)
+        except WindowEndedOnResume:
+            # sap R9 (the user, 2026-12-07: "Restart that entity set"): as an expired cursor,
+            # the entity is read again from page one; part 1 retires what the resumed parts held
+            self._restart()
+            try:
+                yield from self._page_parts(None, 0)
+            except HttpStatus as retry_exc:
+                raise read_error(self.read_prefix, retry_exc) from None
         except HttpStatus as exc:
             if resumed and not self.cursor_answered and exc.status in (400, 404, 410):
                 # Provider cursors expire. Rebuild the entity from page one; part 1 causes the
                 # shared store to invalidate the prior partial generation before replay.
                 # sap R9: only when the saved cursor's own request is refused; a later page's
                 # 400/404/410 is that read's failure, never a silent restart.
-                self.start_part = 0
-                self.appended = False
-                self.restarted = True
-                if self.stats is not None:
-                    self.stats["cursor_expired_restarts"] = (
-                        self.stats.get("cursor_expired_restarts", 0) + 1)
+                self._restart()
                 try:
                     yield from self._page_parts(None, 0)
                 except HttpStatus as retry_exc:

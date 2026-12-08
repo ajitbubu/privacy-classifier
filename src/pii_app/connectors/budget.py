@@ -10,7 +10,9 @@ infra T6, R12).
   records it throttled (earlier findings stay unverified) and reads it next run. Later requests to
   that scope fail the same way at once, without a request.
 - A source may set requests_per_minute, a per-minute allowance shared by every worker through the
-  store; none by default (the user's choice: no built-in limits).
+  store; none by default (the user's choice: no built-in limits). sap R8: when several jobs share a
+  provider scope (an SAP system, a Graph tenant and app), the strictest limit any of them declares
+  applies to all their requests there, a job without one included, so no job raises another's.
 
 The budget of a run is set for its duration (using()) and found by the HTTPS clients (current()),
 so no connector is built with it. Scopes are kept in the store as digests only.
@@ -34,6 +36,8 @@ MAX_TURN_WAITS = 10  # waits for a request's turn before it is deferred (gap T11
 MAX_SLOT_WAIT_SECONDS = 5  # do not hold a worker indefinitely behind a busy source
 SLOT_POLL_SECONDS = 0.25
 SLOT_LEASE_MS = 120_000
+SHARED_LIMIT_TTL_MS = 120_000  # a declared limit holds while its job keeps asking (sap R8)
+SHARED_LIMIT_RECHECK_MS = 60_000  # how often a job without a limit looks for one
 
 _active: contextvars.ContextVar["Budget | None"] = contextvars.ContextVar("budget", default=None)
 
@@ -79,9 +83,21 @@ class Budget:
         self.store, self.scope, self.per_minute = store, scope, per_minute  # time: store.clock()
         self.max_concurrent = max_concurrent
         self.deferred_until: int | None = None  # the last Deferred raised, for the run
+        self._no_limit_until: dict[str, int] = {}  # host -> until when none was declared
 
     def _key(self, host: str) -> str:
         return hashlib.sha256(f"{self.scope}|{host}".encode()).hexdigest()
+
+    def _limit(self, host: str, now_ms: int) -> int | None:
+        """sap R8: the per-minute limit for a request to host: the strictest one declared by any
+        job sharing the scope. A job without its own looks again at most once a minute."""
+        if self.per_minute is None and self._no_limit_until.get(host, 0) > now_ms:
+            return None
+        key = hashlib.sha256(f"limit|{self.scope}|{host}".encode()).hexdigest()
+        limit: int | None = self.store.shared_limit(key, self.per_minute, SHARED_LIMIT_TTL_MS)
+        if limit is None:
+            self._no_limit_until[host] = now_ms + SHARED_LIMIT_RECHECK_MS
+        return limit
 
     def wait_before(self, host: str, waited_until: int = 0) -> float:
         """Seconds to wait before a request to host; Deferred if past MAX_SLEEP_SECONDS. A block
@@ -91,8 +107,9 @@ class Budget:
         until = self.store.scope_blocked_until(key)
         if until > now_ms and until > waited_until:
             return self._wait(until, now_ms)
-        if self.per_minute is not None:
-            return int(self.store.take_request(key, self.per_minute)) / 1000
+        limit = self._limit(host, now_ms)
+        if limit is not None:
+            return int(self.store.take_request(key, limit)) / 1000
         return 0.0
 
     def told(self, host: str, seconds: float) -> float:

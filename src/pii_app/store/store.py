@@ -2374,6 +2374,29 @@ class Store:
                 return 0
         return window + 60_000 - now
 
+    def shared_limit(self, scope: str, per_minute: int | None, ttl_ms: int) -> int | None:
+        """sap R8: the strictest per-minute limit a job declared for a provider scope shared by
+        several jobs, live while its job keeps asking (within ttl_ms); None when none is.
+        per_minute: this job's own, declared here; it replaces the kept one when that one has
+        lapsed or is no stricter, so a looser job never raises it and a job that loosens its own
+        stops holding the others once ttl_ms passes. The limit's row is its own provider_budgets
+        row (scope is its digest): window_ms when it was last declared, window_count the limit."""
+        now = self.clock()
+        here = provider_budgets.c.scope == scope
+        if per_minute is not None:
+            with self.engine.begin() as conn:
+                self._budget_row(conn, scope)
+                conn.execute(provider_budgets.update().where(here).where(sa.or_(
+                    provider_budgets.c.window_ms <= now - ttl_ms,
+                    provider_budgets.c.window_count >= per_minute))
+                    .values(window_ms=now, window_count=per_minute))
+        with self._read() as conn:
+            row = conn.execute(sa.select(provider_budgets.c.window_ms,
+                                         provider_budgets.c.window_count).where(here)).first()
+        if row is None or row.window_ms <= now - ttl_ms or row.window_count < 1:
+            return None
+        return int(row.window_count)
+
     def acquire_provider_slot(self, scope: str, limit: int, ttl_ms: int) -> str | None:
         """Atomically acquire one live permit, serialized across SQLite and PostgreSQL workers."""
         now = self.clock()
@@ -3870,7 +3893,8 @@ class Store:
                          credentials: bytes | None = None,
                          schedule: dict[str, Any] | None = None) -> dict[str, Any]:
         """A new saved source (web W24); source_name_taken when any source (from a job file
-        too) already has the name. Recorded in source_events."""
+        too) already has the name, source_name_has_history when that is a deleted source that
+        ran (sap R18), source_revoked when it was revoked. Recorded in source_events."""
         now = self.clock()
         row = {"name": name, "kind": kind, "root": root, "settings": settings,
                "credentials": credentials,
@@ -3885,8 +3909,11 @@ class Store:
                 if conn.execute(sa.select(source_revocations.c.name)
                                 .where(source_revocations.c.name == name)).first():
                     raise StoreError("source_revoked")
-                if conn.execute(sa.select(sources.c.id).where(sources.c.name == name)).first():
-                    raise StoreError("source_name_taken")
+                taken = conn.execute(sa.select(sources.c.id)
+                                     .where(sources.c.name == name)).scalar()
+                if taken is not None:
+                    raise StoreError("source_name_has_history" if self._deleted_with_history(
+                        conn, name, str(taken)) else "source_name_taken")
                 conn.execute(folder_sources.insert().values(**row))
                 self._source_event(conn, name, kind, "created", None, actor)
                 if scan_now:
@@ -3894,6 +3921,20 @@ class Store:
         except sa.exc.IntegrityError:
             raise StoreError("source_name_taken") from None
         return row
+
+    @staticmethod
+    def _deleted_with_history(conn: sa.Connection, name: str, source_id: str) -> bool:
+        """sap R18 (user decision 2026-12-07, "keep the 409, explain it"): the name belongs to
+        a source that was deleted (no saved or folder definition now) after it ran: its runs
+        and findings stay under the name, so the name stays taken."""
+        if conn.execute(sa.select(folder_sources.c.name)
+                        .where(folder_sources.c.name == name)).first():
+            return False
+        deleted = conn.execute(sa.select(source_events.c.id).where(source_events.c.name == name)
+                               .where(source_events.c.action == "deleted").limit(1)).first()
+        ran = conn.execute(sa.select(runs.c.id).where(runs.c.source_id == source_id)
+                           .limit(1)).first()
+        return deleted is not None and ran is not None
 
     def update_saved_source(self, name: str, *, settings: dict[str, Any],
                             interval_minutes: int | None, actor: str,
@@ -4152,23 +4193,65 @@ class Store:
         return True
 
     def delete_folder_source(self, name: str, actor: str = "system") -> bool:
-        """The definition and its credentials only: its runs and findings stay under
-        `sources`."""
+        """A saved or folder source's definition and its credentials. sap R18 (user decision
+        2026-12-07): a delete is not a revocation; it leaves no tombstone. The source's runs and
+        findings stay under `sources`, visible as before, so a source that has run keeps its
+        name (source_name_has_history on re-creation, user decision 2026-12-07); one that never
+        ran frees it.
+        Work still going for it stops: an active run is stopped (source_deleted) and fenced,
+        and its queued ledger tasks, partitions and run credentials are cancelled."""
+        now = self.clock()
         with self.engine.begin() as conn:
             kind = conn.execute(sa.select(folder_sources.c.kind)
                                 .where(folder_sources.c.name == name)).scalar()
             if kind is None:
                 return False
+            source_id = conn.execute(sa.select(sources.c.id).where(sources.c.name == name)
+                                     .where(sources.c.kind == kind)).scalar()
+            if source_id is not None:
+                self._stop_source_work(conn, str(source_id), actor, now, "source_deleted")
             conn.execute(folder_sources.delete().where(folder_sources.c.name == name))
             self._source_event(conn, name, kind, "deleted", None, actor)
         return True
 
+    def _stop_source_work(self, conn: sa.Connection, source_id: str, actor: str, now: int,
+                          code: str) -> None:
+        """sap R18: a deleted or revoked source's active run stopped with code and its lease
+        fenced (a stale writer gets LeaseLost); every run's queued tasks and partitions
+        cancelled and run credentials dropped."""
+        lease = conn.execute(sa.select(leases).where(
+            leases.c.source_id == source_id).with_for_update()).one_or_none()
+        if lease is not None and lease.holder_run_id is not None:
+            run_id = str(lease.holder_run_id)
+            conn.execute(runs.update().where(runs.c.id == run_id)
+                         .where(runs.c.status.in_(("running", "paused")))
+                         .values(status="stopped", control="stop", control_by=actor,
+                                 control_ms=now, finished_ms=now, error_code=code))
+            self._cancel_ledger_tasks(conn, run_id, source_id, now, code)
+            conn.execute(leases.update().where(leases.c.source_id == source_id)
+                         .values(generation=int(lease.generation) + 1,
+                                 holder_run_id=None, heartbeat_ms=None))
+            # gap T131 (review m1): what the stopped run committed, as an abandoned run's is
+            self._keep_summaries(conn, [source_id])
+        source_run_ids = sa.select(runs.c.id).where(runs.c.source_id == source_id)
+        conn.execute(tasks.update().where(tasks.c.run_id.in_(source_run_ids))
+                     .where(tasks.c.status.in_(("ready", "claimed")))
+                     .values(status="cancelled", finished_ms=now, claimed_by=None,
+                             error_code=code, ref_sealed=None))
+        conn.execute(partition_manifests.update()
+                     .where(partition_manifests.c.run_id.in_(source_run_ids))
+                     .where(partition_manifests.c.status.in_(("ready", "claimed")))
+                     .values(status="cancelled", finished_ms=now, claimed_by=None,
+                             ref_sealed=b"", checkpoint_sealed=None))
+        conn.execute(run_credentials.delete().where(run_credentials.c.run_id.in_(source_run_ids)))
+
     def revoke_source(self, name: str, actor: str) -> bool:
         """Fence a source from future runs and hide its data from ordinary result views.
 
-        This is a tombstone, not a retention purge: historical payload rows remain for the
-        configured retention/hold workflow. The tombstone is permanent so a restore cannot
-        silently make the source readable again.
+        This is a tombstone, not a purge (sap R18, user decision 2026-12-07): historical runs
+        and findings stay in storage, hidden, until retention or a manual purge; nothing purges
+        them yet. The tombstone is permanent so a restore cannot silently make the source
+        readable again. Only a revoke writes one; a delete does not (delete_folder_source).
         """
         now = self.clock()
         with self.engine.begin() as conn:
@@ -4186,44 +4269,28 @@ class Store:
             conn.execute(source_revocations.insert().values(
                 name=name, kind=kind, revoked_ms=now, revoked_by=actor, source_id=source_id))
             if source_id is not None:
-                lease = conn.execute(sa.select(leases).where(
-                    leases.c.source_id == source_id).with_for_update()).one_or_none()
-                if lease is not None and lease.holder_run_id is not None:
-                    run_id = str(lease.holder_run_id)
-                    conn.execute(runs.update().where(runs.c.id == run_id)
-                                 .where(runs.c.status.in_(("running", "paused")))
-                                 .values(status="stopped", control="stop", control_by=actor,
-                                         control_ms=now, finished_ms=now,
-                                         error_code="source_revoked"))
-                    self._cancel_ledger_tasks(conn, run_id, source_id, now, "source_revoked")
-                    conn.execute(leases.update().where(leases.c.source_id == source_id)
-                                 .values(generation=int(lease.generation) + 1,
-                                         holder_run_id=None, heartbeat_ms=None))
-                if source_id is not None:
-                    source_run_ids = sa.select(runs.c.id).where(runs.c.source_id == source_id)
-                    conn.execute(tasks.update().where(tasks.c.run_id.in_(source_run_ids))
-                                 .where(tasks.c.status.in_(("ready", "claimed")))
-                                 .values(status="cancelled", finished_ms=now, claimed_by=None,
-                                         error_code="source_revoked", ref_sealed=None))
-                    conn.execute(partition_manifests.update()
-                                 .where(partition_manifests.c.run_id.in_(source_run_ids))
-                                 .where(partition_manifests.c.status.in_(("ready", "claimed")))
-                                 .values(status="cancelled", finished_ms=now, claimed_by=None,
-                                         ref_sealed=b"", checkpoint_sealed=None))
-                    conn.execute(run_credentials.delete()
-                                 .where(run_credentials.c.run_id.in_(source_run_ids)))
-                    conn.execute(alert_events.update()
-                                 .where(alert_events.c.run_id.in_(source_run_ids))
-                                 .where(alert_events.c.status.in_(("pending", "claimed")))
-                                 .values(status="suppressed", payload={}, claim_token=None,
-                                         claimed_ms=None, delivered_to=[]))
+                self._stop_source_work(conn, source_id, actor, now, "source_revoked")
+                run_ids = sa.select(runs.c.id).where(runs.c.source_id == source_id)
+                conn.execute(alert_events.update()
+                             .where(alert_events.c.run_id.in_(run_ids))
+                             .where(alert_events.c.status.in_(("pending", "claimed")))
+                             .values(status="suppressed", payload={}, claim_token=None,
+                                     claimed_ms=None, delivered_to=[]))
                 conn.execute(job_sources.delete().where(job_sources.c.source_id == source_id))
+                # sap R18 (review M3): only the report snapshots that could hold this source go:
+                # a summary, inventory or risk report lists each source it holds by name (names
+                # are [A-Za-z0-9_.-], written as they are), so one that never names it holds
+                # nothing of it and stays. Upload redaction records are independent.
+                named = re.compile(rf"(?<![A-Za-z0-9_.-]){re.escape(name)}(?![A-Za-z0-9_.-])")
+                held = [row.id for row in conn.execute(
+                    sa.select(reports.c.id, reports.c.content)
+                    .where(reports.c.kind.in_(("summary", "inventory", "risk")))
+                    .where(reports.c.content.contains(name, autoescape=True)))
+                    if named.search(row.content)]
+                if held:
+                    conn.execute(reports.delete().where(reports.c.id.in_(held)))
             # Deleting the encrypted definition drops saved credentials in the same commit.
             conn.execute(folder_sources.delete().where(folder_sources.c.name == name))
-            # Source scoped reports are materialized snapshots and may still contain the
-            # revoked source. Upload redaction records are independent and remain available.
-            conn.execute(reports.delete().where(reports.c.kind.in_(
-                ("summary", "inventory", "risk"))))
             self._source_event(conn, name, kind, "revoked", "results_hidden", actor)
         return True
 

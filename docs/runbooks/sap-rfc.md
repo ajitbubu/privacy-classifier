@@ -84,8 +84,12 @@ source:
     If the cap is reached while the provider still fills the final page, the table stops with
     `partial:rfc_row_cap_reached` and records `row_limit_reached`; it never presents the capped
     read as full coverage. The scan runner commits each page before reading the next, keeping
-    memory bounded; the existing total cell cap still applies, and a table over it fails with
-    `sql_table_too_large` rather than stopping early. ROWSKIPS is not a stable cursor: an
+    memory bounded. The extraction cell limit (its rows times the table's readable fields) ends
+    the read the same way: the pages read are kept and the table ends
+    `partial:rfc_cell_cap_reached` with `cell_limit_reached` (decided 2026-12-07); it never fails
+    `sql_table_too_large` after pages were committed. A read ended by either limit is not a whole
+    read: the table keeps its earlier tier and data types, and retention reports `not_verified`.
+    ROWSKIPS is not a stable cursor: an
     interrupted scan restarts from row zero, and a read that needs multiple page requests is
     reported `partial:rfc_rowskips_no_snapshot` (or includes `and_skipped_columns`) rather than
     claiming full coverage. Changes between field chunks are reported
@@ -133,7 +137,7 @@ For a single table:
 | `sap_rfc_no_readable_field` | Every field is raw or a string |
 | `sap_rfc_response_too_large` | One answer was over 10 MB |
 | `sap_rfc_read_failed` | Another fault: the fault's own text is never kept or logged |
-| `sql_table_too_large` | Full mode past the extraction limit |
+| `sql_table_too_large` | One page, or the table's header, cannot fit the extraction limit (a full read past the limit ends `partial:rfc_cell_cap_reached` instead) |
 | `throttled` | The system kept answering 429 or 503 |
 
 ## Limits

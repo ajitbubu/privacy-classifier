@@ -76,7 +76,11 @@ source:
   order). The total comes from `<set>/$count`; without one, the total shows as an estimate.
 - `full` reads every page: V2 `__next`, V4 opaque `@odata.nextLink`/`@nextLink`, or `$skip` when
   the service does not provide a continuation. V4 continuation URLs are never modified; they must
-  remain under the configured service root. Large entity sets
+  remain under the configured service root. When the server pages inside the read's `$top` window
+  and that full window ends without a link, the read goes on with `$skip` (sap R6, review B2),
+  within that read only: a read resumed from a kept cursor that reaches such a window end reads
+  the entity set again from page one (sap R9; shown as a cursor restart), never `$skip` from a
+  count kept across runs. Large entity sets
   are processed as bounded page parts and committed incrementally; a single page that exceeds
   the configured extraction cell limit is refused (`sql_table_too_large`), never silently cut
   short. Set `PII_LEDGER_KEY_FILE` to a protected 32-byte key file to resume an interrupted read
@@ -91,7 +95,8 @@ source:
 - Primary keys declared in EDMX become keyed, value-free record identities. Raw SAP key values are
   not stored or emitted in findings; keys that are missing from a record are counted.
 - Configure the job's `requests_per_minute` to apply a shared SAP-system request budget. Jobs with
-  the same S/4HANA base URL share rate-limit and `Retry-After` state.
+  the same S/4HANA base URL share rate-limit and `Retry-After` state. When several jobs share that budget, the strictest `requests_per_minute`
+  any of them sets applies to all of them, jobs without one included (sap R8).
 - Records change in place, so every run reads them again.
 - Some entity sets cannot be read without a parent's key (a 400 from the service): they fail as
   that asset (`sql_read_failed`). Exclude them.

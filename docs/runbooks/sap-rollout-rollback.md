@@ -47,17 +47,25 @@ results do not satisfy a live compatibility or source-load gate.
 
 ### Revoke a source
 
-Use the administrator-only source deletion action (or `POST /v1/sources/{name}/revoke`) when a
-source must be withdrawn, not merely paused for maintenance. The operation writes a permanent
-tombstone, removes the saved encrypted connection definition, stops and fences an active run,
-cancels queued ledger work and unsent alerts, and removes the source from ordinary result and
-inventory views. Saved summary, inventory and risk report snapshots are invalidated because they
-may include the source. The source name cannot be reused after revocation; create a new source under
-a new name after the incident owner approves access again.
+Use `POST /v1/sources/{name}/revoke` (administrator only) when a source must be withdrawn, not
+merely paused for maintenance. The operation writes a permanent tombstone, removes the saved
+encrypted connection definition, stops and fences an active run, cancels queued ledger work and
+unsent alerts, and removes the source from ordinary result and inventory views. Saved summary,
+inventory and risk report snapshots that name the source are removed; other reports stay. The
+source name cannot be reused after revocation; create a new source under a new name after the
+incident owner approves access again.
 
-The operation does **not** physically erase historical run/finding rows, external projections,
-delivered notifications or backups. It returns `purge: pending_retention_policy`; do not treat it as
-a completed erasure request. Follow the product's retention and legal-hold procedure, preserve the
+Deleting a saved or folder source in the UI is not a revocation (sap R18, decided 2026-12-07): it
+removes the definition and its credentials, stops a scan going for it (`source_deleted`) and cancels
+its queued ledger work, but writes no tombstone and hides nothing. A source that never ran can be
+re-created under the same name; one that has run keeps its history under its name, so the name
+stays taken: creating it again answers 409 `source_name_has_history` (decided 2026-12-07: choose
+another name). The stopped run shows "The scan stopped because its source was deleted." on Scans.
+
+The revoke operation does **not** physically erase historical run/finding rows, external
+projections, delivered notifications or backups. It returns `purge: not_performed`, with a note that
+the data is hidden, not erased, until retention or a manual purge; do not treat it as a completed
+erasure request. Follow the product's retention and legal-hold procedure, preserve the
 revocation tombstone during restores, and verify each external projection and backup restore before
 closing a deletion request. Until that purge/restore workflow is implemented and rehearsed, escalate
 formal erasure requests to the data-retention owner.

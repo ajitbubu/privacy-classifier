@@ -437,6 +437,9 @@ class RfcParts(Parts):
     page_count: int = 0
     finished: bool = False
     row_cap_reached: bool = False
+    cell_cap_reached: bool = False
+    # page 0 as table_sample read it: (count, chunks' rows, full), taken by __iter__
+    _first: tuple[int, list[list[dict[str, str | None]]], bool] | None = None
     counted = ("rows_read", "null_cells", "rows_dropped", "read_pages",
                "records_without_identity")
 
@@ -452,9 +455,16 @@ class RfcParts(Parts):
         # The source offers no cheap count; this is only a lower-bound estimate.
         return 1
 
+    @property
+    def complete(self) -> bool:
+        # sap R14: a read ended by max_rows or the cell limit is not the whole table
+        return not (self.row_cap_reached or self.cell_cap_reached)
+
     def coverage(self) -> str:
         if self.row_cap_reached:
             return "partial:rfc_row_cap_reached"
+        if self.cell_cap_reached:
+            return "partial:rfc_cell_cap_reached"
         if self.dropped_rows:
             return "partial:rows_changed_during_read"
         if self.page_count > 1:
@@ -467,19 +477,30 @@ class RfcParts(Parts):
         result = {**self.extra, "rows_dropped": self.dropped_rows,
                   "read_pages": self.page_count, "consistency": "best_effort",
                   "row_limit": self.connector.max_rows,
-                  "row_limit_reached": self.row_cap_reached}
-        if self.finished:
+                  "row_limit_reached": self.row_cap_reached,
+                  "cell_limit_reached": self.cell_cap_reached}
+        if self.finished and not (self.row_cap_reached or self.cell_cap_reached):
             result.update(rows_total=self.total_rows, rows_total_estimated=False)
         else:
             result.update(rows_total=None, rows_total_estimated=False)
         return result
 
     def table_sample(self) -> tuple[list[Document], dict[str, Any]]:
-        documents, extra, _ = self._read_page(0, self.page_size, update_totals=False)
+        # sap R6: the sample is the read's own first page, kept for __iter__ so page 0 is asked
+        # for once.
+        self._first = (self._limit(), *self._fetch(0, self._limit()))
+        documents, extra, _ = self._build(self._first[1], self._first[2], update_totals=False)
         return documents, extra
 
-    def _read_page(self, offset: int, count: int, *, update_totals: bool = True
-                   ) -> tuple[list[Document], dict[str, Any], bool]:
+    def _limit(self) -> int:
+        """Rows for page 0: a page, or fewer when the table's row limit is smaller."""
+        return min(self.page_size, self.connector.max_rows, self._cell_rows())
+
+    def _cell_rows(self) -> int:
+        """sap R14: the rows the extraction cell limit allows for the whole table."""
+        return MAX_CELLS // max(1, len(self.readable))
+
+    def _fetch(self, offset: int, count: int) -> tuple[list[list[dict[str, str | None]]], bool]:
         page_rows: list[list[dict[str, str | None]]] = []
         full = False
         try:
@@ -491,6 +512,16 @@ class RfcParts(Parts):
                 full = full or more
         except (HttpStatus, _Fault) as exc:
             raise _read_error(exc) from None
+        return page_rows, full
+
+    def _read_page(self, offset: int, count: int) -> tuple[list[Document], dict[str, Any], bool]:
+        first, self._first = self._first, None
+        if offset == 0 and first is not None and first[0] == count:
+            return self._build(first[1], first[2])
+        return self._build(*self._fetch(offset, count))
+
+    def _build(self, page_rows: list[list[dict[str, str | None]]], full: bool, *,
+               update_totals: bool = True) -> tuple[list[Document], dict[str, Any], bool]:
         rows, dropped = _join(page_rows, [field.name for field in self.keys])
         columns = [(field.name, field.datatype) for field in self.readable]
         identities, missing = _record_identities(rows, self.keys, self.record_fingerprinter)
@@ -502,28 +533,30 @@ class RfcParts(Parts):
         extra["rows_dropped"] = dropped
         extra["records_without_identity"] = missing
         if update_totals:
-            max_rows = MAX_CELLS // max(1, len(self.readable))
-            if self.total_rows + len(rows) > max_rows:
-                raise ScanError("sql_table_too_large")
             self.dropped_rows += dropped
             self.total_rows += len(rows)
-        if update_totals:
             extra.pop("column_profile", None)
             extra.pop("rows_total", None)
             extra.pop("rows_total_estimated", None)
         return documents, extra, full
 
     def __iter__(self) -> Iterator[Part]:
+        # sap R14 (user decision 2026-12-07): the cell limit ends the read like max_rows does:
+        # the parts read are kept and the table ends partial:rfc_cell_cap_reached, never
+        # sql_table_too_large after parts were committed.
+        cap = min(self.connector.max_rows, self._cell_rows())
         offset = number = 0
         while True:
             number += 1
-            remaining = self.connector.max_rows - self.total_rows
+            remaining = cap - self.total_rows
             if remaining <= 0:
                 return
             count = min(self.page_size, remaining)
             documents, extra, full = self._read_page(offset, count)
-            self.row_cap_reached = self.total_rows >= self.connector.max_rows and full
-            final = not full or self.row_cap_reached
+            reached = self.total_rows >= cap and full
+            self.row_cap_reached = reached and self.total_rows >= self.connector.max_rows
+            self.cell_cap_reached = reached and not self.row_cap_reached
+            final = not full or reached
             self.finished = final
             self.page_count += 1
             extra["read_pages"] = 1

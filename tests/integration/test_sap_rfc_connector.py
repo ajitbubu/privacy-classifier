@@ -382,6 +382,124 @@ def test_a_full_read_stops_at_its_configured_row_cap(sap, monkeypatch):
         ("0", "2"), ("2", "1")]
 
 
+# sap R14 (user decision 2026-12-07): the cell limit ends a full read in parts like max_rows:
+# the pages read are kept and the table ends partial, with a coded reason, never
+# sql_table_too_large after parts were committed.
+def test_a_full_read_in_parts_stops_at_the_cell_limit_as_partial(sap, monkeypatch):
+    c = connector(sap, mode="full")
+    parts = c.scan_parts(refs(c)["ADR6"])
+    monkeypatch.setattr(sap_rfc, "MAX_CELLS", 3 * len(parts.readable))  # room for 3 of 4 rows
+    scanned = list(parts)
+    assert [part.extra["rows_read"] for part in scanned] == [2, 1] and scanned[-1].last
+    assert parts.coverage() == "partial:rfc_cell_cap_reached"
+    meta = parts.metadata()
+    assert meta["cell_limit_reached"] is True and meta["row_limit_reached"] is False
+    assert meta["rows_total"] is None  # more rows exist: no total is claimed
+
+
+def test_a_job_over_the_cell_limit_keeps_its_parts_and_ends_partial(sap, tmp_path, monkeypatch):
+    job = Job.model_validate({"version": 1, "name": "erp-cap", "source": {
+        "kind": "sap_rfc", **source(sap, tables=["ADR6"]), "mode": "full"}})
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    readable = len(build_connector(job, None).scan_parts(
+        refs(build_connector(job, None))["ADR6"]).readable)
+    monkeypatch.setattr(sap_rfc, "MAX_CELLS", 3 * readable)
+    try:
+        outcome = run_job(job, store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                          settings=Settings(provider="none", ocr=False),
+                          config=RunnerConfig(60, 120, 300))
+        assert "sql_table_too_large" not in outcome.summary.get("failures", {})
+        asset = store.assets_for_source(store.ensure_source(job.name, "sap_rfc"))[0]
+        assert asset.coverage == "partial:rfc_cell_cap_reached"
+        assert asset.asset_metadata["cell_limit_reached"] is True
+        assert asset.asset_metadata["read_in_parts"] == 2
+    finally:
+        store.close()
+
+
+def _capped_runs(sap, tmp_path, monkeypatch, limit, name, **job):
+    """sap R14: a whole read, then the same table read again past a limit (cell or row): the
+    asset after each run."""
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    keyring = load_keyring(str(ring))
+
+    def run(**source_kw):
+        spec = Job.model_validate({"version": 1, "name": name, **job, "source": {
+            "kind": "sap_rfc", **source(sap, tables=["ADR6"], **source_kw), "mode": "full"}})
+        run_job(spec, store=store, pipeline=Pipeline(), keyring=keyring,
+                settings=Settings(provider="none", ocr=False), config=RunnerConfig(60, 120, 300))
+        return store.assets_for_source(store.ensure_source(name, "sap_rfc"))[0]
+
+    try:
+        whole = run()
+        if limit == "cells":
+            c = connector(sap, mode="full")
+            monkeypatch.setattr(sap_rfc, "MAX_CELLS", 3 * len(c.scan_parts(refs(c)["ADR6"]).readable))
+            capped = run()
+        else:
+            capped = run(max_rows=3)
+        return whole, capped
+    finally:
+        store.close()
+
+
+# sap R14 (review B1): a read ended by the cell or row limit is not a whole read: the table's
+# earlier tier and data types stay, never lowered by rows it did not read.
+@pytest.mark.parametrize("limit", ["cells", "rows"])
+def test_a_capped_read_holds_the_earlier_tier(sap, tmp_path, monkeypatch, limit):
+    sap.tables["ADR6"][1][-1]["REMARK"] = "SSN 123-45-6789"  # synthetic; only in the last row
+    whole, capped = _capped_runs(sap, tmp_path, monkeypatch, limit, "erp-tier")
+    assert whole.coverage == "full" and whole.tier == "RESTRICTED"
+    assert capped.coverage == f"partial:rfc_{'cell' if limit == 'cells' else 'row'}_cap_reached"
+    assert capped.asset_metadata["rows_read"] == 3
+    assert capped.tier == "RESTRICTED"  # the unread last row's SSN still counts
+
+
+# sap R14 (review B1): retention on a capped read is not_verified: the rows not read may be old.
+@pytest.mark.parametrize("limit", ["cells", "rows"])
+def test_a_capped_read_never_says_retention_is_within(sap, tmp_path, monkeypatch, limit):
+    fields, rows = sap.tables["ADR6"]
+    fields.append(_field("CREDAT", 10, text="Created on"))
+    for n, row in enumerate(rows):
+        row["CREDAT"] = "2026-06-01" if n < len(rows) - 1 else "1990-01-01"  # the last is old
+    rules = tmp_path / "rules.yaml"
+    rules.write_text("version: 1\nrules:\n  - name: ten-years\n    keep_days: 3650\n"
+                     "    clock: column:CREDAT\n")
+    whole, capped = _capped_runs(sap, tmp_path, monkeypatch, limit, "erp-ret",
+                                 retention_rules_ref=str(rules))
+    assert [(r["rule"], r["status"]) for r in whole.asset_metadata["retention"]] == [
+        ("ten-years", "exceeds")]
+    assert capped.coverage.startswith("partial:rfc_")
+    assert [(r["rule"], r["status"]) for r in capped.asset_metadata["retention"]] == [
+        ("ten-years", "not_verified")]
+
+
+# sap R6: the runner's column sample is the read's first page, so page 0 is asked for once.
+def test_a_full_read_in_parts_asks_for_page_zero_once(sap, tmp_path, monkeypatch):
+    monkeypatch.setattr(sap_rfc, "PAGE_ROWS", 2)
+    job = Job.model_validate({"version": 1, "name": "erp-once", "source": {
+        "kind": "sap_rfc", **source(sap, tables=["ADR6"]), "mode": "full"}})
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    try:
+        run_job(job, store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                settings=Settings(provider="none", ocr=False), config=RunnerConfig(60, 120, 300))
+    finally:
+        store.close()
+    assert [p["ROWSKIPS"] for _, p, _ in sap.reads()] == ["0", "2", "4"]
+
+
 # gap T105: metadata_only reads the field definitions only: names (masked) and the entities
 # their names and dictionary texts suggest; no row is read.
 def test_metadata_only_reads_no_row(sap):

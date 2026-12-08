@@ -393,6 +393,25 @@ def test_hana_sql_queries_use_the_shared_provider_request_budget(hana, monkeypat
     assert connector.stats["provider_budget_wait_ms"] == 250
 
 
+# sap R8: the request budget counts the queries a read sends, never the SET TRANSACTION READ
+# ONLY each transaction starts with (sent on the raw DBAPI cursor, outside the hook).
+def test_hana_budget_does_not_count_set_transaction(hana, monkeypatch):
+    turns = []
+    monkeypatch.setattr(budget_mod, "wait_turn",
+                        lambda host, _sleep, tries=None, on_wait=None: turns.append(
+                            FAKE.statements[-1] if FAKE.statements else None))
+    connector = SqlConnector(str(hana))
+    engine = connector.engine()
+    FAKE.statements.clear()
+    with budget_mod.using(Budget(object(), "sql", per_minute=30)):
+        with engine.connect() as connection:
+            connection.execute(sa.text("SELECT 1"))
+            connection.execute(sa.text("SELECT 2"))
+    connector.close()
+    assert FAKE.statements == ["SET TRANSACTION READ ONLY", "SELECT 1", "SELECT 2"]
+    assert len(turns) == 2  # one turn per query, none for SET TRANSACTION
+
+
 def test_hana_sql_budget_deferral_stops_the_query_with_a_fixed_code(hana, monkeypatch):
     def defer(_host, _sleep, tries=None, on_wait=None):
         raise Deferred(1234)
@@ -482,7 +501,7 @@ def test_saved_hana_source_exposes_shared_rate_and_connection_budgets():
         assert isinstance(job.source, SqlSource)
         assert job.source.max_concurrent_requests == 2
         configured = source_budget(job, object())
-        assert configured.scope == "sap:hana:hana.internal:30015"
+        assert configured.scope == "sql"  # sap R8: keyed by the host the connector reads
         assert configured.max_concurrent == 2
 
 

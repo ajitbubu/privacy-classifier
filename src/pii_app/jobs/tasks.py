@@ -15,7 +15,7 @@ import math
 import os
 import uuid
 from datetime import date, datetime, time
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from cryptography.exceptions import InvalidTag
@@ -200,6 +200,8 @@ def _key_value(value: Any) -> dict[str, Any]:
     if isinstance(value, str):
         return {"t": "str", "v": value}
     if isinstance(value, Decimal):
+        if not value.is_finite():  # sap R13: as a float, a NaN or infinite key is refused
+            raise ValueError
         return {"t": "decimal", "v": str(value)}
     if isinstance(value, datetime):
         return {"t": "datetime", "v": value.isoformat()}
@@ -231,7 +233,14 @@ def _unkey_value(item: Any) -> Any:
     if kind == "str" and isinstance(value, str):
         return value
     if kind == "decimal" and isinstance(value, str):
-        return Decimal(value)
+        # sap R13: a value Decimal cannot read raises InvalidOperation (an ArithmeticError,
+        # not a ValueError); it is an unreadable checkpoint, never a crash
+        try:
+            number = Decimal(value)
+        except InvalidOperation:
+            raise ValueError from None
+        if number.is_finite():
+            return number
     if kind == "datetime" and isinstance(value, str):
         return datetime.fromisoformat(value)
     if kind == "date" and isinstance(value, str):
