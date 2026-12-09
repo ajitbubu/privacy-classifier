@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -239,6 +239,29 @@ describe("Scan Results", () => {
     expect(status.textContent).toContain("Redaction finished: 1 of 2 files redacted. 1 couldn't be:");
     expect(status.textContent).toContain("1 file: The file couldn't be mapped for redaction.");
     expect(screen.getAllByRole("link", { name: /Download Redacted Files/ }).length).toBeGreaterThan(0);
+  });
+
+  // gap T146: a PDF copy refused by its checks says which check, per file and in the banner,
+  // and never tells people to scan the same file again
+  it("says which check refused a PDF copy", () => {
+    const r = results({
+      totals: counts(3, 0, 3),
+      files: [
+        { ...results().files[0], outcome: "not_redacted", outcome_reason: "verification_failed",
+          outcome_detail: "pdf_kept_text_under_box", not_redacted: 2, awaiting: 0 },
+        { ...results().files[1], outcome: "not_redacted", outcome_reason: "verification_failed",
+          outcome_detail: null, not_redacted: 1, awaiting: 0 }],
+      run: { id: "r1", state: "completed", approved_by: "alex", approved_ms: t0, finished_ms: t0, files_done: 2, files_total: 2 } });
+    show(r);
+    const status = screen.getByRole("status", { name: "Redaction" });
+    expect(status.textContent).toContain(
+      "1 file: The redacted copy failed its check (text that stays in the copy would be under a black box).");
+    expect(status.textContent).toContain("1 file: The redacted copy failed its check. Nothing was written.");
+    expect(status.textContent).not.toMatch(/scan (it|the file)? ?again/i);
+    cleanup();
+    show(r, SCAN, vi.fn(), { role: "reviewer", path: "/scans/s1/results?tab=files" });  // each file's row
+    expect(screen.getAllByText(
+      "The redacted copy failed its check (text that stays in the copy would be under a black box)").length).toBeGreaterThan(0);
   });
 
   it("says a run is complete when every file was redacted", () => {

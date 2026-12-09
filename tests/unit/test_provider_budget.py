@@ -121,7 +121,7 @@ def test_provider_connection_slots_are_shared_renewable_and_expire(store, tmp_pa
 def test_provider_slot_migration_upgrades_existing_stores(tmp_path):
     url = f"sqlite:///{tmp_path / 'upgrade.db'}"
     assert store_mod.migrate(url, revision="0046") == "0046"
-    assert store_mod.migrate(url) == "0053"
+    assert store_mod.migrate(url) == "0054"
     upgraded = Store(url)
     try:
         token = upgraded.acquire_provider_slot("scope", 1, 10_000)
@@ -133,7 +133,7 @@ def test_provider_slot_migration_upgrades_existing_stores(tmp_path):
 
 def test_partition_migrations_can_roll_back_and_forward(tmp_path):
     url = f"sqlite:///{tmp_path / 'partition-migration.db'}"
-    assert store_mod.migrate(url) == "0053"
+    assert store_mod.migrate(url) == "0054"
     with store_mod.create_store_engine(url).connect() as conn:
         assert "partition_manifests" in sa.inspect(conn).get_table_names()
         assert "partition_findings" in sa.inspect(conn).get_table_names()
@@ -141,7 +141,7 @@ def test_partition_migrations_can_roll_back_and_forward(tmp_path):
     with store_mod.create_store_engine(url).connect() as conn:
         assert "partition_manifests" in sa.inspect(conn).get_table_names()
         assert "partition_findings" not in sa.inspect(conn).get_table_names()
-    assert store_mod.migrate(url) == "0053"
+    assert store_mod.migrate(url) == "0054"
     with store_mod.create_store_engine(url).connect() as conn:
         assert "partition_findings" in sa.inspect(conn).get_table_names()
         finding_columns = {column["name"] for column in sa.inspect(conn).get_columns("findings")}

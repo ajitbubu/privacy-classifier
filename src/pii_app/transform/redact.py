@@ -139,9 +139,11 @@ BOM = "﻿"
 
 
 class RedactionError(Exception):
-    def __init__(self, code: str):
+    def __init__(self, code: str, detail: str | None = None):
         super().__init__(code)
         self.code = code
+        # gap T146: which of a writer's checks refused the copy, a fixed code (never a value)
+        self.detail = detail
 
 
 # Options of the styles (PRD X3, X4, X5, X7). One set per scan, chosen with the

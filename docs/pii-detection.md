@@ -361,9 +361,31 @@ saved policy can also set a decision and style per data type.
   writer's (PDFium) must hold the same characters; a block PDFium orders elsewhere is placed only
   when it matches one block on the other side and occurs once in each reading (the copy's
   read-back is held to the same rule), and PDFium's
-  line-end hyphen counts as "-" (gap T106). A box's padding stops at kept text beside it on the
-  line, so a comma right after a value is not taken for text under the box (gap T106). Some
-  layouts are refused rather than half-redacted.
+  line-end hyphen counts as "-" (gap T106). A box is the value's characters on one line, padded
+  on every side; the padding no longer stops at kept text beside the value (gap T147 replaced
+  gap T106's stop, which left a few pixels of an italic value's ink outside its box). Kept text
+  under a box refuses the copy, with two exceptions on the box's own line (gap T147): a kept word
+  made only of `_`, `.` and `-` (a form's fill-in line a name is printed on; the line is judged
+  across the way the characters run, from their angle: on a page turned 90 or 270 degrees the
+  fill-in line is the value's, and on a landscape page turned back by a transform the next line
+  is not; on text slanted more than a degree off a quarter turn the picture judges, and from
+  about 3 degrees a word of leaders on the next line can pass there, the value still covered), and
+  a mark with no letter, digit or combining mark whose centre is past the value's characters (a
+  comma right after a value, under the padding), only where the text reads upright in the
+  rendered page (the characters' turn and the page's /Rotate cancel out) and judged there. On any
+  other page (text running down the picture or upside down, slanted or mixed angles), or where
+  PDFium cannot give the characters' angle, a mark under a box refuses the copy (the user's
+  decision, 2026-12-08); one gap is recorded in gap T147: text sheared to run diagonally (a vertical
+  shear, which PDFium's angle ignores) counts as upright, so a mark from the next line can pass there.
+  Apart from such a mark beside the value, only `_` `.` `-` may sit under
+  a box, and no part of a value's ink may show outside it: a letter or digit right beside a value
+  (a raised footnote digit, a glued `s`,
+  `'s` after a small italic name), which gap T106's stop kept out of the box and which was
+  written then, is now under the box and refused (the user's decision, 2026-12-08). Some layouts are
+  refused rather than half-redacted. A refused copy's result says which of the writer's checks
+  refused it (gap T146): `pdf_kept_text_under_box`, `pdf_page_keys_left`,
+  `pdf_page_count_changed`, `pdf_text_layer_mismatch`, `pdf_page_size_changed` or
+  `pdf_box_not_black`, beside the reason `verification_failed`.
 - **Images** (`redact_image.py`). Black boxes cover the OCR word boxes, whatever the style.
   This uses Tesseract only. The text read again from the saved pixels must match the scan's
   keyed hash, or the file is refused.

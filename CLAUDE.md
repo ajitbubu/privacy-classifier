@@ -173,7 +173,12 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   redacted character are removed and their area becomes an image patch with the box; whole-page
   images only for rotated pages, Form XObjects or /ActualText. The kept words of a patched line,
   and image pages' text, are an invisible layer (gap T69: Type 3 fonts, empty glyphs, ToUnicode).
-  Pages keep an allowlist of keys; each page's text is checked on the saved bytes
+  Pages keep an allowlist of keys; each page's text is checked on the saved bytes. Boxes are padded
+  on every side. Kept text under a box refuses the copy, but `_` `.` `-` alone on the box's line
+  judged across the way the characters run (a form's fill-in line), and, only where the text reads
+  upright in the picture, a mark with no letter, digit or combining mark on the box's line, past
+  the value's characters (gap T147); each check that refuses a copy names itself with a fixed detail code
+  (redaction_files.reason_detail, migration 0054; gap T146)
 - transform/vault.py: the tokenize vault (PII_VAULT_KEY_FILE, PII_VAULT_URL,
   PII_VAULT_RETENTION_DAYS, all or none): encrypted values behind `[TYPE tok_...]`;
   POST /v1/detokenize needs the `detokenize` key permission (no role implies it), audited
