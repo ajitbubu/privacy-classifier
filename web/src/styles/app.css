@@ -1409,6 +1409,30 @@ td .cell-sub { display: block; font-size: 12px; }
 .rs-group td { background: color-mix(in oklch, var(--muted) 70%, transparent); }
 td.rs-type.cell-first { padding-left: 36px; }
 .rs-file-cov { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+/* web W136: the By File table follows its card's width (container query, as web W64), so the
+   Verification column and its reason are never cut off: a long file name wraps, and the bar and
+   the Verification column (inline minimums in ScanResults.tsx) give room first. */
+#panel-files .dsg-table-container { container-type: inline-size; }
+#panel-files td.rs-file { white-space: normal; overflow-wrap: anywhere; min-width: 140px; }
+#panel-files td:nth-child(4) { min-width: 96px !important; }
+#panel-files td:nth-child(5) { min-width: 168px !important; }
+/* Under 880 px of card (the table's own least width, with room for 7-digit counts): each file is one item, its
+   counts labelled, then the bar, Verification with its reason, and the downloads; nothing
+   scrolls sideways. */
+@container (max-width: 879px) {
+  #panel-files table, #panel-files thead, #panel-files tbody, #panel-files tr, #panel-files td {
+    display: block; width: 100%; }
+  #panel-files thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  #panel-files tbody tr { box-sizing: border-box; padding: 12px 20px; }
+  #panel-files td { padding: 2px 0 !important; min-width: 0 !important; text-align: left; white-space: normal; }
+  #panel-files td.num { display: inline-block; width: auto; margin: 8px 32px 4px 0; vertical-align: top; }
+  #panel-files td:nth-child(2)::before, #panel-files td:nth-child(3)::before {
+    display: block; font-size: 12px; font-weight: 500; letter-spacing: .03em; text-transform: uppercase;
+    color: var(--muted-foreground); }
+  #panel-files td:nth-child(2)::before { content: "Detected"; }
+  #panel-files td:nth-child(3)::before { content: "Redacted"; }
+  #panel-files td:nth-child(4) { padding: 6px 0 !important; }
+}
 .rs-review-row { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
 .rs-not { flex: 2 1 560px; min-width: 0; }
 .rs-await { flex: 1 1 300px; min-width: 0; }
