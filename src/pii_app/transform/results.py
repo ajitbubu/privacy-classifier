@@ -133,6 +133,8 @@ def _summary(scan: dict[str, Any], files: list[dict[str, Any]], run: dict[str, A
             **by_file[f["id"]],
             "outcome": rf["status"] if rf else "awaiting",
             "outcome_reason": rf["reason_code"] if rf else None,
+            # gap T146: which check refused the copy (a fixed code), when a writer named one
+            "outcome_detail": rf.get("reason_detail") if rf else None,
             # web W14 (PRD R7): what the re-scan of a refused copy still found, never a value
             "residuals": (rf.get("residuals") or []) if rf else [],
             "downloadable": bool(rf and run is not None and rf["status"] == "verified"

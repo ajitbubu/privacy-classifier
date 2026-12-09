@@ -249,6 +249,8 @@ export interface Results {
                      coverage_reasons: CoverageReason[]; error_code: string | null;
                      outcome: "awaiting" | "queued" | "running" | "verified" | "not_redacted" | "failed";
                      outcome_reason: string | null; downloadable: boolean; extension?: string;
+                     /** gap T146: which check refused the copy, a fixed code (missing before it). */
+                     outcome_detail?: string | null;
                      /** web W14 (PRD R7): what the re-scan of a refused copy still found (missing
                       *  in counts saved before W14). A data type and place, never a value. */
                      residuals?: Residual[] })[];

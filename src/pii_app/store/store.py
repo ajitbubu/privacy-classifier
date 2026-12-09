@@ -819,6 +819,9 @@ redaction_files = sa.Table(
     # queued | running | verified | not_redacted | failed
     sa.Column("status", sa.String(20), nullable=False),
     sa.Column("reason_code", sa.String(100), nullable=True),
+    # migration 0054 (gap T146): which check refused the copy, a fixed code beside reason_code
+    # (pdf_kept_text_under_box...); never a value or a name
+    sa.Column("reason_detail", sa.String(60), nullable=True),
     sa.Column("output_key", sa.String(200), nullable=True),
     sa.Column("finished_ms", sa.BigInteger, nullable=True),
     # web W14 (PRD R7, migration 0028): what the re-scan of the copy still found: a list of
@@ -6206,7 +6209,8 @@ class Store:
                               status: str, reason_code: str | None,
                               output_key: str | None,
                               residuals: list[dict[str, Any]] | None = None,
-                              counts: dict[str, int] | None = None) -> None:
+                              counts: dict[str, int] | None = None,
+                              reason_detail: str | None = None) -> None:
         if status not in ("verified", "not_redacted", "failed"):
             raise StoreError("invalid_status")
         now = self.clock()
@@ -6216,7 +6220,8 @@ class Store:
                          .where(redaction_files.c.run_id == run_id)
                          .where(redaction_files.c.scan_file_id == scan_file_id)
                          .values(status=status, reason_code=reason_code, output_key=output_key,
-                                 finished_ms=now, residuals=residuals or None, counts=counts))
+                                 finished_ms=now, residuals=residuals or None, counts=counts,
+                                 reason_detail=reason_detail))  # gap T146
 
     def finish_redaction_run(self, run_id: str, generation: int, state: str,
                              error_code: str | None = None) -> None:

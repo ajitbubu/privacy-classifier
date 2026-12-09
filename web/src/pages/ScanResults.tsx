@@ -37,7 +37,7 @@ import type { Catalog, Counts, OutcomeCounts, Results, Scan } from "../api/types
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { errorCopy } from "../copy/errors";
-import { reasonCopy } from "../copy/reasons";
+import { outcomeCopy, reasonCopy } from "../copy/reasons";
 import { Badge, Button, StatCard, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TabsList, TabsTrigger } from "../ds";
 import { formatBytes, formatDate, formatDateTime, formatDuration, formatTime } from "../format";
 import { usePoll } from "../hooks/usePoll";
@@ -158,8 +158,12 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
   const runFiles = files.filter((f) => f.outcome !== "awaiting");
   const redactedFiles = runFiles.filter((f) => f.outcome === "verified").length;
   const left = runFiles.filter((f) => f.outcome === "failed" || f.outcome === "not_redacted");
-  const whyLeft = [...left.reduce((by, f) => by.set(f.outcome_reason ?? "not_redacted",
-    (by.get(f.outcome_reason ?? "not_redacted") ?? 0) + 1), new Map<string, number>())];
+  // gap T146: files refused by different checks are told apart
+  const whyLeft = [...left.reduce((by, f) => {
+    const copy = outcomeCopy(f.outcome_reason ?? "not_redacted", f.outcome_detail);
+    const seen = by.get(copy.text);
+    return by.set(copy.text, { copy, n: (seen?.n ?? 0) + 1 });
+  }, new Map<string, { copy: { text: string; fix: string }; n: number }>()).values()];
   const plural = (n: number, word: string) => (n === 1 ? word : `${word}s`);
   const level = MODE_NAMES[scan.config.mode ?? "balanced"];
   const typeOf = (entity: string) => catalog?.data_types.find((t) => t.id === entity);
@@ -290,9 +294,9 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
               : left.length === 0 ? `Redaction complete: ${redactedFiles} of ${runFiles.length} ${plural(runFiles.length, "file")} redacted and checked.`
               : redactedFiles === 0 ? "Redaction finished, but no file could be redacted, so there is nothing to download."
               : `Redaction finished: ${redactedFiles} of ${runFiles.length} ${plural(runFiles.length, "file")} redacted. ${left.length} couldn't be:`}</strong>
-            {whyLeft.map(([reason, n]) => (
-              <span key={reason} style={{ display: "block" }}>
-                {n} {plural(n, "file")}: {reasonCopy(reason).text}. <span className="muted">{reasonCopy(reason).fix}</span></span>
+            {whyLeft.map(({ copy, n }) => (
+              <span key={copy.text} style={{ display: "block" }}>
+                {n} {plural(n, "file")}: {copy.text}. <span className="muted">{copy.fix}</span></span>
             ))}
           </span>
           {left.length > 0 && (
@@ -634,7 +638,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
                   <TableCell style={{ whiteSpace: "normal", minWidth: 200 }}>
                     <StatusBadge spec={OUTCOME[f.outcome]} />
                     {f.outcome_reason && f.outcome_reason !== "nothing_to_redact" && (
-                      <span className="muted cell-sub">{reasonCopy(f.outcome_reason).text}</span>
+                      <span className="muted cell-sub">{outcomeCopy(f.outcome_reason, f.outcome_detail).text}</span>
                     )}
                     {(f.not_redacted > 0 || f.awaiting > 0) && (
                       <span className="muted cell-sub">

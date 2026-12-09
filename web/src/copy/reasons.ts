@@ -27,8 +27,10 @@ const REASONS: Record<string, { text: string; fix: string }> = {
   file_too_large_to_redact: { text: "Redacted copies aren't made of files this large yet",
                               fix: "The file was scanned. Split it into files under 10 MB to get redacted copies." },
   source_changed: { text: "The uploaded file changed after scanning", fix: "Upload it again and rescan." },
+  // gap T146: the check refuses the same file the same way each time, so scanning it again
+  // doesn't help; a PDF's result also says which check (DETAILS below)
   verification_failed: { text: "The redacted copy failed its check",
-                         fix: "Nothing was written. Scan the file again, then approve." },
+                         fix: "Nothing was written. This file is refused the same way each time: open and re-save it, upload that copy, and approve its redaction." },
   residual_detection: { text: "A value was still detected after masking",
                         fix: "Choose a stricter style (Black Out or Label) for this type." },
   approved_value_left: { text: "A value approved for redaction was still in the copy",
@@ -119,4 +121,27 @@ const REASONS: Record<string, { text: string; fix: string }> = {
 
 export function reasonCopy(code: string): { text: string; fix: string } {
   return REASONS[code] ?? { text: `Not redacted (${code})`, fix: "Contact support with this code." };
+}
+
+/** gap T146: which of a PDF copy's checks refused it (with verification_failed), kept with the
+ *  file's redaction result. Fixed codes, never a value. */
+const DETAILS: Record<string, { text: string; fix: string }> = {
+  pdf_kept_text_under_box: { text: "The redacted copy failed its check (text that stays in the copy would be under a black box)",
+                             fix: "Nothing was written. A word printed on or touching a value would be hidden with it. Save the PDF again from where it was made, with the word apart from the value, upload that copy, and approve its redaction." },
+  pdf_page_keys_left: { text: "The redacted copy failed its check (a page still held notes, links or other extras the copy leaves out)",
+                        fix: "Nothing was written. Print the PDF to a new PDF, upload that copy, and approve its redaction." },
+  pdf_page_count_changed: { text: "The redacted copy failed its check (it didn't have the same pages as the file)",
+                            fix: "Nothing was written. Print the PDF to a new PDF, upload that copy, and approve its redaction." },
+  pdf_text_layer_mismatch: { text: "The redacted copy failed its check (a page's text wasn't exactly the text kept)",
+                             fix: "Nothing was written. Print the PDF to a new PDF, upload that copy, and approve its redaction." },
+  pdf_page_size_changed: { text: "The redacted copy failed its check (a page came out a different size)",
+                           fix: "Nothing was written. Print the PDF to a new PDF, upload that copy, and approve its redaction." },
+  pdf_box_not_black: { text: "The redacted copy failed its check (a black box wasn't solid black)",
+                       fix: "Nothing was written. Print the PDF to a new PDF, upload that copy, and approve its redaction." },
+};
+
+/** A file's redaction outcome: the check that refused it when its result names one (gap T146),
+ *  else its reason. */
+export function outcomeCopy(code: string, detail?: string | null): { text: string; fix: string } {
+  return (detail ? DETAILS[detail] : undefined) ?? reasonCopy(code);
 }
