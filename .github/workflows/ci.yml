@@ -17,7 +17,7 @@ jobs:
   python:
     name: Python (lint, tests on SQLite and Postgres)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35  # pytest --cov with Postgres runs about 20 minutes on a runner
     services:
       postgres:
         image: postgres:16.4
