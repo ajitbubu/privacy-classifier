@@ -11,6 +11,12 @@ from pii_app.schema import ScanError
 from pii_app.settings import load_settings
 
 
+@pytest.fixture(autouse=True)
+def _cpu(monkeypatch):
+    # The detector is replaced; PII_DEVICE=auto would import torch only to look for a GPU.
+    monkeypatch.setenv("PII_DEVICE", "cpu")
+
+
 @pytest.fixture
 def model(tmp_path):
     directory = tmp_path / "model"

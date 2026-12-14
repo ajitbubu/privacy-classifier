@@ -6,6 +6,7 @@ no text fails, never reads as clean. tests/integration/test_s3_connector.py and
 test_sftp_connector.py cover remote files through the encrypted spool. Invented values only."""
 
 import json
+import os
 import secrets
 import tracemalloc
 import uuid
@@ -141,6 +142,9 @@ def test_a_large_file_with_no_text_fails_never_reads_as_clean(env, monkeypatch):
 def test_a_file_past_ten_mib_is_read_in_bounded_memory(env):
     """The S6a proof with the real limits (about 80 s): a 12 MiB CSV, read a part at a time.
     Measured 2026-12-05: in parts, peak 68 MB; one read of the same file (limits raised), 368 MB."""
+    if os.getenv("CI"):
+        # about 9 minutes under coverage on a CI runner, most of the Python job's time limit
+        pytest.skip("the 10 MiB proof runs locally, not in CI")
     rows = ["name,email,note"] + [
         f"Person {n},{f'person{n}@example.com' if n % 50 == 0 else 'none'},{'x' * 60}"
         for n in range(150_000)]

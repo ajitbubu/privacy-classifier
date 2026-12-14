@@ -6,7 +6,7 @@
   "benign": 30,
   "model": 60
  },
- "fingerprint": "7c671355d13cb58cbbe1f6ba21126168975ffd058cfdd5dfed2c952d91eab24c",
+ "fingerprint": "5b3c3628fe53f0bebe473b50b01ccdd2f948869ca7fbc6a3101c4477efdcb35c",
  "gates": {
   "benign_doc_flag_rate_max": {
    "limit": 0.1,
@@ -36,5 +36,5 @@
   "recall_high_risk_min"
  ],
  "model_reference": "gliner2/2.8.0+labels@870c496fa77a+adapter@0578061181c7@unpinned",
- "recorded": "2026-12-03"
+ "recorded": "2026-12-13"
 }

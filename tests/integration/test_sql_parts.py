@@ -6,6 +6,7 @@ Oracle and SQL Server when their PII_TEST_*_URL is set (see test_sql_connector.p
 values only."""
 
 import datetime
+import os
 import tracemalloc
 import warnings
 
@@ -236,6 +237,9 @@ def test_a_table_past_a_million_cells_is_read_in_bounded_memory(env, db_url, mon
     rows); one read of 1.08 M cells, 451 MB."""
     if db_url.startswith("sqlite"):
         pytest.skip("the million-cell proof runs on the database servers")
+    if os.getenv("CI"):
+        # over 12 minutes under coverage on a CI runner, past the job's 20-minute limit
+        pytest.skip("the million-cell proof runs on the Docker servers, not in CI")
     engine = admin_engine(db_url)
     meta = sa.MetaData()
     big = sa.Table("big", meta, sa.Column("id", sa.Integer, primary_key=True,
