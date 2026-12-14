@@ -122,6 +122,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-python@v5.3.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Python for smoke.sh's release gate check (imports pii_app)
+        run: python -m pip install -e .
       - run: deploy/smoke.sh
 
   kubernetes:
