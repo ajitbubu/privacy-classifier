@@ -513,7 +513,7 @@ test("10. every section from the sidebar: Overview, Sources, Scans, Findings, Po
   await page.getByRole("link", { name: "View Results" }).click();
   await page.goto("/overview");
   await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Key numbers" })).toContainText("Sensitive Items Found");  // web W83
+  await expect(page.getByRole("region", { name: "Key numbers" })).toContainText("Sensitive Values");  // web W129
   await noRawValues(page);
   await shot(page, "19-overview");
   const rail = page.getByRole("navigation", { name: "Primary" });  // web W68: the design system's rail
@@ -667,8 +667,8 @@ test("11. data inventory: a folder's system, its objects, back, export", async (
   await page.goto("/inventory");  // web W114: every object, by source
   await page.getByRole("tab", { name: /Data Objects/ }).click();
   await expect(page.getByRole("table", { name: "Data objects" })).toContainText("people.csv");
-  await page.getByRole("button", { name: "Data types in people.csv" }).click();  // web W115
-  await expect(page.getByRole("dialog")).toContainText("Need action");
+  await page.getByRole("button", { name: "Elements in people.csv" }).click();  // web W121, W131
+  await expect(page.getByRole("dialog")).toContainText("Detected");
   await noRawValues(page);
   await shot(page, "28b-inventory-objects");
   await page.goto("/inventory/uploads");
