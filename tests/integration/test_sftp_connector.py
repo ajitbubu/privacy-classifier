@@ -196,20 +196,22 @@ def test_job_needs_a_credential(tmp_path):
 # --- review fixes (2026-11-16 /review of PR #2) ------------------------------------------
 
 
-def test_read_refuses_escapes_late_links_and_swapped_folders(server):
+@pytest.mark.parametrize("how", ["read", "stream"])  # gap T116: stream has read's checks
+def test_read_refuses_escapes_late_links_and_swapped_folders(server, how):
     from pii_app.connectors.base import AssetReadError, AssetRef
 
     c = connector(server)
+    get = c.read if how == "read" else (lambda ref: b"".join(c.stream(ref)))
     [ref] = list(c.list_assets())
     with pytest.raises(AssetReadError) as error:
-        c.read(AssetRef(locator="../secret.txt", filename="secret.txt", digest="x", metadata={}))
+        get(AssetRef(locator="../secret.txt", filename="secret.txt", digest="x", metadata={}))
     assert error.value.code == "path_outside_root"
 
     target = server["served"] / "hr" / "staff.csv"
     target.unlink()
     os.symlink(server["tmp"] / "secret.txt", target)
     with pytest.raises(AssetReadError) as error:
-        c.read(ref)
+        get(ref)
     assert error.value.code == "symlink_not_followed"
 
     # A folder above the file swapped for a link to outside the served folder.
@@ -219,7 +221,7 @@ def test_read_refuses_escapes_late_links_and_swapped_folders(server):
     (server["served"] / "hr" / "sub").symlink_to(outside)
     sneaky = AssetRef(locator="sub/x.txt", filename="x.txt", digest="x", metadata={})
     with pytest.raises(AssetReadError) as error:
-        c.read(sneaky)
+        get(sneaky)
     assert error.value.code == "path_outside_root"
     c.close()
 
@@ -252,3 +254,42 @@ def test_a_connection_lost_while_reading_ends_the_run(server):
     with pytest.raises(SourceError) as error:
         c.read(ref)
     assert error.value.code == "sftp_connection_lost"
+
+
+def test_a_file_past_the_limit_is_streamed_through_the_spool_and_read_in_parts(
+        server, tmp_path, monkeypatch):
+    """gap T116: a file past one read's limit is streamed into the encrypted spool (one download,
+    so its parts are one version of it), read a part at a time, and the spool is removed."""
+    import tempfile
+
+    from pii_app.extract import core
+    from pii_app.jobs import files
+
+    monkeypatch.setattr(core, "MAX_BYTES", 4_000)
+    monkeypatch.setattr(core, "MAX_CHARS", 1_000)
+    monkeypatch.setattr(files, "PART_CHARS", 3_000)
+    spools = tmp_path / "spools"
+    spools.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(spools))
+    (server["served"] / "hr" / "big.csv").write_text(
+        "name,email\n" + "".join(f"Person {n},person{n}@example.com\n" for n in range(400)))
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    j = Job.model_validate({"version": 1, "name": "partner", "source": {
+        "kind": "sftp", "host": "127.0.0.1", "port": server["port"], "username": "scanner",
+        "known_hosts_secret": server["known"], "key_secret": server["key"], "root": "/hr"}})
+    outcome = run_job(j, store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                      settings=SETTINGS, config=CONFIG)
+    assert outcome.status == "completed" and outcome.summary["failures"] == {}
+    source_id = store.ensure_source("partner", "sftp")
+    asset = next(a for a in store.assets_for_source(source_id) if a.locator.endswith("big.csv"))
+    meta = asset.asset_metadata
+    assert asset.coverage == "full" and meta["read_streamed"] and meta["snapshot"] is True
+    assert meta["read_in_parts"] > 3
+    emails = {f.value_digest for f in store.findings_for_source(source_id)
+              if f.asset_id == asset.id and f.entity == "EMAIL"}
+    assert len(emails) == 400 and list(spools.iterdir()) == []
+    store.close()

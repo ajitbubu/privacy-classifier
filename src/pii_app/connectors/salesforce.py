@@ -40,7 +40,7 @@ from typing import Any, cast
 from ..extract.core import MAX_BYTES, MAX_CELLS
 from ..schema import Document, ScanError
 from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret, replace_secret
-from .http import Http, HttpStatus, check_endpoint
+from .http import Http, HttpStatus, capped, check_endpoint
 from .sql import name_candidates, rows_result
 
 API_VERSION = "64.0"
@@ -135,6 +135,27 @@ class SalesforceConnector:
                     raise
                 self._token = None
         raise HttpStatus(401)  # not reached: the second 401 is raised above
+
+    def _stream(self, path: str, accept: str) -> Iterator[bytes]:
+        """gap T135: _send's GET a block at a time; a session that ended early is replaced
+        once, before the body starts (never mid-body, so a file is one download)."""
+        if not path.startswith(self.base + "/"):
+            raise HttpStatus(1)
+        for attempt in range(2):
+            token, instance = self._authenticate()
+            chunks = self._http.stream(urllib.request.Request(instance + path, headers={
+                "Authorization": f"Bearer {token}", "Accept": accept}))
+            try:
+                first = next(chunks, None)
+            except HttpStatus as exc:
+                if exc.status != 401 or attempt:
+                    raise
+                self._token = None
+                continue
+            if first is not None:
+                yield first
+            yield from chunks
+            return
 
     def _get(self, path: str) -> dict[str, Any]:
         """GET a REST path as JSON."""
@@ -242,24 +263,30 @@ class SalesforceConnector:
 
     def read(self, ref: AssetRef) -> bytes:
         """gap T54b: a File's bytes (its latest version, as listed). Objects are read as rows."""
+        if ref.metadata.get("kind") == "file" and ref.metadata.get("size_bytes", 0) > MAX_BYTES:
+            raise AssetReadError("file_size_limit")  # not downloaded
+        data = capped(self.stream(ref))
+        if len(data) > MAX_BYTES:
+            raise AssetReadError("file_size_limit")  # larger than listed
+        return data
+
+    def stream(self, ref: AssetRef) -> Iterator[bytes]:
+        """gap T135 (infra T5): a File's bytes a block at a time; past MAX_BYTES, a File of a
+        streamed type is read in parts through the encrypted spool (jobs/files.py), as S3's.
+        The version listed is immutable, so the parts are one version of the File."""
         if ref.metadata.get("kind") != "file":
             raise AssetReadError("sql_tables_are_read_as_rows")
-        if ref.metadata.get("size_bytes", 0) > MAX_BYTES:
-            raise AssetReadError("file_size_limit")  # not downloaded
         version_id = str(ref.metadata.get("version_id", ""))
         if not RECORD_ID.match(version_id):
             raise AssetReadError("read_failed")
         try:
-            data = self._send(f"{self.base}/sobjects/ContentVersion/{version_id}/VersionData",
-                              "application/octet-stream")
+            yield from self._stream(f"{self.base}/sobjects/ContentVersion/{version_id}/VersionData",
+                                    "application/octet-stream")
         except HttpStatus as exc:
             if exc.status in (0, 401):
                 raise SourceError(_source_code(exc)) from None
             raise AssetReadError({403: "permission_denied", 404: "asset_vanished", 429: "throttled",
                                   503: "throttled"}.get(exc.status, "read_failed")) from None
-        if len(data) > MAX_BYTES:
-            raise AssetReadError("file_size_limit")  # larger than listed
-        return data
 
     def scan(self, ref: AssetRef) -> tuple[list[Document], str, dict[str, Any]]:
         """(documents, coverage, extra metadata) for one object, as SqlConnector.scan."""

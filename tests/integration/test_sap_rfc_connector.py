@@ -248,7 +248,7 @@ def captured(monkeypatch):
 
 
 # gap T105: the tables named are listed, after one call that checks the system answers and the
-# user signs in; the default tables are the common personal-data ones.
+# user signs in; the defaults are common customer and contact tables, never HR tables.
 def test_lists_the_tables_named(sap):
     c = connector(sap)
     listed = list(c.list_assets())
@@ -256,6 +256,9 @@ def test_lists_the_tables_named(sap):
     assert listed[0].filename == "KNA1.sqltable" and listed[0].metadata == {"kind": "table"}
     assert [call[0] for call in sap.calls] == ["DDIF_FIELDINFO_GET"]
     assert SapRfcConnector(**{**source(sap), "tables": None}).tables == sap_rfc.DEFAULT_TABLES
+    assert not any(table.startswith("PA") for table in sap_rfc.DEFAULT_TABLES)
+    with pytest.raises(SourceError, match="sap_rfc_hr_approval_required"):
+        connector(sap, tables=["PA0002"])
     # a missing first table is that table's problem, not the source's
     assert len(list(connector(sap, tables=["ZNONE", "KNA1"]).list_assets())) == 2
 
@@ -329,6 +332,172 @@ def test_a_full_read_follows_the_pages(sap, captured, monkeypatch):
     _, coverage, extra = c.scan(refs(c)["ADR6"])
     assert [(p["ROWSKIPS"], p["ROWCOUNT"]) for _, p, _ in sap.reads()] == [("0", "2"), ("2", "2"), ("4", "2")]
     assert coverage == "full" and extra["rows_read"] == 4
+
+
+def test_rfc_key_fields_become_value_free_record_identities(sap, monkeypatch):
+    from pii_app.schema import RecordIdentity
+
+    monkeypatch.setattr(sap_rfc, "PAGE_ROWS", 2)
+    c = connector(sap, mode="full")
+    sap.reverse_with = None  # keep key order stable across the synthetic ROWSKIPS pages
+    seen = []
+
+    def fingerprint(values):
+        seen.append(values)
+        return RecordIdentity(key_id="test-key", digest=f"opaque-{len(seen):x}")
+
+    parts = c.scan_parts(refs(c)["KNA1"], record_fingerprinter=fingerprint)
+    batches = list(parts)
+    identities = [segment.record_identity for part in batches for document in part.documents
+                  for segment in document.segments if segment.record_identity is not None]
+    assert len(seen) == 5 and len({identity.digest for identity in identities}) == 5
+    assert seen[0] == [("MANDT", "100"), ("KUNNR", "0000000001")]
+    assert "0000000001" not in repr(identities)
+    assert parts.metadata()["record_identity_available"] is True
+    assert all(part.extra["records_without_identity"] == 0 for part in batches)
+
+    sampled = connector(sap, sample_rows=2)
+    sample_seen = []
+
+    def sample_fingerprint(values):
+        sample_seen.append(values)
+        return RecordIdentity(key_id="test-key", digest=f"sample-{len(sample_seen):x}")
+
+    documents, _, extra = sampled.scan(refs(sampled)["KNA1"],
+                                       record_fingerprinter=sample_fingerprint)
+    assert len(sample_seen) == 2 and extra["records_without_identity"] == 0
+    assert any(segment.record_identity for document in documents for segment in document.segments)
+
+
+def test_a_full_read_stops_at_its_configured_row_cap(sap, monkeypatch):
+    monkeypatch.setattr(sap_rfc, "PAGE_ROWS", 2)
+    c = connector(sap, mode="full", max_rows=3)
+    parts = c.scan_parts(refs(c)["ADR6"])
+    scanned = list(parts)
+    assert [part.extra["rows_read"] for part in scanned] == [2, 1]
+    assert scanned[-1].last
+    assert parts.coverage() == "partial:rfc_row_cap_reached"
+    assert parts.metadata()["row_limit_reached"] is True
+    assert [(p["ROWSKIPS"], p["ROWCOUNT"]) for _, p, _ in sap.reads()[-2:]] == [
+        ("0", "2"), ("2", "1")]
+
+
+# sap R14 (user decision 2026-12-07): the cell limit ends a full read in parts like max_rows:
+# the pages read are kept and the table ends partial, with a coded reason, never
+# sql_table_too_large after parts were committed.
+def test_a_full_read_in_parts_stops_at_the_cell_limit_as_partial(sap, monkeypatch):
+    c = connector(sap, mode="full")
+    parts = c.scan_parts(refs(c)["ADR6"])
+    monkeypatch.setattr(sap_rfc, "MAX_CELLS", 3 * len(parts.readable))  # room for 3 of 4 rows
+    scanned = list(parts)
+    assert [part.extra["rows_read"] for part in scanned] == [2, 1] and scanned[-1].last
+    assert parts.coverage() == "partial:rfc_cell_cap_reached"
+    meta = parts.metadata()
+    assert meta["cell_limit_reached"] is True and meta["row_limit_reached"] is False
+    assert meta["rows_total"] is None  # more rows exist: no total is claimed
+
+
+def test_a_job_over_the_cell_limit_keeps_its_parts_and_ends_partial(sap, tmp_path, monkeypatch):
+    job = Job.model_validate({"version": 1, "name": "erp-cap", "source": {
+        "kind": "sap_rfc", **source(sap, tables=["ADR6"]), "mode": "full"}})
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    readable = len(build_connector(job, None).scan_parts(
+        refs(build_connector(job, None))["ADR6"]).readable)
+    monkeypatch.setattr(sap_rfc, "MAX_CELLS", 3 * readable)
+    try:
+        outcome = run_job(job, store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                          settings=Settings(provider="none", ocr=False),
+                          config=RunnerConfig(60, 120, 300))
+        assert "sql_table_too_large" not in outcome.summary.get("failures", {})
+        asset = store.assets_for_source(store.ensure_source(job.name, "sap_rfc"))[0]
+        assert asset.coverage == "partial:rfc_cell_cap_reached"
+        assert asset.asset_metadata["cell_limit_reached"] is True
+        assert asset.asset_metadata["read_in_parts"] == 2
+    finally:
+        store.close()
+
+
+def _capped_runs(sap, tmp_path, monkeypatch, limit, name, **job):
+    """sap R14: a whole read, then the same table read again past a limit (cell or row): the
+    asset after each run."""
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    keyring = load_keyring(str(ring))
+
+    def run(**source_kw):
+        spec = Job.model_validate({"version": 1, "name": name, **job, "source": {
+            "kind": "sap_rfc", **source(sap, tables=["ADR6"], **source_kw), "mode": "full"}})
+        run_job(spec, store=store, pipeline=Pipeline(), keyring=keyring,
+                settings=Settings(provider="none", ocr=False), config=RunnerConfig(60, 120, 300))
+        return store.assets_for_source(store.ensure_source(name, "sap_rfc"))[0]
+
+    try:
+        whole = run()
+        if limit == "cells":
+            c = connector(sap, mode="full")
+            monkeypatch.setattr(sap_rfc, "MAX_CELLS", 3 * len(c.scan_parts(refs(c)["ADR6"]).readable))
+            capped = run()
+        else:
+            capped = run(max_rows=3)
+        return whole, capped
+    finally:
+        store.close()
+
+
+# sap R14 (review B1): a read ended by the cell or row limit is not a whole read: the table's
+# earlier tier and data types stay, never lowered by rows it did not read.
+@pytest.mark.parametrize("limit", ["cells", "rows"])
+def test_a_capped_read_holds_the_earlier_tier(sap, tmp_path, monkeypatch, limit):
+    sap.tables["ADR6"][1][-1]["REMARK"] = "SSN 123-45-6789"  # synthetic; only in the last row
+    whole, capped = _capped_runs(sap, tmp_path, monkeypatch, limit, "erp-tier")
+    assert whole.coverage == "full" and whole.tier == "RESTRICTED"
+    assert capped.coverage == f"partial:rfc_{'cell' if limit == 'cells' else 'row'}_cap_reached"
+    assert capped.asset_metadata["rows_read"] == 3
+    assert capped.tier == "RESTRICTED"  # the unread last row's SSN still counts
+
+
+# sap R14 (review B1): retention on a capped read is not_verified: the rows not read may be old.
+@pytest.mark.parametrize("limit", ["cells", "rows"])
+def test_a_capped_read_never_says_retention_is_within(sap, tmp_path, monkeypatch, limit):
+    fields, rows = sap.tables["ADR6"]
+    fields.append(_field("CREDAT", 10, text="Created on"))
+    for n, row in enumerate(rows):
+        row["CREDAT"] = "2026-06-01" if n < len(rows) - 1 else "1990-01-01"  # the last is old
+    rules = tmp_path / "rules.yaml"
+    rules.write_text("version: 1\nrules:\n  - name: ten-years\n    keep_days: 3650\n"
+                     "    clock: column:CREDAT\n")
+    whole, capped = _capped_runs(sap, tmp_path, monkeypatch, limit, "erp-ret",
+                                 retention_rules_ref=str(rules))
+    assert [(r["rule"], r["status"]) for r in whole.asset_metadata["retention"]] == [
+        ("ten-years", "exceeds")]
+    assert capped.coverage.startswith("partial:rfc_")
+    assert [(r["rule"], r["status"]) for r in capped.asset_metadata["retention"]] == [
+        ("ten-years", "not_verified")]
+
+
+# sap R6: the runner's column sample is the read's first page, so page 0 is asked for once.
+def test_a_full_read_in_parts_asks_for_page_zero_once(sap, tmp_path, monkeypatch):
+    monkeypatch.setattr(sap_rfc, "PAGE_ROWS", 2)
+    job = Job.model_validate({"version": 1, "name": "erp-once", "source": {
+        "kind": "sap_rfc", **source(sap, tables=["ADR6"]), "mode": "full"}})
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    try:
+        run_job(job, store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                settings=Settings(provider="none", ocr=False), config=RunnerConfig(60, 120, 300))
+    finally:
+        store.close()
+    assert [p["ROWSKIPS"] for _, p, _ in sap.reads()] == ["0", "2", "4"]
 
 
 # gap T105: metadata_only reads the field definitions only: names (masked) and the entities
@@ -476,12 +645,22 @@ def test_tables_that_cannot_be_chunked_are_refused(sap):
     ("base_url", "https://user:pw@sap.example.com"), ("base_url", "https://sap.example.com?x=1"),
     ("sap_client", "10"), ("sap_client", "abc"), ("sap_client", 100), ("tables", ["kna1"]),
     ("tables", ["KNA1<x>"]), ("tables", []), ("mode", "everything"), ("sample_rows", 0),
-    ("password_secret", None), ("user", ""),
+    ("password_secret", None), ("user", ""), ("max_rows", 0),
 ])
 def test_bad_job_fields_are_refused(sap, field, value):
     with pytest.raises(ValueError):
         Job.model_validate({"version": 1, "name": "erp", "source": {
             "kind": "sap_rfc", **source(sap), field: value}})
+
+
+def test_hr_table_selection_requires_explicit_approval(sap):
+    config = {"version": 1, "name": "erp", "source": {
+        "kind": "sap_rfc", **source(sap), "tables": ["PA0002"]}}
+    with pytest.raises(ValueError, match="sap_rfc_hr_approval_required"):
+        Job.model_validate(config)
+    approved = Job.model_validate({**config, "source": {
+        **config["source"], "hr_approved": True}})
+    assert approved.source.kind == "sap_rfc" and approved.source.hr_approved
 
 
 def test_the_connector_refuses_plain_http_and_paths(sap):
@@ -496,11 +675,12 @@ def test_the_connector_refuses_plain_http_and_paths(sap):
 # gap T105: the saved form: the system's address, client and user say where the password goes.
 def test_the_saved_form_is_the_system_and_an_rfc_user():
     fields = {"base_url": "https://sap.example.com:44300", "sap_client": "100", "user": USER,
-              "tables": ["KNA1"], "mode": "full"}
+              "tables": ["KNA1"], "mode": "full", "max_rows": 200_000}
     form, credentials = saved.parse("sap_rfc", fields, {"password": PASSWORD})
     source_fields, secret_fields = saved._source("sap_rfc", form, credentials)
     assert source_fields == {"kind": "sap_rfc", "base_url": "https://sap.example.com:44300",
                              "sap_client": "100", "user": USER, "tables": ["KNA1"],
+                             "max_rows": 200_000, "hr_approved": False,
                              "mode": "full", "sample_rows": 1000}
     assert secret_fields == {"password_secret": PASSWORD}
     assert saved.bound_fields("sap_rfc") == {"base_url", "sap_client", "user"}
@@ -508,6 +688,13 @@ def test_the_saved_form_is_the_system_and_an_rfc_user():
     default, _ = saved.parse("sap_rfc", {k: v for k, v in fields.items() if k != "tables"},
                              {"password": PASSWORD})
     assert default["tables"] == sap_rfc.DEFAULT_TABLES
+    assert not any(table.startswith("PA") for table in default["tables"])
+    hr_fields = {**fields, "tables": ["PA0002"]}
+    with pytest.raises(saved.SavedSourceError, match="source_settings_invalid"):
+        saved.parse("sap_rfc", hr_fields, {"password": PASSWORD})
+    approved_hr, _ = saved.parse("sap_rfc", {**hr_fields, "hr_approved": True},
+                                 {"password": PASSWORD})
+    assert approved_hr["hr_approved"] is True
     for bad in ({"base_url": "http://sap.example.com"}, {"base_url": "https://sap.example.com/sap"},
                 {"sap_client": "1000"}, {"tables": ["adrc"]}):
         with pytest.raises(saved.SavedSourceError):
@@ -516,8 +703,11 @@ def test_the_saved_form_is_the_system_and_an_rfc_user():
 
 # gap T105: Test Connection, then a run: findings at the field's path, the column classifier,
 # rows read again on the next run; no value, key or the password is stored.
-def test_a_sap_rfc_job(sap, tmp_path):
-    job = Job.model_validate({"version": 1, "name": "erp", "source": {"kind": "sap_rfc", **source(sap)}})
+def test_a_sap_rfc_job(sap, tmp_path, monkeypatch):
+    monkeypatch.setattr(sap_rfc, "PAGE_ROWS", 2)
+    sap.reverse_with = None  # stable order for the end-to-end identity persistence check
+    job = Job.model_validate({"version": 1, "name": "erp", "source": {
+        "kind": "sap_rfc", **source(sap), "mode": "full"}})
     assert probe_source(build_connector(job, None)) == {
         "status": "ok", "assets": 2, "more": False, "first_asset_read": "ok"}
     ring = tmp_path / "ring.json"
@@ -530,18 +720,53 @@ def test_a_sap_rfc_job(sap, tmp_path):
     config = RunnerConfig(heartbeat_seconds=60, stale_after_seconds=120, claim_ttl_seconds=300)
     run = lambda: run_job(job, store=store, pipeline=Pipeline(), keyring=keyring,  # noqa: E731
                           settings=Settings(provider="none", ocr=False), config=config)
+    original_iter = sap_rfc.RfcParts.__iter__
+    interrupted = False
+
+    def interrupt_after_first_page(parts):
+        nonlocal interrupted
+        for index, part in enumerate(original_iter(parts)):
+            yield part
+            if index == 0 and not interrupted:
+                interrupted = True
+                raise AssetReadError("sap_rfc_unreachable")
+
+    monkeypatch.setattr(sap_rfc.RfcParts, "__iter__", interrupt_after_first_page)
     try:
         first = run()
-        assert first.status == "completed", first.summary
+        assert first.status == "partial"
         source_id = store.ensure_source(job.name, "sap_rfc")
+        partial = next(a for a in store.assets_for_source(source_id) if a.locator == "KNA1")
+        assert partial.coverage == "failed:sap_rfc_unreachable"
+        before_restart = len(sap.reads())
+        monkeypatch.setattr(sap_rfc.RfcParts, "__iter__", original_iter)
+        second = run()
+        assert second.status == "completed", second.summary
+        restarted_calls = [params for _, params, _ in sap.reads()[before_restart:]
+                           if params.get("QUERY_TABLE") == "KNA1"]
+        assert restarted_calls and restarted_calls[0]["ROWSKIPS"] == "0"
         assets = {a.locator: a for a in store.assets_for_source(source_id)}
-        assert assets["ADR6"].coverage == "full"
-        assert assets["KNA1"].coverage == "partial:fields_skipped"
+        assert assets["ADR6"].coverage == "partial:rfc_rowskips_no_snapshot"
+        customer_findings = [finding for finding in store.findings_for_source(source_id)
+                             if finding.asset_id == assets["KNA1"].id]
+        assert customer_findings
+        assert all(finding.record_identity_key_id and finding.record_identity_digest
+                   for finding in customer_findings)
+        assert len({finding.record_identity_digest for finding in customer_findings}) == 5
+        assert assets["ADR6"].asset_metadata["read_in_parts"] == 3
+        assert assets["ADR6"].asset_metadata["read_pages"] == 3
+        assert assets["ADR6"].asset_metadata["rows_total"] == 4
+        assert assets["ADR6"].asset_metadata["consistency"] == "best_effort"
+        assert assets["KNA1"].coverage in {
+            "partial:rfc_rowskips_no_snapshot_and_skipped_columns",
+            "partial:rows_changed_during_read",
+        }
+        assert assets["KNA1"].asset_metadata["fields_skipped"]
         findings = store.findings_for_source(source_id)
         assert {f.structural_path for f in findings if f.entity == "EMAIL"} == {"sql/SMTP_ADDR"}
         assert assets["ADR6"].asset_metadata["column_labels"]["SMTP_ADDR"] == ["EMAIL"]
-        second = run()
-        assert second.summary["assets"].get("scanned") == 2  # rows are read every run
+        third = run()
+        assert third.summary["assets"].get("scanned") == 2  # rows are read every run
         with store.engine.connect() as conn:
             stored = repr([conn.execute(sa.select(t)).all() for t in store_mod.metadata.sorted_tables])
         for kept_out in ("x.person1@example.com", "Person1 Example", "1 Example Street",

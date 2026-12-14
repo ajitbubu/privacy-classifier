@@ -185,7 +185,14 @@ def test_firebase(tmp_path):  # gap T101
 
 def test_s4hana(tmp_path):  # gap T102: Basic, or OAuth 2.0 client credentials with TOKEN_URL
     env = _env("S4HANA", ["BASE_URL"], ["SERVICES", "SAP_CLIENT", "USERNAME", "PASSWORD", "TOKEN_URL",
-                                         "CLIENT_ID", "CLIENT_SECRET", "INCLUDE", "PLANTED_EMAIL"])
+                                         "CLIENT_ID", "CLIENT_SECRET", "INCLUDE", "PLANTED_EMAIL",
+                                         "ODATA_VERSION"])
+    odata_version = env.get("ODATA_VERSION", "v2").lower()
+    services = _list(env.get("SERVICES"))
+    if odata_version == "v4" and not services:
+        pytest.skip("set PII_TEST_S4HANA_SERVICES to an exact released OData V4 service path")
+    if odata_version not in {"v2", "v4"}:
+        pytest.fail("PII_TEST_S4HANA_ODATA_VERSION must be v2 or v4")
     if env.get("TOKEN_URL"):
         sign_in = {"token_url": env["TOKEN_URL"], "client_id": env.get("CLIENT_ID")}
         held = {"client_secret_secret": env.get("CLIENT_SECRET", "")}
@@ -194,7 +201,8 @@ def test_s4hana(tmp_path):  # gap T102: Basic, or OAuth 2.0 client credentials w
     with _secrets(held, None) as refs:
         _check("real-s4hana", {
             "kind": "s4hana", "base_url": env["BASE_URL"], **sign_in, **refs,
-            "services": _list(env.get("SERVICES")) or ["/sap/opu/odata/sap/API_BUSINESS_PARTNER"],
+            "services": services or ["/sap/opu/odata/sap/API_BUSINESS_PARTNER"],
+            "odata_version": odata_version,
             "sap_client": env.get("SAP_CLIENT"), "include": _list(env.get("INCLUDE")) or ["*"],
             "mode": "sampled", "sample_rows": 50}, tmp_path, env.get("PLANTED_EMAIL"), record_assets=True)
 

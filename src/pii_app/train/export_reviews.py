@@ -87,7 +87,7 @@ def upload_examples(store: Any, storage: Any, limits: Any,
 def source_examples(job: Any, store: Any, pipeline: Any, keyring: Any, settings: Any,
                     counts: Counter[str]) -> Iterator[dict[str, Any]]:
     """Label-0 examples from false-positive marks on review-band findings of one job."""
-    from ..connectors.base import mask_locator
+    from ..connectors.base import Part, Parts, mask_locator
     from ..jobs.jobs import asset_documents, build_connector
 
     source_id = store.source_id(job.name)
@@ -108,31 +108,51 @@ def source_examples(job: Any, store: Any, pipeline: Any, keyring: Any, settings:
                 continue
             try:
                 documents, _coverage, _extra = asset_documents(connector, ref, settings, scanning)
-                documents = list(documents)  # a record file is read lazily; fail here, not later
+                if not isinstance(documents, Parts):
+                    documents = list(documents)  # a record file is read lazily; fail here, not later
             except Exception:  # never a message: it can hold values
                 counts["skipped_asset_unreadable"] += len(rows)
                 continue
             left = {(r["structural_path"], r["entity"], r["key_id"], r["value_digest"]): r
                     for r in rows}
-            for document in documents:
-                texts = {segment.id: segment.text for segment in document.segments}
-                for found in scanning.scan_document_split(document, keyring.fingerprint):
-                    fp = found.fingerprint
-                    digests = {fp.key_id: fp.digest, **fp.retired}
-                    for key_id, digest in digests.items():
-                        match = left.pop((found.structural_path, found.entity, key_id, digest), None)
-                        if match is None:
-                            continue
-                        counts["source_suppression"] += 1
-                        yield {"text": verifier_input(texts[found.segment_id], found.start,
-                                                      found.end, found.entity),
-                               "label": 0, "entity": found.entity,
-                               "origin": "source_suppression"}
+            # gap T138: an object too large for one read (gap T115, gap T116) a part at a time, as a
+            # run reads it; a part that fails counts what is left, the examples found stay.
+            parts = iter(documents if isinstance(documents, Parts)
+                         else [Part(1, documents, {}, True)])
+            while True:
+                try:
+                    part = next(parts, None)
+                except Exception:  # never a message: it can hold values
+                    counts["skipped_asset_unreadable"] += len(left)
+                    left = {}
+                    break
+                if part is None:
+                    break
+                yield from _matched(part.documents, scanning, keyring, left, counts)
             counts["skipped_not_found_in_source"] += len(left)
         counts["skipped_asset_not_listed"] += sum(len(rows) for rows in by_asset.values())
     finally:
         if hasattr(connector, "close"):
             connector.close()
+
+
+def _matched(documents: list[Any], scanning: Any, keyring: Any, left: dict[Any, Any],
+             counts: Counter[str]) -> Iterator[dict[str, Any]]:
+    """Label-0 examples of the marks in `left` found in these documents (taken out of `left`)."""
+    for document in documents:
+        texts = {segment.id: segment.text for segment in document.segments}
+        for found in scanning.scan_document_split(document, keyring.fingerprint):
+            fp = found.fingerprint
+            digests = {fp.key_id: fp.digest, **fp.retired}
+            for key_id, digest in digests.items():
+                match = left.pop((found.structural_path, found.entity, key_id, digest), None)
+                if match is None:
+                    continue
+                counts["source_suppression"] += 1
+                yield {"text": verifier_input(texts[found.segment_id], found.start,
+                                              found.end, found.entity),
+                       "label": 0, "entity": found.entity,
+                       "origin": "source_suppression"}
 
 
 def export_reviews(out: Path, *, store: Any, pipeline: Any, keyring: Any, settings: Any,

@@ -18,14 +18,19 @@ const REASONS: Record<string, { text: string; fix: string }> = {
   kept_needs_review: { text: "Kept: needs review, and nobody chose Redact",
                        fix: "Open Preview, choose Redact for the ones that are personal data, and approve again." },
   format_not_supported: { text: "Redaction for this file type isn't available yet",
-                          fix: "Convert the file to TXT or CSV and scan it again." },
+                          fix: "The file was scanned. Save it as a type that gets a redacted copy (an image as PNG or JPEG, a document as DOCX or PDF) and scan it again." },
+  // web W110: a HEIC photo's copy is one JPEG
+  image_sequence_not_supported: { text: "This photo holds more than one image, and its copy can hold only one",
+                                  fix: "Save the image you need as a JPEG and scan it again." },
   file_not_fully_scanned: { text: "Part of the file wasn't scanned",
                             fix: "Fix what was skipped (see the file's coverage), then scan again." },
   file_too_large_to_redact: { text: "Redacted copies aren't made of files this large yet",
                               fix: "The file was scanned. Split it into files under 10 MB to get redacted copies." },
   source_changed: { text: "The uploaded file changed after scanning", fix: "Upload it again and rescan." },
+  // gap T146: the check refuses the same file the same way each time, so scanning it again
+  // doesn't help; a PDF's result also says which check (DETAILS below)
   verification_failed: { text: "The redacted copy failed its check",
-                         fix: "Nothing was written. Scan the file again, then approve." },
+                         fix: "Nothing was written. This file is refused the same way each time: open and re-save it, upload that copy, and approve its redaction." },
   residual_detection: { text: "A value was still detected after masking",
                         fix: "Choose a stricter style (Black Out or Label) for this type." },
   approved_value_left: { text: "A value approved for redaction was still in the copy",
@@ -92,6 +97,22 @@ const REASONS: Record<string, { text: string; fix: string }> = {
   // web W18: a deck's embedded objects (a chart's workbook) are listed, not scanned
   embedded_object_not_scanned: { text: "An embedded object (a chart's data) isn't scanned",
                                  fix: "Scan the original file it came from." },
+  // web W123, W124: a picture inside a drawing, Word or PowerPoint file that wasn't read (a
+  // DOCX copy removes every picture, so it never leaves in a copy)
+  embedded_image_not_scanned: { text: "A picture inside the file isn't scanned",
+                                fix: "Turn on text recognition, or save the picture as a PNG or JPEG and scan it on its own." },
+  // web W127: pictures in a PowerPoint 97-2003 deck aren't read (the .ppt reader reads text only)
+  ppt_pictures_not_read: { text: "Pictures in the PowerPoint deck weren't scanned",
+                           fix: "Save it as .pptx in PowerPoint (pictures there are read with text recognition), then scan again." },
+  // web W128: a PowerPoint master (.pptx or .ppt) that doesn't hold together; the slides were read
+  masters_not_read: { text: "A master slide in the PowerPoint deck couldn't be read",
+                      fix: "Open the deck in PowerPoint and save it again, then scan again." },
+  // web W126: pictures in a Word 97-2003 document aren't read (the .doc reader reads text only)
+  doc_pictures_not_read: { text: "Pictures in the Word document weren't scanned",
+                           fix: "Save it as .docx in Word (pictures there are read with text recognition), then scan again." },
+  // web W125: a DICOM image's pixels not read for burned-in text (the file's coverage says why)
+  dicom_pixels_not_read: { text: "The image's pixels weren't read for burned-in text",
+                           fix: "Turn on text recognition, or export the image uncompressed in grayscale or RGB, then scan again." },
   // web W19: a file inside an archive that was not read (its row says why)
   archive_member_not_scanned: { text: "A file inside the archive wasn't scanned",
                                 fix: "Open the archive's files in the Files table to see why." },
@@ -100,4 +121,27 @@ const REASONS: Record<string, { text: string; fix: string }> = {
 
 export function reasonCopy(code: string): { text: string; fix: string } {
   return REASONS[code] ?? { text: `Not redacted (${code})`, fix: "Contact support with this code." };
+}
+
+/** gap T146: which of a PDF copy's checks refused it (with verification_failed), kept with the
+ *  file's redaction result. Fixed codes, never a value. */
+const DETAILS: Record<string, { text: string; fix: string }> = {
+  pdf_kept_text_under_box: { text: "The redacted copy failed its check (text that stays in the copy would be under a black box)",
+                             fix: "Nothing was written. A word printed on or touching a value would be hidden with it. Save the PDF again from where it was made, with the word apart from the value, upload that copy, and approve its redaction." },
+  pdf_page_keys_left: { text: "The redacted copy failed its check (a page still held notes, links or other extras the copy leaves out)",
+                        fix: "Nothing was written. Print the PDF to a new PDF, upload that copy, and approve its redaction." },
+  pdf_page_count_changed: { text: "The redacted copy failed its check (it didn't have the same pages as the file)",
+                            fix: "Nothing was written. Print the PDF to a new PDF, upload that copy, and approve its redaction." },
+  pdf_text_layer_mismatch: { text: "The redacted copy failed its check (a page's text wasn't exactly the text kept)",
+                             fix: "Nothing was written. Print the PDF to a new PDF, upload that copy, and approve its redaction." },
+  pdf_page_size_changed: { text: "The redacted copy failed its check (a page came out a different size)",
+                           fix: "Nothing was written. Print the PDF to a new PDF, upload that copy, and approve its redaction." },
+  pdf_box_not_black: { text: "The redacted copy failed its check (a black box wasn't solid black)",
+                       fix: "Nothing was written. Print the PDF to a new PDF, upload that copy, and approve its redaction." },
+};
+
+/** A file's redaction outcome: the check that refused it when its result names one (gap T146),
+ *  else its reason. */
+export function outcomeCopy(code: string, detail?: string | null): { text: string; fix: string } {
+  return (detail ? DETAILS[detail] : undefined) ?? reasonCopy(code);
 }

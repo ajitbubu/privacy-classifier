@@ -210,7 +210,7 @@ def test_changed_file_alerts_only_on_the_new_value(env):
 
 
 def test_failed_asset_keeps_old_findings_and_marks_run_partial(env):
-    path = env["root"] / "a.txt"
+    path = env["root"] / "a.html"  # read whole (gap T116 streams a large .txt)
     path.write_text("Email alex@example.com.")
     run(env)
     path.write_bytes(b"x" * (10 * 1024 * 1024 + 1))  # now over the size limit
@@ -405,7 +405,7 @@ def test_report_status_follows_the_latest_read(env):
 
 def test_failed_read_carries_findings_as_unverified(env):
     """gap A4: a failed asset's earlier findings stay, and are not called gone."""
-    path = env["root"] / "a.txt"
+    path = env["root"] / "a.html"  # read whole (gap T116 streams a large .txt)
     path.write_text("Email alex@example.com.")
     run(env)
     path.write_bytes(b"x" * (10 * 1024 * 1024 + 1))  # now over the size limit
@@ -513,7 +513,7 @@ def test_html_report_for_a_source_never_scanned(env):
 
 
 def test_html_report_leads_with_failed_runs_and_coverage_gaps(env, tmp_path):
-    path = env["root"] / "a.txt"
+    path = env["root"] / "a.html"  # read whole (gap T116 streams a large .txt)
     path.write_text("Email alex@example.com.")
     (env["root"] / "b.txt").write_text("Email sam@example.com.")
     run(env)
@@ -601,6 +601,7 @@ def test_cli_runs_lists_newest_first_without_paths_or_values(cli):
     assert "example.com" not in text and "a.txt" not in text and str(root) not in text
 
     assert len(run_cli("runs", "--job", str(job), "--limit", "1")[1]["runs"]) == 1
+    assert newest["baseline"]["consistency"] == "best_effort"  # gap T120
 
 
 def test_cli_sources_test_checks_the_source_and_scans_nothing(cli, tmp_path):
@@ -651,3 +652,40 @@ def test_source_lost_mid_run_fails_the_run_instead_of_hanging(env):
     source_id = env["store"].ensure_source("share", "fs")
     assert env["store"].count_runs(source_id, ("running",)) == 0
     assert run(env).status == "completed"  # the lease was released
+
+
+# --- baseline manifests (gap T120; infra R2, R23) ------------------------------------
+
+
+def test_a_full_run_records_its_baseline_without_names(env):
+    (env["root"] / "a.txt").write_text("Email sam@example.com.")
+    env["store"].clock = lambda: 1_700_000_000_000
+    outcome = run(env, job=env["job"].model_copy(update={"alerts": []}))
+    [row] = env["store"].runs_for_source(env["store"].source_id("share"), 5)
+    baseline = row.versions["baseline"]
+    assert row.id == outcome.run_id
+    assert baseline["consistency"] == "best_effort" and baseline["cutoff_ms"] == 1_700_000_000_000
+    assert baseline["config"] == row.versions["scan_config_hash"]
+    assert baseline["key_id"] == env["keyring"].active and len(baseline["scope"]) == 64
+    assert str(env["root"]) not in json.dumps(baseline)
+
+
+def test_the_scope_digest_follows_the_source_settings_only(env):
+    from pii_app.jobs.jobs import baseline_manifest
+
+    job = env["job"]
+    same = baseline_manifest(job.model_copy(update={"alerts": []}), env["keyring"], "c", 1)
+    assert same["scope"] == baseline_manifest(job, env["keyring"], "c", 2)["scope"]
+    moved = job.model_copy(update={"source": job.source.model_copy(update={"root": "/elsewhere"})})
+    assert baseline_manifest(moved, env["keyring"], "c", 1)["scope"] != same["scope"]
+
+
+def test_consistency_methods_by_kind():
+    from pii_app.jobs.jobs import consistency_of
+
+    def job(source, **extra):
+        return Job.model_validate({"version": 1, "name": "x", "source": source, **extra})
+
+    assert consistency_of(job({"kind": "fs", "root": "/data"})) == "best_effort"
+    assert consistency_of(job({"kind": "s3", "bucket": "hr-docs"})) == "versioned_object"
+    assert consistency_of(job({"kind": "sql", "url_secret": "/run/secrets/db"})) == "best_effort"

@@ -53,7 +53,7 @@ from ..extract.core import MAX_BYTES, extract_documents
 from ..schema import Document, ScanError
 from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret
 from .gdrive import signed_assertion
-from .http import LOCAL_HOSTS, Http, HttpStatus, check_endpoint
+from .http import LOCAL_HOSTS, Http, HttpStatus, capped, check_endpoint
 from .mongodb import _paths
 from .sql import name_candidates
 
@@ -241,6 +241,24 @@ class FirebaseConnector:
                 self._token = None
         raise HttpStatus(401)  # not reached: the second 401 is raised above
 
+    def _stream(self, url: str) -> Iterator[bytes]:
+        """gap T136: _send's GET a block at a time; a token that ended early is replaced once,
+        before the body starts (never mid-body, so a file is one download)."""
+        for attempt in range(2):
+            chunks = self._http.stream(urllib.request.Request(
+                url, headers={"Authorization": f"Bearer {self._token_value()}"}))
+            try:
+                first = next(chunks, None)
+            except HttpStatus as exc:
+                if exc.status != 401 or attempt:
+                    raise
+                self._token = None
+                continue
+            if first is not None:
+                yield first
+            yield from chunks
+            return
+
     def _json(self, url: str, body: Any = None) -> Any:
         return json.loads(self._send(url, body))
 
@@ -340,7 +358,7 @@ class FirebaseConnector:
                 [f"{self.project_id}.firebasestorage.app", f"{self.project_id}.appspot.com"])
 
     def _objects_page(self, bucket: str, token: str | None) -> dict[str, Any]:
-        params = {"fields": "nextPageToken,items(name,size,md5Hash,updated)"}
+        params = {"fields": "nextPageToken,items(name,size,md5Hash,updated,generation)"}
         if token:
             params["pageToken"] = token
         url = (f"{self.storage_url}/storage/v1/b/{urllib.parse.quote(bucket, safe='')}/o?"
@@ -375,6 +393,8 @@ class FirebaseConnector:
     def _file_ref(bucket: str, name: str, item: dict[str, Any]) -> AssetRef:
         metadata: dict[str, Any] = {"kind": "file", "part": "storage", "bucket": bucket,
                                     "size_bytes": int(item.get("size") or 0)}
+        if str(item.get("generation") or "").isdigit():  # gap T136: the version listed
+            metadata["generation"] = str(item["generation"])
         try:
             metadata["modified_ms"] = int(datetime.fromisoformat(
                 str(item.get("updated", "")).replace("Z", "+00:00")).timestamp() * 1000)
@@ -558,16 +578,30 @@ class FirebaseConnector:
             raise AssetReadError("collections_are_read_as_documents")
         if ref.metadata.get("size_bytes", 0) > MAX_BYTES:
             raise AssetReadError("file_size_limit")  # not downloaded
-        bucket, name = str(ref.metadata.get("bucket", "")), ref.locator.removeprefix("storage/")
-        url = (f"{self.storage_url}/storage/v1/b/{urllib.parse.quote(bucket, safe='')}/o/"
-               f"{urllib.parse.quote(name, safe='')}?alt=media")
-        try:
-            data = self._send(url)
-        except HttpStatus as exc:
-            raise _asset_error(exc, "read_failed") from None
+        data = capped(self.stream(ref))
         if len(data) > MAX_BYTES:
             raise AssetReadError("file_size_limit")
         return data
+
+    def stream(self, ref: AssetRef) -> Iterator[bytes]:
+        """gap T136 (infra T5): a Storage file's bytes a block at a time; past MAX_BYTES, a file
+        of a streamed type is read in parts through the encrypted spool (jobs/files.py), as S3's.
+        Only the generation listed (ifGenerationMatch), so a file replaced since fails
+        (asset_changed) instead of mixing versions."""
+        if ref.metadata.get("kind") != "file":
+            raise AssetReadError("collections_are_read_as_documents")
+        bucket, name = str(ref.metadata.get("bucket", "")), ref.locator.removeprefix("storage/")
+        url = (f"{self.storage_url}/storage/v1/b/{urllib.parse.quote(bucket, safe='')}/o/"
+               f"{urllib.parse.quote(name, safe='')}?alt=media")
+        generation = str(ref.metadata.get("generation") or "")
+        if generation.isdigit():
+            url += f"&ifGenerationMatch={generation}"
+        try:
+            yield from self._stream(url)
+        except HttpStatus as exc:
+            if exc.status == 412:
+                raise AssetReadError("asset_changed") from None
+            raise _asset_error(exc, "read_failed") from None
 
 
 def _quote(path: str) -> str:

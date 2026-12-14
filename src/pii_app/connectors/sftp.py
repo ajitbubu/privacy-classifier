@@ -16,9 +16,10 @@ import posixpath
 import socket
 import stat as stat_mod
 from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any, cast
 
-from ..extract.core import MAX_BYTES
+from ..extract.core import MAX_BYTES, READ_BLOCK
 from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret
 
 CHANNEL_TIMEOUT_SECONDS = 60  # a server that stops answering must not stall every job
@@ -160,6 +161,18 @@ class SftpConnector:
     def read(self, ref: AssetRef) -> bytes:
         if ref.metadata.get("size_bytes", 0) > MAX_BYTES:
             raise AssetReadError("file_size_limit")  # not downloaded
+        with self._opened(ref) as handle:
+            return cast(bytes, handle.read(MAX_BYTES + 1))
+
+    def stream(self, ref: AssetRef) -> Iterator[bytes]:
+        """gap T116: a file past MAX_BYTES a block at a time, for the encrypted spool
+        (jobs/files.py), with read's checks; the spool fails it if its size changed."""
+        with self._opened(ref) as handle:
+            while chunk := handle.read(READ_BLOCK):
+                yield cast(bytes, chunk)
+
+    @contextmanager
+    def _opened(self, ref: AssetRef) -> Iterator[Any]:
         root = self._root()
         path = posixpath.normpath(posixpath.join(root, ref.locator))
         if not path.startswith(root.rstrip("/") + "/"):
@@ -175,7 +188,7 @@ class SftpConnector:
             if not sftp.normalize(path).startswith(root.rstrip("/") + "/"):
                 raise AssetReadError("path_outside_root")
             with sftp.open(path, "rb") as handle:
-                return cast(bytes, handle.read(MAX_BYTES + 1))
+                yield handle
         except (paramiko.SSHException, EOFError, socket.timeout):
             # The connection is gone: every later read would fail the same way,
             # so the run ends as failed instead of marking each file.

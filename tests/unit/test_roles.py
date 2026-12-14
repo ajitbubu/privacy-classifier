@@ -122,7 +122,7 @@ def test_every_write_a_reviewer_cannot_make_is_one_of_these():
     """A new write route lands here (admin only) until someone lists it."""
     admin_only = {(m, p) for m, p in routes() if api.required_role(m, p) == "admin"}
     assert admin_only == {
-        ("GET", "/v1/lookups"), ("POST", "/v1/lookup"),
+        ("GET", "/v1/lookups"), ("POST", "/v1/lookup"), ("POST", "/v1/lookup/person"),
         ("POST", "/v1/policies"), ("DELETE", "/v1/policies/{policy_id}"),
         ("POST", "/v1/custom-types"), ("DELETE", "/v1/custom-types/{custom_type_id}"),
         # web W50, W51: editing both in place, and trying a pattern before saving it
@@ -139,11 +139,16 @@ def test_every_write_a_reviewer_cannot_make_is_one_of_these():
         ("POST", "/v1/saved-sources/{name}/scan"), ("DELETE", "/v1/saved-sources/{name}"),
         ("PUT", "/v1/saved-sources/{name}/schedule"), ("POST", "/v1/sources/{name}/scan"),  # web W23
         ("PUT", "/v1/saved-sources/{name}/scan-schedule"),  # web W93
+        ("PUT", "/v1/saved-sources/{name}/data-class"),  # gap T112
         ("GET", "/v1/saved-sources/{name}/events"),
+        ("POST", "/v1/sources/{name}/revoke"),  # sap R18: revoking a source, an admin's
         # web W43c: signing in to a source in the browser
         ("POST", "/v1/oauth/sign-ins"), ("POST", "/v1/oauth/sign-ins/{state}/finish"),
         ("GET", "/v1/oauth/sign-ins/{state}"),
         ("PUT", "/v1/sources/{name}/owner"),  # web W61: a source's owner, an admin's
+        # web W119: applications and a source's business context, an admin's
+        ("POST", "/v1/applications"), ("PUT", "/v1/applications/{application_id}"),
+        ("DELETE", "/v1/applications/{application_id}"), ("PUT", "/v1/sources/{name}/context"),
     }
 
 

@@ -38,6 +38,28 @@ def test_a_failed_run_and_the_next_run_of_a_served_job(env, tmp_path):  # noqa: 
     store.finish_run(lease, "failed", {"error": "source_unreachable"}, error_code="source_unreachable")
     [view] = list_sources(store)["sources"]
     assert view["status"] == "failing" and view["latest_run"]["error_code"] == "source_unreachable"
+    assert view["last_completed_ms"] < view["latest_run"]["started_ms"]
     assert view["schedule"]["hint"] == "hourly"
     assert view["next_run_ms"] == view["latest_run"]["started_ms"] + 60 * MINUTE_MS
     assert "/secret/place" not in json.dumps(view)
+
+
+def test_a_partial_run_is_not_reported_as_a_connection_failure(env, tmp_path):  # noqa: F811
+    store, _ = env
+    source_id = scheduled(store, tmp_path)
+    _, lease = store.start_run(source_id, {"interval_minutes": 60}, {}, 60_000)
+    store.finish_run(lease, "partial", {"failures": 1})
+    [view] = list_sources(store)["sources"]
+    assert view["status"] == "partial"
+    assert view["latest_run"]["status"] == "partial"
+
+
+def test_latest_explicit_connection_test_is_safe_and_separate_from_scan_status(env, tmp_path):  # noqa: F811
+    store, _ = env
+    source_id = scheduled(store, tmp_path)
+    store.record_source_event("share", "fs", "tested", "source_unreachable", "admin")
+    [view] = list_sources(store)["sources"]
+    assert view["id"] == source_id and view["status"] == "ok"
+    assert view["latest_test"]["ok"] is False
+    assert view["latest_test"]["created_ms"] > 0
+    assert "source_unreachable" not in json.dumps(view)

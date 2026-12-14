@@ -33,8 +33,7 @@ test("1. upload → configure → start detection", async ({ page }) => {
   // web W53 (redesign R5), W72: every built-in data type to start; the packs on the page, none chosen
   await expect(page.getByRole("status").filter({ hasText: "Every built-in data type" })).toBeVisible();
   await expect(page.getByRole("group", { name: "Regulation pack" })).toContainText("Everything");  // web W90: a dropdown
-  // gap T74: the Detection Preview on one file, as shapes, before the scan
-  await page.getByRole("button", { name: "Preview This File" }).click();
+  // gap T74: the Detection Preview on one file, as shapes, before the scan (web W103: shown on open)
   await expect(page.getByText("Detected with these settings")).toBeVisible();
   await expect(page.getByRole("table", { name: "Detection Preview findings" })).toContainText("Email address");
   await noRawValues(page);
@@ -224,14 +223,14 @@ test("3. preview → approve → run → download", async ({ page }) => {
   // web W13 (PRD R5): What Was Redacted is the Redacted Log, a row per value: what the copy
   // holds, the value's shape, file and place, style and approver; never the value.
   await page.getByRole("tab", { name: /^Redacted Log/ }).click();  // web W12, W72: its own tab
-  const log = page.locator("section", { has: page.getByRole("heading", { name: "Redacted Log" }) });
+  const log = page.locator("section", { has: page.getByRole("heading", { name: "What Was Redacted" }) });  // web W101
   const email = log.getByRole("row", { name: /Email address.*\[EMAIL ADDRESS\].*XXXX\.XXXXXX@XXXXXXX\.XXX.*notes\.txt.*Label/ });
   await expect(email).toBeVisible();
-  await expect(email).toContainText("Approved by Priya N.");
+  await expect(email).toContainText("Priya N.");
   await expect(log).not.toContainText("Phone number");  // kept, so not in the log
   await expect(log).not.toContainText("Company helpline");  // the reviewer's reason is not in the log
   await noRawValues(page);
-  const logCsv = await log.getByRole("link", { name: /Export CSV/ }).getAttribute("href");
+  const logCsv = await log.getByRole("link", { name: /Export/ }).getAttribute("href");
   const logText = await (await page.request.get(logCsv!, { headers: { "X-PII-CSRF": "1" } })).text();
   expect(logText.split("\n")[0].trim()).toBe(
     "data_type,masked_output,shape,file,location,style,drawn,redacted_ms,approved_by");
@@ -271,7 +270,7 @@ test("4. style options: chosen in the redaction job, shown in Preview, written t
   await choose("Asterisk character", /^#/);
   await choose("Asterisk length", "Fixed (8 characters)");  // web K17, W9
   // The live examples follow the options (PRD X8).
-  const compare = page.locator("section", { has: page.getByRole("heading", { name: "How Each Style Looks" }) });
+  const compare = page.locator("section", { has: page.getByRole("heading", { name: "Compare All Styles" }) });
   await expect(compare.locator(".compare-row--on dd")).toHaveText(/^########(, ########)*$/);
   await shot(page, "12-style-options");
 
@@ -355,10 +354,8 @@ test("7. numbered labels: one value, one number, in every file", async ({ page }
   // web W32 (K19): redaction is its own job, started from the results
   await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
   await expect(page.getByRole("heading", { name: "Redaction Style" })).toBeVisible();
-  const numbering = page.getByRole("group", { name: "Label numbering" });
-  await numbering.getByRole("button").first().click();
-  await numbering.getByRole("option", { name: "Number each value" }).click();
-  const compare = page.locator("section", { has: page.getByRole("heading", { name: "How Each Style Looks" }) });
+  await page.getByRole("switch", { name: "Number each label" }).click();  // web W102: a switch, as drawn
+  const compare = page.locator("section", { has: page.getByRole("heading", { name: "Compare All Styles" }) });
   await expect(compare.locator(".compare-row--on dd")).toContainText("[EMAIL ADDRESS 1]");
 
   await page.getByRole("button", { name: /Continue to Review/ }).first().click();
@@ -385,18 +382,19 @@ async function level(a: Locator, b: Locator) {
   expect(Math.abs(one!.y - two!.y)).toBeLessThan(2);
 }
 
-// web W33, W54 (K6, K20; redesign E1): the detection viewer, one column, shapes first, the
-// original on a reviewer's request (recorded); j and k step through the detections
+// web W33, W54, W96 (K6, K20; redesign E1): the detection viewer, Original File beside What We
+// Detect, shapes first, the original on a reviewer's request (recorded); j and k step through
 test("8. review detections in the document viewer", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
   await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
   await page.getByRole("link", { name: "Review Detections", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Detection Review" })).toBeVisible();
-  const viewer = page.getByRole("region", { name: "Detections", exact: true });
+  const viewer = page.getByRole("region", { name: "What We Detect", exact: true });
+  const original = page.getByRole("region", { name: "Original File", exact: true });
   const email = viewer.getByRole("button", { name: /^Email address, \d+ of \d+$/ });
   await expect(email).toBeVisible();
-  await expect(page.getByRole("region", { name: "Original", exact: true })).toHaveCount(0);  // one column
+  await expect(original.locator("button.dv-hit")).toHaveCount(0);  // web W96: the text, unmarked
   await expect(page.locator(".dv-strip .dv-mark").first()).toBeAttached();
   await noRawValues(page);
   await shot(page, "16-detections");
@@ -412,7 +410,8 @@ test("8. review detections in the document viewer", async ({ page }) => {
 
   await page.getByRole("button", { name: /Show Original/ }).click();
   await expect(viewer).toContainText("alex.morgan@example.com");
-  await expect(viewer).toContainText("recorded on the scan's activity");
+  await expect(original).toContainText("alex.morgan@example.com");
+  await expect(original).toContainText("recorded on the scan's activity");
   await shot(page, "17-detections-original");
 });
 
@@ -430,16 +429,22 @@ test("8b. a long file in the viewer, whole", async ({ page }) => {
   await page.getByRole("link", { name: "View Results" }).click();
   await page.getByRole("link", { name: "Review Detections", exact: true }).click();
   await page.getByRole("button", { name: /Show Original/ }).click();
-  const viewer = page.getByRole("region", { name: "Detections", exact: true });
+  const viewer = page.getByRole("region", { name: "What We Detect", exact: true });
+  await expect(viewer).toContainText("Line 140: call");  // the original, before opening its folds
+  // web W104: the runs with nothing found are folded (0-117, 123-137, 143-150); open each
+  const fold = page.getByRole("button", { name: /lines, nothing found\. Show them/ });
+  await expect(fold).toHaveCount(3);
+  while (await fold.count() > 0) await fold.first().click();
   await expect(viewer).toContainText("Line 149: short line");
-  expect(await page.evaluate(() => {
-    const cells = [...document.querySelectorAll<HTMLElement>(".sbs-col .sbs-line")];
+  expect(await page.evaluate(() => [...document.querySelectorAll(".sbs-col")].flatMap((column) => {
+    // web W96: two columns; each line checked against the next one in its own column
+    const cells = [...column.querySelectorAll<HTMLElement>(".sbs-line")];
     return cells.flatMap((cell, i) => {
       const next = cells[i + 1];
       return [...(cell.scrollHeight > cell.clientHeight + 1 ? [`clipped ${i}`] : []),
               ...(next && next.getBoundingClientRect().top < cell.getBoundingClientRect().bottom - 1 ? [`overlap ${i}`] : [])];
     });
-  })).toEqual([]);
+  }))).toEqual([]);
   expect(await viewer.locator(".sbs-line").count()).toBe(151);  // 150 lines and the empty one after the last newline
   await page.getByRole("table").getByRole("button", { name: "Phone number" }).click();
   const phone = viewer.getByRole("button", { name: /^Phone number/ });
@@ -588,21 +593,22 @@ test("10b. person lookup: an upload found, no value kept, the lookup recorded", 
   await page.goto("/lookup");
   await expect(page.getByRole("heading", { name: "Person Lookup", level: 1 })).toBeVisible();
   await expect(page.getByText(/Searches scheduled sources and upload scans still holding their files/)).toBeVisible();
-  const type = page.getByRole("group", { name: "Data type" });
+  // web W112: one person by their identifiers, answered by place
+  const type = page.getByRole("group", { name: "Data type 1" });
   await type.getByRole("button").first().click();
   await type.getByRole("option", { name: "Email address" }).click();
-  const field = page.getByRole("textbox", { name: "Value" });
+  const field = page.getByRole("textbox", { name: "Value 1" });
   await expect(field).toHaveAttribute("autocomplete", "off");
   await field.fill(value);
-  const sent = page.waitForRequest((r) => r.url().endsWith("/v1/lookup") && r.method() === "POST");
-  await page.getByRole("main").getByRole("button", { name: "Search", exact: true }).click();
+  const sent = page.waitForRequest((r) => r.url().endsWith("/v1/lookup/person") && r.method() === "POST");
+  await page.getByRole("button", { name: "Find This Person" }).click();
   const request = await sent;
   expect(request.url()).not.toContain("example");
-  expect(request.postDataJSON()).toEqual({ entity: "EMAIL", value });
-  const where = page.getByRole("region", { name: "Where It Was Found" });
-  await expect(where).toContainText("Email address:");
-  await expect(where).toContainText("Found in 1 file in 1 upload scan still holding their files.");
-  await expect(where.getByRole("link", { name: "person.txt" })).toHaveAttribute(
+  expect(request.postDataJSON()).toEqual({ identifiers: [{ entity: "EMAIL", value }] });
+  const where = page.getByRole("region", { name: "2 · Where Their Data Is" });
+  await expect(where.getByRole("list", { name: "Each identifier" })).toContainText("Email address: 0 places in sources, 1 upload file");
+  await expect(where.getByRole("row", { name: /person\.txt/ })).toContainText("Upload scan");
+  await expect(where.getByRole("link", { name: "Review and Redact" })).toHaveAttribute(
     "href", new RegExp(`^/scans/${scanId}/detections\\?file=`));
   await expect(field).toHaveValue("");
   expect(await page.content()).not.toContain(value);
@@ -613,8 +619,9 @@ test("10b. person lookup: an upload found, no value kept, the lookup recorded", 
 });
 
 // web W63: the Data Inventory end to end: a folder scanned in place (invented files), its
-// system with risk and owner, its objects, Back to the same view, the export (no value in it),
-// and no sideways scroll on a phone.
+// system with findings and owner, its objects, Back to the same view, the export (no value in
+// it), and no sideways scroll on a phone. web W114: as the Data Ecosystem design, with the Data
+// Objects tab and the uploaded files' own page.
 test("11. data inventory: a folder's system, its objects, back, export", async ({ page }) => {
   const { mkdtempSync, realpathSync, writeFileSync } = await import("node:fs");
   const { join } = await import("node:path");
@@ -629,31 +636,43 @@ test("11. data inventory: a folder's system, its objects, back, export", async (
   expect(created.status(), await created.text()).toBe(201);
 
   await page.goto("/inventory");
-  await expect(page.getByRole("heading", { name: "Data Inventory", level: 1 })).toBeVisible();
-  const row = page.getByRole("table", { name: "Systems" }).getByRole("row", { name: /e2e-share/ });
+  await expect(page.getByRole("heading", { name: "Data Ecosystem", level: 1 })).toBeVisible();
+  const row = page.getByRole("table", { name: "Data sources" }).getByRole("row", { name: /e2e-share/ });
   await expect(async () => {  // the worker scans it when idle; Refresh, never a poll
     await page.getByRole("button", { name: /Refresh/ }).click();
-    await expect(row.getByText("Medium")).toBeVisible({ timeout: 2_000 });
+    await expect(row.getByRole("link", { name: /findings need action/ })).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 60_000 });
+  await expect(row).toContainText("File Storage & Content");
   await noRawValues(page);
   await shot(page, "27-inventory");
 
+  await page.getByRole("button", { name: "Ownership" }).click();  // web W115: the owner's columns
   await page.getByRole("button", { name: "Set owner of e2e-share" }).click();
   await page.getByRole("textbox", { name: "Owner of e2e-share" }).fill("People team");
   await page.keyboard.press("Enter");
   await expect(row.getByText("People team")).toBeVisible();
 
   await page.goto("/inventory?type=EMAIL");
-  await row.getByRole("link", { name: "e2e-share" }).click();
+  await row.getByRole("link", { name: "e2e-share", exact: true }).click();
   await expect(page.getByRole("heading", { name: "e2e-share", level: 1 })).toBeVisible();
-  const objects = page.getByRole("table", { name: "Objects in e2e-share" });
+  const objects = page.getByRole("table", { name: "Files in e2e-share" });
   await expect(objects.getByRole("row")).toHaveCount(2);  // people.csv only: the filter carries over
   await expect(objects).toContainText("people.csv");
   await noRawValues(page);
   await shot(page, "28-inventory-system");
   await page.goBack();
   await expect(page).toHaveURL(/\/inventory\?type=EMAIL$/);
-  await expect(page.getByText(/Filtered by Email address/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove Email address from the filter" })).toBeVisible();
+
+  await page.goto("/inventory");  // web W114: every object, by source
+  await page.getByRole("tab", { name: /Data Objects/ }).click();
+  await expect(page.getByRole("table", { name: "Data objects" })).toContainText("people.csv");
+  await page.getByRole("button", { name: "Data types in people.csv" }).click();  // web W115
+  await expect(page.getByRole("dialog")).toContainText("Need action");
+  await noRawValues(page);
+  await shot(page, "28b-inventory-objects");
+  await page.goto("/inventory/uploads");
+  await expect(page.getByRole("heading", { name: /Uploaded files/, level: 1 })).toBeVisible();
 
   const exported = await page.request.get("/api/v1/inventory/export?format=csv&level=objects",
                                           { headers: { "X-PII-CSRF": "1" } });
@@ -663,7 +682,7 @@ test("11. data inventory: a folder's system, its objects, back, export", async (
   for (const raw of RAW_VALUES) expect(text).not.toContain(raw);
 
   await page.setViewportSize({ width: 375, height: 812 });
-  for (const path of ["/inventory", "/inventory/sources/e2e-share"]) {
+  for (const path of ["/inventory", "/inventory/sources/e2e-share", "/inventory/uploads"]) {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(375);

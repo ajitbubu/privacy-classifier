@@ -20,7 +20,7 @@ the output is never written under a gold directory. English only.
 import json
 import random
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -58,6 +58,11 @@ INSTITUTIONS = ["Harbourline Bank", "Kestrel Building Society", "Meridian Credit
                 "Oakridge Savings", "Pinecrest Mutual", "Redfern Trust Bank",
                 "Silverbirch Savings Bank", "Tidewater Bank"]
 TRADE_CITIES = ["Rotterdam", "Gdansk", "Tampere", "Durban", "Valencia", "Osaka", "Halifax", "Antwerp"]
+# gap T109: the places printed on a US licence (city, state code, state name); none is a city of
+# the evaluation corpora, the OCR bench or the specimen cards
+CARD_PLACES = [("SPOKANE", "WA", "WASHINGTON"), ("FRESNO", "CA", "CALIFORNIA"),
+               ("OMAHA", "NE", "NEBRASKA"), ("TULSA", "OK", "OKLAHOMA"), ("AKRON", "OH", "OHIO"),
+               ("RENO", "NV", "NEVADA"), ("MACON", "GA", "GEORGIA"), ("DULUTH", "MN", "MINNESOTA")]
 
 
 @dataclass(frozen=True)
@@ -86,12 +91,13 @@ class Pools:
     city_us: tuple[str, str, str]  # a US city, its state and the first three ZIP digits
     city_uk: tuple[str, str]  # a UK city and its postcode area
     institutions: list[str]  # gap T82a
+    card_places: list[tuple[str, str, str]]  # gap T109
 
 
 TRAIN = Pools(FIRST, LAST, STREETS, ORGANISATIONS, NATIONALITIES, COUNTRIES, WORDS, RELIGIONS,
               ETHNICITIES, CONDITIONS, MEDICATIONS, UNIONS, PARTIES, STATUSES, OFFENCES,
               ALIASES, TRADE_CITIES, ("Nagpur", "4400"), ("Portland", "OR", "972"),
-              ("Bristol", "BS"), INSTITUTIONS)
+              ("Bristol", "BS"), INSTITUTIONS, CARD_PLACES)
 # gap T80b: held out from training, to choose between training runs (never gold: gold only
 # confirms the choice). Same document families, other values.
 DEV = Pools(
@@ -122,6 +128,8 @@ DEV = Pools(
     city_in=("Coimbatore", "6410"), city_us=("Tucson", "AZ", "857"), city_uk=("Norwich", "NR"),
     institutions=["Lakeshore Bank", "Granite Building Society", "Bluewater Credit Union",
                   "Marlowe Savings", "Ironbridge Mutual", "Copperfield Bank"],
+    card_places=[("BANGOR", "ME", "MAINE"), ("LAREDO", "TX", "TEXAS"), ("YUMA", "AZ", "ARIZONA"),
+                 ("PROVO", "UT", "UTAH"), ("FLINT", "MI", "MICHIGAN"), ("ERIE", "PA", "PENNSYLVANIA")],
 )
 SPLITS = {"train": TRAIN, "dev": DEV}
 
@@ -519,6 +527,134 @@ def _card_and_password(v: Values) -> tuple[str, Doc]:
         .s("card_expiry", f"{v.r.randint(1, 12):02d}/{v.r.randint(27, 31)}").t("\n"))
 
 
+# gap T109: an identity card as OCR reads a photo of it (the public specimen licences: values
+# read, labels mangled or lost, field numbers stuck to values, junk from the background). The
+# values are exact; only the text around them is damaged. lora-6 found a licence's number,
+# birth date, name and street only beside clear labels.
+OCR_SWAPS = {"O": "0", "0": "O", "I": "l", "l": "I", "S": "5", "B": "8", "D": "O", "E": "F",
+             "s": "5", "o": "c", "e": "c", "i": "1"}
+OCR_JUNK = ["|", "\\", "=>\u201d", "\u2018", "\u2014", "ee", "Sooo A A", "he P|", ";", "ff", "~~",
+            "*", "[&", "NX SJ", "ip", ":", "-_\u2014", "a fo}", "Sy) ae", "\u00b0.", "y >",
+            # a stray lower-case letter, as OCR reads a mark beside a name (lora-10 took one for a
+            # first name or a gender)
+            "n\u201d \u00a2", "a'", "w\u201d", "r \u00a2", "e", "u\u201d", "s \u00a2", "v'"]
+
+
+# What OCR made of a label it lost, by label (the specimens: "DOB" read "vos", "DL No." "SEDAN. \u00b0.")
+LOST = {"DOB": ["vos", "pos", "S=- pos"], "3DOB": ["vos", "isEyes 3"],
+        "DL NO.": ["\u2018vege o.", "Oia) 0."], "4d DL No.": ["SEDAN. \u00b0.", "4a0..No."]}
+
+
+def _ocr(v: Values, label: str) -> str:
+    """A printed field label as OCR may read it: as printed, with confused letters, lower case,
+    or lost (nothing, a mark, or what OCR made of that label)."""
+    roll = v.r.random()
+    if roll < 0.35:
+        return label
+    if roll < 0.75:
+        return "".join(OCR_SWAPS.get(c, c) if v.r.random() < 0.3 else c for c in label)
+    if roll < 0.85:
+        return label.lower()
+    return v.r.choice(["", "\u00b0.", "\u2018", *LOST.get(label, [])])
+
+
+def _junk(v: Values, chance: float = 0.4) -> str:
+    return f" {v.r.choice(OCR_JUNK)}" if v.r.random() < chance else ""
+
+
+def _card_date(v: Values, first_year: int, last_year: int, sep: str) -> str:
+    return f"{v.r.randint(1, 12):02d}{sep}{v.r.randint(1, 28):02d}{sep}{v.r.randint(first_year, last_year)}"
+
+
+def _licence_number(v: Values) -> str:
+    letter = v.r.choice("ABCDEFGHJKLMNPRSTWXY")
+    return v.r.choice([
+        v.digits(8), f"{letter}{v.digits(4)} {v.digits(5)} {v.digits(5)}", f"{letter}{v.digits(7)}",
+        f"{v.digits(3)} {v.digits(3)} {v.digits(3)}", f"{letter}{v.digits(3)}-{v.digits(3)}-{v.digits(2)}-{v.digits(3)}-0",
+        f"{letter}{v.digits(12)}"])
+
+
+def _card_address(v: Values, doc: Doc, prefix: str) -> None:
+    """Street on one line, city, state and ZIP on the next: one address over two lines."""
+    city, state, _ = v.r.choice(v.pools.card_places)
+    street = f"{v.r.randint(10, 9999)} {v.r.choice(['NORTH ', 'SOUTH ', 'EAST ', 'WEST ', ''])}" \
+             f"{v.r.choice(v.pools.streets).upper()}"
+    if v.r.random() < 0.15:  # a stray mark read inside the street
+        words = street.split(" ")
+        at = v.r.randint(1, len(words) - 1)
+        street = " ".join(words[:at]) + v.r.choice([":", " \u2018", ".", ","]) + " " + " ".join(words[at:])
+        street = street.replace("  ", " ")
+    zip_ = f"{v.digits(5)}{v.r.choice(['', '-' + v.digits(4), '-0000'])}"
+    doc.t(prefix).address([("street_address", street), (None, "\n"),
+                           ("city", city), (None, v.r.choice([", ", ",", " "])),
+                           ("state_or_region", state), (None, v.r.choice([" ", "/", "}", " "])),
+                           ("postal_code", zip_)])
+
+
+def _us_licence(v: Values) -> tuple[str, Doc]:
+    _, _, state_name = v.r.choice(v.pools.card_places)
+    first, last = v.r.choice(v.pools.first).upper(), v.r.choice(v.pools.last).upper()
+    sep, sex = v.r.choice(["/", "-"]), v.r.choice("FM")
+    doc = Doc().t(v.r.choice([state_name, state_name.title(), f"{state_name} USA"]) + _junk(v) + "\n")
+    if v.r.random() < 0.6:
+        doc.t(v.r.choice(["DRIVER LICENSE", "AUTO DRIVER LICENSE", "DRIVER'S LICENSE", "USA"]) + "\n")
+    if v.r.random() < 0.5:
+        # AAMVA field numbers: 4d number, 4a issued, 4b expires, 1 family name, 2 given name,
+        # 8 address, 3 date of birth on the row of 15 sex, 16 height...
+        doc.t(f"{_ocr(v, '4d DL No.')} ").s("drivers_license_number", _licence_number(v))
+        doc.t(f"{_junk(v)}\n{_ocr(v, '9 Class')} D{_junk(v)}\n{_ocr(v, '4a Iss')} ")
+        doc.s("date", _card_date(v, 2018, 2025, sep)).t(f" {_ocr(v, '4b Exp')} ")
+        doc.s("date", _card_date(v, 2026, 2033, sep)).t("\n\n")
+        # a field number is read apart from its value (the model takes whole words)
+        doc.t(v.r.choice(["1 ", "1, "])).s("last_name", last).t(_junk(v) + "\n")
+        doc.t("2 ").s("first_name", first).t(_junk(v) + "\n")
+        _card_address(v, doc, v.r.choice(["8 ", "\u00a9 "]))
+        doc.t(f"\n\n{_ocr(v, '15Sex')}{_ocr(v, '16Hgt')} {_ocr(v, '17Wgt')} {_ocr(v, '18Eyes')} "
+              f"{_ocr(v, '3DOB')}\n").s("gender", sex)
+        doc.t(f" {v.r.randint(4, 6)}'-{v.r.randint(0, 11):02d}\" {v.r.randint(100, 250)} lb "
+              f"{v.r.choice(['BRO', 'BLU', 'GRN', 'HAZ'])} ").s("date_of_birth", _card_date(v, 1945, 2006, sep))
+        doc.t(f"\n{_junk(v, 0.5)}\n{_ocr(v, '9a End')} NONE{_junk(v)}\n")
+    else:
+        # labels beside values (DL, DOB, ISS, EXP), the name as family then given
+        doc.t(f"{_ocr(v, 'DL NO.')} ").s("drivers_license_number", _licence_number(v))
+        doc.t(f" {_ocr(v, 'CLASS')} D\n{_ocr(v, 'DOB')} ").s("date_of_birth", _card_date(v, 1945, 2006, sep))
+        doc.t(f"\n{_ocr(v, 'ISS')} ").s("date", _card_date(v, 2018, 2025, sep)).t(f" {_ocr(v, 'EXP')} ")
+        doc.s("date", _card_date(v, 2026, 2033, sep)).t("\n").s("last_name", last).t(_junk(v) + "\n")
+        doc.s("first_name", first).t(_junk(v) + "\n\n")
+        _card_address(v, doc, "")
+        doc.t(f"\n\n{_ocr(v, 'GENDER')} ").s("gender", sex)
+        doc.t(f" {_ocr(v, 'HGT')} {v.r.randint(4, 6)}'-{v.r.randint(0, 11):02d}\" {_ocr(v, 'EYES')} "
+              f"{v.r.choice(['BRN', 'BLU', 'GRN'])}{_junk(v)}\n")
+    return "image", doc
+
+
+def _id_document(v: Values) -> tuple[str, Doc]:
+    """A national identity card or a passport's data page: each label above or beside its value."""
+    passport = v.r.random() < 0.5
+    first, last = v.r.choice(v.pools.first).upper(), v.r.choice(v.pools.last).upper()
+    country, nationality = v.r.choice(v.pools.countries), v.r.choice(v.pools.nationalities)
+
+    def when(first_year: int, last_year: int) -> str:
+        return (f"{v.r.randint(1, 28):02d} {MONTHS[v.r.randint(0, 11)][:3].upper()} "
+                f"{v.r.randint(first_year, last_year)}")
+
+    between = v.r.choice(["\n", " "])
+    doc = Doc().t(f"{v.r.choice(['REPUBLIC OF', 'STATE OF', ''])} {country.upper()}".strip() + _junk(v) + "\n")
+    doc.t(("PASSPORT" if passport else "NATIONAL IDENTITY CARD") + "\n")
+    if passport:
+        doc.t(f"{_ocr(v, 'Passport No.')}{between}").s("passport_number", v.passport()).t("\n")
+    doc.t(f"{_ocr(v, 'Surname')}{between}").s("last_name", last).t(_junk(v) + "\n")
+    doc.t(f"{_ocr(v, 'Given names')}{between}").s("first_name", first).t("\n")
+    doc.t(f"{_ocr(v, 'Nationality')}{between}").s("nationality", nationality.upper()).t("\n")
+    doc.t(f"{_ocr(v, 'Date of birth')}{between}").s("date_of_birth", when(1945, 2006))
+    doc.t(f"{_junk(v)}\n{_ocr(v, 'Sex')}{between}").s("gender", v.r.choice("FM")).t("\n")
+    if not passport:
+        doc.t(f"{_ocr(v, 'Card No.')}{between}").s("national_id_number", f"{v.r.choice('ABCKLMN')}{v.digits(8)}").t("\n")
+    doc.t(f"{_ocr(v, 'Date of issue')}{between}").s("date", when(2016, 2025)).t("\n")
+    doc.t(f"{_ocr(v, 'Date of expiry')}{between}").s("date", when(2026, 2035)).t(_junk(v) + "\n")
+    return "image", doc
+
+
 # --- Hard negatives: no person, no span -----------------------------------------------------
 
 def _http_log(v: Values) -> tuple[str, Doc]:
@@ -629,28 +765,55 @@ def _policy(v: Values) -> tuple[str, Doc]:
         f"and no medical or union details are kept.\n")
 
 
+def _card_back(v: Values) -> tuple[str, Doc]:
+    """gap T109: the back of a licence as OCR reads it: legends, restriction codes, the issuing
+    office; no person."""
+    _, state, state_name = v.r.choice(v.pools.card_places)
+    return "image", Doc().t(
+        f"{state_name}{_junk(v)}\nRESTRICTIONS: B CORRECTIVE LENSES  C MECHANICAL AID\n"
+        f"ENDORSEMENTS: NONE{_junk(v)}\nThis card is the property of the State of {state_name.title()}. "
+        f"If found, return to the {state} Motor Vehicle Commission, PO Box {v.r.randint(100, 9999)}."
+        f"\nORGAN DONOR{_junk(v)}\n{_ocr(v, 'Rev')} {v.r.randint(1, 12):02d}/{v.r.randint(2015, 2024)}"
+        f"{_junk(v, 0.6)}\n")
+
+
 PERSON_FAMILIES: tuple[Callable[[Values], tuple[str, Doc]], ...] = (
     _email, _ticket, _invoice, _contract, _csv, _log, _chat,
     _identity, _payment, _access, _health, _case,
     _india_kyc, _us_tax,  # gap T77
-    _bank_letter, _statement, _intake, _card_and_password)  # gap T82a-c
+    _bank_letter, _statement, _intake, _card_and_password,  # gap T82a-c
+    _us_licence, _id_document)  # gap T109
 NEGATIVE_FAMILIES: tuple[Callable[[Values], tuple[str, Doc]], ...] = (
     _http_log, _orders, _release, _settings, _catalogue, _organisations, _policy,
     _supplier, _operations,  # gap T67
     _branches,  # gap T68
     _fleet,  # gap T77
-    _bank_notice)  # gap T82a
+    _bank_notice,  # gap T82a
+    _card_back)  # gap T109
 # gap T82d: each family's share, explicit, so a family added does not take its share from the
 # others unseen. A weight of 1 is the share every family had when the pick was uniform.
 WEIGHTS: dict[str, float] = {f.__name__.lstrip("_"): 1.0
                              for f in PERSON_FAMILIES + NEGATIVE_FAMILIES}
 
 
+def family_weights(weights: Mapping[str, float] | None) -> dict[str, float]:
+    """WEIGHTS with some families' weights changed (gap T109: `datagen --weights`)."""
+    unknown = set(weights or {}) - set(WEIGHTS)
+    if unknown:
+        raise ValueError(f"unknown families: {', '.join(sorted(unknown))}")
+    if any(weight < 0 for weight in (weights or {}).values()):
+        raise ValueError("a family's weight is never negative")
+    return {**WEIGHTS, **(weights or {})}
+
+
 def generate(count: int, hard_negative_ratio: float = 0.25,
-             seed: int = 1, split: str = "train") -> Iterator[dict[str, Any]]:
+             seed: int = 1, split: str = "train",
+             weights: Mapping[str, float] | None = None) -> Iterator[dict[str, Any]]:
     """`count` documents, round(count * hard_negative_ratio) of them hard negatives, in a
     shuffled order. The same arguments give the same documents. split "dev" (gap T80b): the
-    values come from DEV, ids start "d-" and meta says split "dev"."""
+    values come from DEV, ids start "d-" and meta says split "dev". weights: families whose
+    share differs from WEIGHTS (0 leaves one out)."""
+    shares = family_weights(weights)
     if count < 1:
         raise ValueError("n must be at least 1")
     if not 0 <= hard_negative_ratio <= 1:
@@ -663,7 +826,7 @@ def generate(count: int, hard_negative_ratio: float = 0.25,
     rng.shuffle(kinds)
     for index, negative in enumerate(kinds, start=1):
         families = NEGATIVE_FAMILIES if negative else PERSON_FAMILIES
-        family = rng.choices(families, [WEIGHTS[f.__name__.lstrip("_")] for f in families])[0]
+        family = rng.choices(families, [shares[f.__name__.lstrip("_")] for f in families])[0]
         source_type, doc = family(values)
         meta = {"lang": "en", "synthetic": True, "family": family.__name__.lstrip("_"),
                 "hard_negative": negative}
@@ -682,7 +845,8 @@ def in_gold_directory(path: Path) -> bool:
 
 
 def write(path: Path, count: int, hard_negative_ratio: float = 0.25,
-          seed: int = 1, split: str = "train") -> dict[str, Any]:
+          seed: int = 1, split: str = "train",
+          weights: Mapping[str, float] | None = None) -> dict[str, Any]:
     """Write the documents as JSONL; returns counts only."""
     if in_gold_directory(path):
         raise ValueError("training data is never written under an evaluation directory")
@@ -691,7 +855,7 @@ def write(path: Path, count: int, hard_negative_ratio: float = 0.25,
     labels: Counter[str] = Counter()
     families: Counter[str] = Counter()
     with path.open("w", encoding="utf-8") as out:
-        for document in generate(count, hard_negative_ratio, seed, split):
+        for document in generate(count, hard_negative_ratio, seed, split, weights):
             out.write(json.dumps(document, ensure_ascii=False) + "\n")
             documents += 1
             negatives += document["meta"]["hard_negative"]

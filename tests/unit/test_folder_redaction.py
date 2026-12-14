@@ -206,6 +206,27 @@ def test_a_text_pdf_becomes_pictures_with_boxes(tmp_path, monkeypatch):
     assert copy.startswith(b"%PDF") and b"asha" not in copy
 
 
+# web W110: a HEIC photo's copy in the target is a JPEG, named for it, its values boxed
+def test_a_heic_photo_is_copied_as_a_jpeg(tmp_path, monkeypatch):
+    pytest.importorskip("pi_heif")
+    if shutil.which("tesseract") is None:
+        pytest.skip("the Tesseract binary is not installed")
+    monkeypatch.setenv("PII_NER_PROVIDER", "none")
+    monkeypatch.setenv("PII_OCR", "on")
+    from pii_app.extract.core import extract
+
+    source = tmp_path / "src"
+    source.mkdir()
+    shutil.copy(ROOT / "tests" / "fixtures" / "photo.heic", source / "IMG_1.heic")
+    summary = redact_folder(source, tmp_path / "out", Pipeline(),
+                            Settings(provider="none", ocr=True), DEFAULT)
+    assert summary["files_written"] == 1 and summary["files_boxed"] == 1, summary
+    assert sorted(p.name for p in (tmp_path / "out").iterdir()) == ["IMG_1.jpg"]
+    copy = (tmp_path / "out" / "IMG_1.jpg").read_bytes()
+    text = " ".join(s.text for s in extract(copy, "IMG_1.jpg", ocr=True).segments)
+    assert copy[:3] == b"\xff\xd8\xff" and "555-123-4567" not in text
+
+
 # gap T45 (R-API-1): the command prints counts only, never names, paths or values.
 def test_the_command(share, tmp_path, monkeypatch, capsys):
     from pii_app import cli

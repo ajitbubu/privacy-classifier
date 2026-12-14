@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DocumentSpan } from "./api/types";
-import { confidence, foundBy, lines, pieces, why } from "./detections";
+import { confidence, fieldName, folds, foundBy, layoutOf, lines, pieces, why } from "./detections";
 
 const span = (start: number, end: number, extra: Partial<DocumentSpan> = {}): DocumentSpan => ({
   occurrence_id: `o${start}`, start, end, entity: "EMAIL", type_name: "Email address", category: "pi",
@@ -51,5 +51,47 @@ describe("detection viewer helpers", () => {
     expect(confidence(0.936)).toBe("94%");
     expect(confidence(null)).toBeNull();
     expect(why("label_nearby")).toBe("Label nearby");
+  });
+});
+
+// web W94: long runs of lines with nothing found fold, two lines kept beside each detection
+describe("folds", () => {
+  const hits = (pattern: string) => Array.from(pattern, (c) => c === "#");
+  it("folds the run before, between and after detections, keeping two lines of context", () => {
+    expect(folds(hits("..........#..........#.........."))).toEqual([
+      { kind: "fold", from: 0, to: 8 }, { kind: "lines", from: 8, to: 13 },
+      { kind: "fold", from: 13, to: 19 }, { kind: "lines", from: 19, to: 24 },
+      { kind: "fold", from: 24, to: 32 }]);
+  });
+  it("leaves a short run as it is", () => {
+    expect(folds(hits("...#.......#..."))).toEqual([{ kind: "lines", from: 0, to: 15 }]);
+  });
+  it("folds a section with nothing found whole, and keeps a short one", () => {
+    expect(folds(hits(".........."))).toEqual([{ kind: "fold", from: 0, to: 10 }]);
+    expect(folds(hits("....."))).toEqual([{ kind: "lines", from: 0, to: 5 }]);
+    expect(folds([])).toEqual([]);
+  });
+});
+
+// web W104: a record's, a row's or an email's headers' lines have their names set apart
+describe("layoutOf and fieldName", () => {
+  it("lays out rows, records and headers by their place", () => {
+    expect(layoutOf("csv/row/2")).toBe("fields");
+    expect(layoutOf("xlsx/sheet/1/row/4")).toBe("fields");
+    expect(layoutOf("json/customers/0")).toBe("fields");
+    expect(layoutOf("zip/3/jsonl/7")).toBe("fields");
+    expect(layoutOf("eml/headers")).toBe("headers");
+    expect(layoutOf("msg/headers")).toBe("headers");
+    expect(layoutOf("eml/body/1")).toBe("text");
+    expect(layoutOf("pdf/page/1")).toBe("text");
+    expect(layoutOf("text")).toBe("text");
+  });
+
+  it("finds a line's leading name, never inside a detection", () => {
+    expect(fieldName({ text: "email: x@y.z", span: null })).toBe("email: ".length);
+    expect(fieldName({ text: "email: ", span: null })).toBe(7);
+    expect(fieldName({ text: "Asha Verma", span: { start: 0 } })).toBe(0);
+    expect(fieldName({ text: "no name here", span: null })).toBe(0);
+    expect(fieldName(undefined)).toBe(0);
   });
 });

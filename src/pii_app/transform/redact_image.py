@@ -1,5 +1,15 @@
-"""Image redaction (PNG, JPEG, TIFF): solid black boxes over the words of each
-approved finding. The pixels are replaced, so nothing is left under the box.
+"""Image redaction (PNG, JPEG, TIFF, BMP, GIF, WEBP, and HEIC/HEIF photos written as JPEG):
+solid black boxes over the words of each approved finding. The pixels are replaced, so nothing
+is left under the box.
+
+web W122: BMP, GIF and WEBP get copies too. WEBP is written lossless and BMP is lossless, so
+their boxes are exactly black; a GIF holds a palette of 256 colours, so its boxes are checked as
+near black, as JPEG's are. A GIF's or WEBP's frames are all kept, with their timing.
+
+web W110: a HEIC/HEIF photo (read through the `heic` extra) gets its copy as a JPEG
+(WRITTEN_AS): writing HEIC needs an HEVC encoder under the GPL, and the decoder is all we
+ship. The copy is named for its type (copy_name: IMG_1.heic -> IMG_1.jpg), re-scanned as a
+JPEG, and a photo holding more than one image is refused (image_sequence_not_supported).
 
 A finding in an image is a position in the text OCR read from it. That text
 has no place in the picture until the words are found again, so the writer:
@@ -37,6 +47,7 @@ from typing import TYPE_CHECKING, Any, cast
 from PIL import Image, ImageDraw
 
 from ..extract.core import _DEVANAGARI_DIGITS, extract
+from ..extract.ocr import tesseract_input
 from ..schema import ScanError
 from ..settings import load_settings
 from ..store.storage import segment_digest
@@ -46,7 +57,14 @@ if TYPE_CHECKING:
 
 Rect = tuple[Any, ...]  # a box: PIL or PDFium coordinates
 
-IMAGE_FORMATS = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".tif": "TIFF", ".tiff": "TIFF"}
+# The images that get a redacted copy, and the format each is read as
+IMAGE_FORMATS = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".tif": "TIFF", ".tiff": "TIFF",
+                 ".heic": "HEIF", ".heif": "HEIF",
+                 ".bmp": "BMP", ".gif": "GIF", ".webp": "WEBP"}  # web W122
+# web W122: the formats whose saved boxes are only near black (lossy or a palette)
+NEAR_BLACK = {"JPEG", "GIF"}
+# web W110: a type with no encoder we ship is written as another
+WRITTEN_AS = {".heic": ".jpg", ".heif": ".jpg"}
 IMAGE_REMOVALS = ["image metadata (EXIF, comments and embedded profiles)"]
 PAD = 2  # pixels added around a word's box: OCR boxes can sit tight on the glyphs
 # JPEG is lossy: a black box comes back as nearly black, with ringing at its edges.
@@ -54,15 +72,33 @@ JPEG_BLACK = 48
 _LOCUS = re.compile(r"^image/frame/(\d+)$")
 
 
+def copy_extension(extension: str) -> str:
+    """The redacted copy's type: the file's own, or the one it is written as (web W110)."""
+    return WRITTEN_AS.get(extension, extension)
+
+
+def copy_name(name: str) -> str:
+    """A file's name for its redacted copy: its type's ending changed where the copy is
+    written as another type (web W110), else the name as it is."""
+    stem, dot, ending = name.rpartition(".")
+    written = WRITTEN_AS.get(f".{ending.lower()}") if dot and stem else None
+    return f"{stem}{written}" if written else name
+
+
 def _words(image: Image.Image, lang: str) -> list[tuple[str, tuple[int, int, int, int]]]:
     """(text, box) of each word Tesseract reads, in reading order. The text gets
-    the same digit normalization as extraction's."""
+    the same digit normalization as extraction's. gap T107: Tesseract is given the same
+    image as when the scan read the text (tesseract_input); a box read on an enlarged
+    image is brought back to the original's pixels, rounded outwards."""
     import pytesseract
 
-    data = pytesseract.image_to_data(image.convert("RGB"), lang=lang, timeout=30,
+    prepared, factor = tesseract_input(image)
+    data = pytesseract.image_to_data(prepared, lang=lang, timeout=30,
                                      output_type=pytesseract.Output.DICT)
     return [
-        (text.translate(_DEVANAGARI_DIGITS), (left, top, left + width, top + height))
+        (text.translate(_DEVANAGARI_DIGITS),
+         (left // factor, top // factor, -(-(left + width) // factor),
+          -(-(top + height) // factor)))
         for text, left, top, width, height in zip(
             data["text"], data["left"], data["top"], data["width"], data["height"])
         if text.strip()
@@ -128,12 +164,18 @@ def redact_image(data: bytes, spans: "Iterable[Span]", extension: str, expected:
     check_source(expected, texts, (span.locus for span in ordered))
 
     frames, boxes = [], {}
+    timing: dict[str, Any] = {}  # web W122: an animation's looping and each frame's timing
+    durations: list[int] = []
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(io.BytesIO(data)) as image:
+                timing = {"loop": image.info["loop"]} if "loop" in image.info else {}
                 for index in range(getattr(image, "n_frames", 1)):
                     image.seek(index)
+                    image.load()  # a WEBP frame's duration is known once it is loaded
+                    if isinstance(image.info.get("duration"), (int, float)):
+                        durations.append(int(image.info["duration"]))
                     # Pixels only: a fresh image carries none of the original's metadata.
                     frame = Image.new("RGB", image.size)
                     frame.paste(image.convert("RGB"))
@@ -147,14 +189,22 @@ def redact_image(data: bytes, spans: "Iterable[Span]", extension: str, expected:
     except Exception:
         raise RedactionError("image_unreadable") from None
 
+    written = IMAGE_FORMATS[copy_extension(extension)]
+    if len(frames) > 1 and written == "JPEG" and extension in WRITTEN_AS:
+        raise RedactionError("image_sequence_not_supported")  # web W110: a JPEG holds one
     buffer = io.BytesIO()
-    options: dict[str, Any] = {"quality": 95} if IMAGE_FORMATS[extension] == "JPEG" else {}
+    options: dict[str, Any] = ({"quality": 95} if written == "JPEG"
+                               else {"lossless": True} if written == "WEBP" else {})
     if len(frames) > 1:
         options.update(save_all=True, append_images=frames[1:])
-    frames[0].save(buffer, format=IMAGE_FORMATS[extension], **options)
+        if written in ("GIF", "WEBP"):
+            options.update(timing)
+            if len(durations) == len(frames):
+                options["duration"] = durations
+    frames[0].save(buffer, format=written, **options)
     output = buffer.getvalue()
 
-    _verify(output, boxes, lang, lossy=IMAGE_FORMATS[extension] == "JPEG")
+    _verify(output, boxes, lang, lossy=written in NEAR_BLACK)
     return Redacted(data=output, masked=len(ordered), removals=list(IMAGE_REMOVALS))
 
 

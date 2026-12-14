@@ -10,7 +10,7 @@
           "path": "csv/row/2",
           "precision": "structural"
         },
-        "detector": "rules/0.5.0",
+        "detector": "rules/0.6.0",
         "end": 34,
         "entity": "EMAIL",
         "internal_label": "CONFIDENTIAL",
@@ -160,7 +160,7 @@
           "path": "csv/row/2",
           "precision": "structural"
         },
-        "detector": "rules/0.5.0",
+        "detector": "rules/0.6.0",
         "end": 54,
         "entity": "PHONE",
         "internal_label": "CONFIDENTIAL",
@@ -331,7 +331,7 @@
           "path": "text",
           "precision": "structural"
         },
-        "detector": "rules/0.5.0",
+        "detector": "rules/0.6.0",
         "end": 22,
         "entity": "EMAIL",
         "internal_label": "CONFIDENTIAL",
@@ -481,7 +481,7 @@
           "path": "text",
           "precision": "structural"
         },
-        "detector": "rules/0.5.0",
+        "detector": "rules/0.6.0",
         "end": 59,
         "entity": "PHONE",
         "internal_label": "CONFIDENTIAL",
@@ -631,7 +631,7 @@
           "path": "text",
           "precision": "structural"
         },
-        "detector": "rules/0.5.0",
+        "detector": "rules/0.6.0",
         "end": 39,
         "entity": "US_SSN",
         "internal_label": "RESTRICTED",

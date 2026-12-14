@@ -9,6 +9,7 @@ import { Findings } from "./pages/Findings";
 import { Detection } from "./pages/Detection";
 import { Inventory } from "./pages/Inventory";
 import { InventorySystem } from "./pages/InventorySystem";
+import { InventoryUploads } from "./pages/InventoryUploads";
 import { Lookup } from "./pages/Lookup";
 import { Overview } from "./pages/Overview";
 import { Policies } from "./pages/Policies";
@@ -18,6 +19,7 @@ import { RedactionPreview } from "./pages/RedactionPreview";
 import { PreScanStyle, RedactionStyle } from "./pages/RedactionStyle";
 import { Reports } from "./pages/Reports";
 import { Sources } from "./pages/Sources";
+import { SourceScan } from "./pages/SourceScan";
 import { ScanProgress } from "./pages/ScanProgress";
 import { ScanResults } from "./pages/ScanResults";
 import { RunningScans } from "./pages/RunningScans";
@@ -32,6 +34,7 @@ export const ROUTES = {
   detection: "/detection",  // web W65: the Detection page
   inventory: "/inventory",  // web W63
   inventorySystem: "/inventory/sources/:name",  // web W63: one system's objects
+  inventoryUploads: "/inventory/uploads",  // web W114: the uploaded files as one place
   findings: "/findings",  // web W25
   reports: "/reports",  // web W21
   redaction: "/redaction",  // web W28
@@ -40,6 +43,7 @@ export const ROUTES = {
   lookup: "/lookup",  // web W56 (redesign E3): admins
   runningScans: "/scans",
   upload: "/scans/new",
+  sourceScan: "/scans/new/source",  // web W113: a source scan's Configure and Scan steps
   configure: "/scans/:id/configure",
   style: "/scans/:id/redaction",  // web W32 (K19): the redaction job, after detection
   progress: "/scans/:id",
@@ -63,6 +67,7 @@ export function App() {
           <Route path={ROUTES.detection} element={<Detection />} />
           <Route path={ROUTES.inventory} element={<Inventory />} />
           <Route path={ROUTES.inventorySystem} element={<InventorySystem />} />
+          <Route path={ROUTES.inventoryUploads} element={<InventoryUploads />} />
           <Route path={ROUTES.findings} element={<Findings />} />
           <Route path={ROUTES.reports} element={<Reports />} />
           <Route path={ROUTES.redaction} element={<Redaction />} />
@@ -71,6 +76,7 @@ export function App() {
           <Route path={ROUTES.lookup} element={<Lookup />} />
           <Route path={ROUTES.runningScans} element={<RunningScans />} />
           <Route path={ROUTES.upload} element={<Upload />} />
+          <Route path={ROUTES.sourceScan} element={<SourceScan />} />
           <Route path={ROUTES.configure} element={<Configure />} />
           <Route path={ROUTES.style} element={<RedactionStyle />} />
           <Route path="/scans/:id/style" element={<PreScanStyle />} />  {/* web W86: the wizard's step 3 */}

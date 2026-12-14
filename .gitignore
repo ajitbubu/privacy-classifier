@@ -49,3 +49,9 @@ web/tsconfig.tsbuildinfo
 .mypy_cache/
 .coverage
 .coverage.*
+
+# playwright test artifacts
+web/test-results/
+
+.playwright-metadata/
+

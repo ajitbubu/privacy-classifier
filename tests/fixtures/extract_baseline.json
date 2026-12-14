@@ -5011,7 +5011,7 @@
    ],
    "skipped": [],
    "warnings": [
-    "DOCX images, text boxes, comments, footnotes, tracked changes, metadata, and some drawing content are not comprehensively analyzed. Linked headers or merged cells can produce duplicate findings."
+    "DOCX pictures are read with OCR. Text boxes, comments, footnotes, tracked changes, metadata, and some drawing content are not comprehensively analyzed. Linked headers or merged cells can produce duplicate findings."
    ]
   }
  ],

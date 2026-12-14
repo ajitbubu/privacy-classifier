@@ -50,6 +50,39 @@ def running_id(store):
     return run["id"]
 
 
+def test_sap_run_history_exposes_only_whitelisted_connector_counters(env):  # noqa: F811
+    store, _ = env
+    source_id = store.ensure_source("sap telemetry", "s4hana")
+    run_id, lease = store.start_run(source_id, {}, {}, stale_after_ms=60_000)
+    assert lease is not None
+    store.finish_run(lease, "completed", {"connector": {
+        "http_requests": 17, "http_failures": 2, "throttled_retries": 1,
+        "auth_renewals": 1, "cursor_expired_restarts": 1,
+        "provider_budget_wait_ms": 1_250, "provider_budget_deferrals": 1,
+        "throttle_retry_wait_ms": 2_500,
+        "endpoint": "https://example.invalid", "raw_record": "synthetic-secret",
+    }})
+    row = next(row for row in store.source_runs(0)[0] if row["id"] == run_id)
+    assert row["sap_telemetry"] == {
+        "http_requests": 17, "http_failures": 2, "throttled_retries": 1,
+        "auth_renewals": 1, "cursor_expired_restarts": 1,
+        "provider_budget_wait_ms": 1_250, "provider_budget_deferrals": 1,
+        "throttle_retry_wait_ms": 2_500,
+    }
+
+    hana_source = store.ensure_source("HANA telemetry", "sql")
+    hana_id, hana_lease = store.start_run(hana_source, {}, {}, stale_after_ms=60_000)
+    assert hana_lease is not None
+    store.finish_run(hana_lease, "completed", {"connector": {
+        "provider_budget_wait_ms": 750, "provider_budget_deferrals": 1,
+        "database_url": "hana://user:password@internal.example",
+    }})
+    hana = next(row for row in store.source_runs(0)[0] if row["id"] == hana_id)
+    assert hana["sap_telemetry"] == {
+        "provider_budget_wait_ms": 750, "provider_budget_deferrals": 1,
+    }
+
+
 # web W41: Pause between files; the files read keep their results; Resume asks for the
 # folder again, and the new run skips what it already read and goes on
 def test_pause_then_resume_goes_on_from_the_files_not_read(env, share, monkeypatch):  # noqa: F811

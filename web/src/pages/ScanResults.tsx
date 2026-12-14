@@ -37,7 +37,7 @@ import type { Catalog, Counts, OutcomeCounts, Results, Scan } from "../api/types
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { errorCopy } from "../copy/errors";
-import { reasonCopy } from "../copy/reasons";
+import { outcomeCopy, reasonCopy } from "../copy/reasons";
 import { Badge, Button, StatCard, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TabsList, TabsTrigger } from "../ds";
 import { formatBytes, formatDate, formatDateTime, formatDuration, formatTime } from "../format";
 import { usePoll } from "../hooks/usePoll";
@@ -153,6 +153,18 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
   // web W32 (K19): a redaction job can start (again, with another style) whenever there are findings.
   const canRedact = filesPresent && totals.detected > 0 && !redacting && IDLE.has(scan.state) && scan.state !== "draft";
   const anyDownload = files.some((f) => f.downloadable);
+  // web W107: a finished run's files, the ones with a redacted copy, and why the rest have none
+  const finished = run?.state === "completed" || run?.state === "failed";
+  const runFiles = files.filter((f) => f.outcome !== "awaiting");
+  const redactedFiles = runFiles.filter((f) => f.outcome === "verified").length;
+  const left = runFiles.filter((f) => f.outcome === "failed" || f.outcome === "not_redacted");
+  // gap T146: files refused by different checks are told apart
+  const whyLeft = [...left.reduce((by, f) => {
+    const copy = outcomeCopy(f.outcome_reason ?? "not_redacted", f.outcome_detail);
+    const seen = by.get(copy.text);
+    return by.set(copy.text, { copy, n: (seen?.n ?? 0) + 1 });
+  }, new Map<string, { copy: { text: string; fix: string }; n: number }>()).values()];
+  const plural = (n: number, word: string) => (n === 1 ? word : `${word}s`);
   const level = MODE_NAMES[scan.config.mode ?? "balanced"];
   const typeOf = (entity: string) => catalog?.data_types.find((t) => t.id === entity);
   const typeName = (entity: string) => typeOf(entity)?.name ?? entity;
@@ -270,6 +282,26 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
           <ShieldCheck aria-hidden="true" />
           <span style={{ flex: 1 }}><strong>Redacting… {run.files_done} of {run.files_total} files</strong>
             <span style={{ display: "block" }}>Downloads unlock when the run finishes.</span></span>
+        </div>
+      )}
+      {run && finished && (
+        // web W107: how the finished run ended, and why a file has no redacted copy
+        <div className={`banner ${left.length || run.state === "failed" ? "banner-warn" : "banner-info"}`}
+             role="status" aria-label="Redaction">
+          {left.length || run.state === "failed" ? <CircleAlert aria-hidden="true" /> : <ShieldCheck aria-hidden="true" />}
+          <span style={{ flex: 1 }}>
+            <strong>{run.state === "failed" ? "The redaction job stopped before it finished."
+              : left.length === 0 ? `Redaction complete: ${redactedFiles} of ${runFiles.length} ${plural(runFiles.length, "file")} redacted and checked.`
+              : redactedFiles === 0 ? "Redaction finished, but no file could be redacted, so there is nothing to download."
+              : `Redaction finished: ${redactedFiles} of ${runFiles.length} ${plural(runFiles.length, "file")} redacted. ${left.length} couldn't be:`}</strong>
+            {whyLeft.map(({ copy, n }) => (
+              <span key={copy.text} style={{ display: "block" }}>
+                {n} {plural(n, "file")}: {copy.text}. <span className="muted">{copy.fix}</span></span>
+            ))}
+          </span>
+          {left.length > 0 && (
+            <Button variant="outline" size="sm" as={Link} to={`/scans/${scan.id}/results?tab=files`}>See Each File</Button>
+          )}
         </div>
       )}
       {partial && (
@@ -606,7 +638,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
                   <TableCell style={{ whiteSpace: "normal", minWidth: 200 }}>
                     <StatusBadge spec={OUTCOME[f.outcome]} />
                     {f.outcome_reason && f.outcome_reason !== "nothing_to_redact" && (
-                      <span className="muted cell-sub">{reasonCopy(f.outcome_reason).text}</span>
+                      <span className="muted cell-sub">{outcomeCopy(f.outcome_reason, f.outcome_detail).text}</span>
                     )}
                     {(f.not_redacted > 0 || f.awaiting > 0) && (
                       <span className="muted cell-sub">
@@ -640,7 +672,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
       </div>}
 
       {tab === "redacted" && <div role="tabpanel" id="panel-redacted" aria-labelledby="tab-redacted" className="tab-panel">
-      {can("reviewer") ? <RedactedLog scanId={scan.id} results={results} typeName={typeName} /> : <>
+      {can("reviewer") ? <RedactedLog scanId={scan.id} results={results} typeName={typeName} categoryOf={categoryOf} /> : <>
       <RoleBanner need="reviewer" what="The per-value Redacted Log" />
       {log.length === 0 && <p className="card section-pad muted" style={{ margin: 0 }}>Nothing is redacted yet: a redaction job's results appear here once it finishes.</p>}
       {log.length > 0 && (

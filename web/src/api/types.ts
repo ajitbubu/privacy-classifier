@@ -71,15 +71,16 @@ export interface Scan {
   error_code: string | null; config: ScanConfig; files?: ScanFile[];
   /** PRD P3, P8: active scanning time so far and the start of the running segment, if any. */
   active_ms?: number; segment_started_ms?: number | null;
-  /** List view only: finished files and findings in them (only ever rise). */
-  progress?: { files_finished: number; findings: number };
+  /** List view only: finished files and findings in them (only ever rise), and the percent
+   *  the scan's own page shows (web W98). */
+  progress?: { files_finished: number; findings: number; percent: number };
   /** PRD S7, V7: the timeline, oldest first (the scan's own view only). */
   events?: ScanEvent[];
 }
 /** PRD S7: one control action or outcome. actor is null when the scan itself changed state. */
 export interface ScanEvent {
   action: "started" | "pause_requested" | "paused" | "resumed" | "stop_requested" | "stopped"
-    | "cancelled" | "completed" | "failed" | "rescan" | "rescan_remaining" | "original_viewed"
+    | "cancelled" | "completed" | "failed" | "rescan" | "rescan_remaining" | "original_viewed" | "values_viewed"
     | "redaction_style_set" | "files_deleted" | "file_retried"
     | "redacted_log_viewed" | "redacted_log_exported"  // web W13
     | "auto_stopped";  // web W17 (PRD S6)
@@ -215,6 +216,22 @@ export interface LookupResult {
   entity: string; matches: LookupMatch[]; awaiting_rescan: string[];
   uploads: LookupUpload[]; uploads_awaiting_rescan: { scan_id: string; scan: string }[];
 }
+/** web W112: one person by several identifiers, answered by place. also_found: the other data types
+ *  the place holds (the place's, not proven this person's). */
+export interface PersonPlaceSource {
+  kind: "source"; source: string; asset_id: string; locator: string; coverage: string; matched: string[];
+  finding_ids: string[]; status: LookupMatch["status"]; suppressed: boolean; also_found: string[];
+}
+export interface PersonPlaceUpload {
+  kind: "upload"; scan_id: string; scan: string; file_id: string; file: string; matched: string[];
+  places: number; also_found: string[];
+}
+export interface PersonResult {
+  identifiers: { entity: string; sources: number; upload_files: number }[];
+  places: (PersonPlaceSource | PersonPlaceUpload)[];
+  summary: { sources: number; source_places: number; upload_scans: number; upload_files: number; data_types: string[] };
+  awaiting_rescan: string[]; uploads_awaiting_rescan: { scan_id: string; scan: string }[];
+}
 export interface LookupRecord { actor: string; entity: string; matches: number; looked_up_ms: number }
 
 export interface OutcomeCounts { detected: number; redacted: number; not_redacted: number; awaiting: number }
@@ -232,6 +249,8 @@ export interface Results {
                      coverage_reasons: CoverageReason[]; error_code: string | null;
                      outcome: "awaiting" | "queued" | "running" | "verified" | "not_redacted" | "failed";
                      outcome_reason: string | null; downloadable: boolean; extension?: string;
+                     /** gap T146: which check refused the copy, a fixed code (missing before it). */
+                     outcome_detail?: string | null;
                      /** web W14 (PRD R7): what the re-scan of a refused copy still found (missing
                       *  in counts saved before W14). A data type and place, never a value. */
                      residuals?: Residual[] })[];
@@ -255,6 +274,8 @@ export interface Results {
 export interface RedactedLogRow {
   id: string; entity: string; shape: string | null; masked_output: string | null;
   file_id: string; file: string; locus: string; style: Style | null;
+  /** web W101: the place in words ("Page 4"). */
+  place?: string;
   drawn: "text" | "boxes" | "removed"; redacted_ms: number | null; approved_by: string;
 }
 export interface RedactedLog {
@@ -262,7 +283,7 @@ export interface RedactedLog {
   run: { id: string; approved_by: string; approved_ms: number } | null;
   files_state: "present" | "deleting" | "deleted" | null;
 }
-export interface RedactedLogQuery { entity?: string; file_id?: string; style?: Style; offset?: number }
+export interface RedactedLogQuery { entity?: string; file_id?: string; style?: Style; q?: string; offset?: number }
 
 /** web W33 (K20): a detection in a file's text. Offsets are into its section's text. */
 export interface DocumentSpan {
@@ -310,6 +331,11 @@ export interface SourceRun {
   error_code: string | null;
   /** Why a run ended early: "requested" (someone paused or stopped it) or "uploads_first". */
   reason: string | null;
+  /** SAP protocol counters only; provider URLs, records, and arbitrary connector metadata are excluded. */
+  sap_telemetry?: { http_requests?: number; http_failures?: number; throttled_retries?: number;
+                    auth_renewals?: number; cursor_expired_restarts?: number;
+                    provider_budget_wait_ms?: number; provider_budget_deferrals?: number;
+                    throttle_retry_wait_ms?: number } | null;
   /** The worker runs this source, so Resume can ask for it again. */
   resumable: boolean;
   /** web W92: running, but no worker is behind it (killed or restarted): only Stop helps, at once. */
@@ -342,13 +368,22 @@ export type AttentionItem =
   | { kind: "source_failed"; tone: "destructive"; source_id: string; source_name: string;
       error_code: string | null }
   | { kind: "scan_failed"; tone: "destructive"; scan_id: string; scan_name: string }
-  | { kind: "secrets"; tone: "warning"; items: number; values: number };
+  | { kind: "secrets"; tone: "warning"; items: number; values: number }
+  /** web W117: sources with no owner; source_name is the first by name. */
+  | { kind: "no_owner"; tone: "warning"; count: number; source_name: string }
+  /** web W129: no policy file (or one that can't be used), so no element has a tag */
+  | { kind: "policy_not_set"; tone: "warning"; status: "not_set" | "error"; code?: string };
 
 export interface Overview {
   generated_ms: number;
+  /** web W117: the newest finished upload scan or source read; null before any. */
+  last_scan_ms: number | null;
   weeks: { start_ms: number; found: number; redacted: number }[];
   uploads: { found: number; redacted: number; not_redacted: number; awaiting: number; files: number };
-  sources: { connected: number; failing: number; assets_scanned: number; values: number };
+  sources: { connected: number; failing: number; assets_scanned: number; values: number;
+             /** web W129: applications holding a connected source, sources by hosting, and the
+              *  standing values by the week first found (the weeks' order) */
+             applications: number; hosting: Record<Hosting | "not_set", number>; new_by_week: number[] };
   categories: { id: OverviewCategory; found: number; redacted: number; source_values: number }[];
   /** region: web W83, where the pack's law is from (catalog.PACK_REGIONS). */
   regulations: { id: string; label: string; region?: string | null; found: number; redacted: number; upload_scans: number;
@@ -356,11 +391,40 @@ export interface Overview {
   hotspots: { kind: "upload" | "source"; id: string; name: string; source_kind: string;
               unit: "items" | "values"; unredacted: number; top_category: OverviewCategory | null;
               risk: Risk }[];
-  active_scans: { count: number; scans: { id: string; name: string; state: ScanState;
-                                          files_finished: number; files_total: number }[] };
+  /** web W98: percent as the scan's page reads; web W100: a connected source's scan too (its
+   *  assets read of those listed; files_* are its assets). */
+  active_scans: { count: number; scans: { kind: "upload" | "source"; id: string; name: string; state: ScanState;
+                                          source_kind?: string; files_finished: number; files_total: number;
+                                          percent: number }[] };
   attention: AttentionItem[];
   truncated: boolean;
+  /** web W111: connected sources by family, families in use only (dashboard.FAMILIES). */
+  source_families: { id: SourceFamily; count: number }[];
+  /** web W111: the inventory's objects (a mailbox is one) and the counted uploads' files. */
+  objects: { total: number; from_sources: number; upload_files: number;
+             shapes: { id: ObjectShape; count: number }[];
+             /** web W117: by the inventory's object type (table, file, mailbox...), most first. */
+             types: { id: string; count: number }[] };
+  /** web W111: objects by how their latest read went; sampled is never "in full". */
+  discovery: { total: number; read_in_full: number; sampled: number; partly_read: number; not_read: number };
+  /** web W129: data elements (a table's columns), listed and read; tables only */
+  elements: { tables: number; listed: number; read: number };
+  /** web W120: the organization or department the source figures are narrowed to; uploads
+   *  belong to no application and are left out then. null: everything. */
+  scope: { organization: string | null; department: string | null; applications: number; sources: number } | null;
+  /** web W120: each application with a connected source in scope, most values first, then the
+   *  sources in none (id null); values in the sources' latest reads, by category. */
+  by_application: ApplicationValues[];
 }
+export interface ApplicationValues {
+  id: string | null; name: string | null; organization: string | null; department: string | null;
+  sources: number; values: number; categories: { id: OverviewCategory; count: number }[];
+  top_category: OverviewCategory | null; risk: Risk | null;
+}
+
+export type SourceFamily = "relational" | "file_storage" | "enterprise_apps" | "email_chat" | "non_relational"
+  | "mainframe_legacy" | "other";
+export type ObjectShape = "structured" | "semi_structured" | "unstructured" | "mixed" | "unknown";
 
 /** web W25: findings across uploads (items) or across sources (values); never mixed (K15). */
 export type FindingScope = "uploads" | "sources";
@@ -385,12 +449,17 @@ export interface FindingsPage {
   type_counts?: { entity: string; name: string; category: OverviewCategory; count: number }[];
   sources: { id: string; name: string }[];
   packs: { id: string; label: string }[];
-  total: number; offset: number; limit: number; rows: FindingRow[]; truncated: boolean;
+  /** offset is null on a page asked by `after` (gap T132): its place is not counted. */
+  total: number; offset: number | null; limit: number; rows: FindingRow[]; truncated: boolean;
+  /** gap T132: the row to ask after for the next page; null on a last page. */
+  next_after?: string | null;
 }
 
 export interface FindingQuery {
   scope: FindingScope; status: FindingTab; category?: string; pack?: string; source?: string;
   q?: string; offset?: number;
+  /** gap T132: a row's id: the page of rows after it (keyset). */
+  after?: string;
 }
 
 export interface FindingDetail extends FindingRow {
@@ -408,9 +477,13 @@ export interface ScanScheduleSpec {
 /** web W22: a scheduled source as the Scans and Sources pages show it (read-only). */
 export interface SourceView {
   id: string; name: string; kind: string; created_ms: number;
-  status: "ok" | "failing" | "never_run";
+  status: "ok" | "partial" | "failing" | "never_run";
   latest_run: { status: string; error_code: string | null; started_ms: number;
                 finished_ms: number | null; kind: string | null } | null;
+  /** Most recent explicit Test Connection probe, with no credentials or error payload. */
+  latest_test: { ok: boolean; created_ms: number } | null;
+  /** Finish time of the most recent fully completed scan; partial and failed runs do not advance it. */
+  last_completed_ms: number | null;
   schedule: { interval_minutes: number | null; hint: string | null; watch: boolean;
               full_rescan_every: number | null;
               /** web W93: a saved source's dated schedule */
@@ -425,6 +498,17 @@ export interface SourceView {
   job_file: boolean; scheduler_running: boolean;
   /** web W23: a saved source's schedule switch; null for a job file's (the file's). */
   schedule_on: boolean | null;
+}
+
+/** web W113: one Scan Now's choices (jobs.ScanOptions): only these objects, read even when
+ *  unchanged, attached files on or off, only these data types. Left out: the source's own. */
+export interface ScanChoices {
+  objects?: string[]; full_read?: boolean; files?: boolean; data_types?: string[];
+}
+/** web W113: what a scan of a source may choose from (masked names; rows for a table read before). */
+export interface ScanObjects {
+  objects: { name: string; object_type: string; rows: number | null }[]; total: number;
+  choosable: boolean; reason: "mail" | "too_many" | null;
 }
 
 /** web W24: one field of a connector's form, as GET /v1/source-forms describes it. */
@@ -513,6 +597,7 @@ export type InventoryRisk = "RESTRICTED" | "CONFIDENTIAL" | "column_names_only" 
 export type InventoryCoverageClass = "failed" | "partial" | "metadata_only" | "sampled" | "complete";
 export interface InventoryType {
   entity: string; name: string; category: string;
+  count: number;  // web W115: standing findings of this type (0 when from column names)
   unverified: boolean;  // seen only in an earlier read; the latest read was incomplete
   from_column_names: boolean;  // suggested by a column name; never a detection
 }
@@ -530,7 +615,29 @@ export interface InventorySystem {
   risk: InventoryRisk | null; types: InventoryType[]; needs_action: number; regulations: string[];
   owner: InventoryOwner | null; coverage: InventoryCoverage | null; objects: number;
   newest_ms: number | null; oldest_ms: number | null;
+  /** web W114: its family, the shape most of its objects have, and the sizes its connector
+   *  recorded (null when none did: a table's size is never guessed), from `sized` objects */
+  family: SourceFamily; shape: string | null; size_bytes: number | null; sized: number;
+  /** web W119: the application an admin put it in, where it is hosted (an admin's value, else
+   *  one its connector makes certain: hosting_derived) and where its data resides */
+  application: { id: string; name: string; organization: string | null; department: string | null } | null;
+  hosting: Hosting | null; hosting_derived: boolean; residency: string | null;
+  /** web W130: its tables' columns (data elements), listed and read; null when it holds no table */
+  elements: { tables: number; listed: number; read: number } | null;
+  /** web W132: on a source's own page, its objects with findings needing action and with none */
+  found?: FoundCounts | null;
 }
+/** web W119: where a source is hosted (store.HOSTINGS) */
+export type Hosting = "on_prem" | "cloud" | "this_computer";
+/** web W119: a group of sources an admin names, with the organization and department it serves */
+export interface Application {
+  id: string; name: string; organization: string | null; department: string | null; owner: string | null;
+  sources: number;
+}
+export interface ApplicationBody {
+  name: string; organization: string | null; department: string | null; owner: string | null;
+}
+export interface SourceContext { application_id: string | null; hosting: Hosting | null; residency: string | null }
 export interface InventoryGroups {
   by: string; overlap: boolean; items: { id: string; count: number; systems?: string[] }[];
 }
@@ -552,16 +659,96 @@ export interface InventoryObject {
   key: string; name: string; object_type: string; shape: string; risk: InventoryRisk;
   types: InventoryType[]; needs_action: number; regulations: string[]; coverage: InventoryCoverage;
   newest_ms: number | null; oldest_ms: number | null; messages: number | null;
+  size_bytes: number | null; records: number | null;  // web W114: as the connector recorded them
+  last_run: string | null;  // web W131: the run of its newest read
+  elements: { listed: number; read: number } | null;  // web W132: a table's columns, else null
+  sap_read: SapReadDetails | null;
+}
+export interface SapReadDetails {
+  product: string; contract_version?: string; mode?: string; bounded?: boolean; resumable?: boolean;
+  resume_key_required?: boolean;
+  resume_strategy?: string; consistent_snapshot?: boolean; partitioning?: string;
+  checkpoint_available?: boolean;
+  consistency?: "best_effort" | "consistent"; record_identity_available?: boolean;
+  records_without_identity?: number;
+}
+/** web W121: one data object's elements (a column or field path and data type; a file's data
+ *  types), how each is confirmed and its tag from the policy file; never a value */
+export type ElementConfirmed = "check" | "reviewer";
+export type ElementDecision = "confirmed" | "rejected";
+export interface ElementRow {
+  path: string; entity: string; name: string; category: OverviewCategory; values: number;
+  unverified: boolean; confirmed: ElementConfirmed | null; tag: string | null;
+  review: { decision: ElementDecision; reason: string | null; by: string; at_ms: number } | null;
+  new_since_rejected: boolean;
+}
+export interface ElementPolicy { status: "not_set" | "set" | "error"; code?: string }
+export interface ObjectElements {
+  object: { key: string; name: string; object_type: string; shape: string };
+  source: { name: string; kind: string; policy_source_type: string };
+  figures: { detected: number; identified: number; confirmed: number; confirmed_by_check: number;
+             confirmed_by_reviewer: number; rejected: number; tagged: number | null };
+  policy: ElementPolicy; elements: ElementRow[];
+}
+export interface ElementReviewBody {
+  object: string; path: string; entity: string; decision: ElementDecision | "none"; reason?: string;
+}
+/** web W115: an object's discovery status (inventory.STATUSES) */
+export type InventoryStatus = "discovered" | "partly_read" | "failed";
+/** web W114: the Data Objects tab, every object of the scanned systems; web W115: with the
+ *  page's findings */
+export interface InventoryAnyObject {
+  system: string; source_id: string; kind: string; key: string; name: string; object_type: string;
+  shape: string; size_bytes: number | null; records: number | null; coverage: InventoryCoverage;
+  newest_ms: number | null; messages: number | null; last_run: string | null;  // web W131
+  risk: InventoryRisk; types: InventoryType[]; needs_action: number; sap_read: SapReadDetails | null;
+}
+export interface InventoryObjectsPage {
+  objects: InventoryAnyObject[]; total: number; offset: number; page: number;
+  statuses: Record<InventoryStatus, number>;  // web W115: under every filter but the status
+}
+/** web W114: the uploaded files, a place of their own; findings are items (web K15) */
+export type UploadCoverage = "scanned" | "partial" | "not_scanned" | "failed";
+export interface InventoryUploadFile {
+  file_id: string; scan_id: string; scan_name: string; name: string; shape: string;
+  size_bytes: number; coverage: UploadCoverage; findings: number | null; scanned_ms: number | null;
+  /** web W132: its items by data type, most first */
+  types: { entity: string; name: string; category: OverviewCategory; count: number }[];
+}
+/** web W132: objects with findings needing action ("yes") and with none ("no") */
+export type FoundCounts = Record<"yes" | "no", number>;
+export interface InventoryUploadsPage {
+  summary: { files: number; scans: number; size_bytes: number; findings: number; shape: string | null;
+             coverage: Record<UploadCoverage, number>;
+             by_category: Partial<Record<OverviewCategory, number>>; found: FoundCounts };  // web W132
+  found_counts: FoundCounts; searched: number;  // web W132: under the search (found or none: scanned files)
+  files: InventoryUploadFile[]; total: number; offset: number; page: number;
 }
 export interface InventorySystemPage {
   system: InventorySystem; objects: InventoryObject[]; total: number; offset: number; page: number;
   groups: InventoryGroups | null;
+  statuses: Record<InventoryStatus, number>;  // web W115
+  found_counts: FoundCounts;  // web W132: under every filter but found
+  extensions: { extension: string; count: number }[];  // web W132: the source's files by extension
 }
 export interface InventoryQuery {
   type?: string[]; kind?: string; shape?: string; object_type?: string; regulation?: string;
   q?: string; high_risk?: boolean; not_fully_read?: boolean; group?: string; value?: string;
   offset?: number;
+  limit?: number;  // web W114: rows per page
+  tab?: "objects" | "applications";  // web W114, W119: the list's tab (the page's own; the API ignores it)
+  status?: InventoryStatus;  // web W115: one discovery status
+  system?: string;  // web W115: the Data Objects tab's source
+  family?: string; health?: string;  // web W115: the Data Sources tab's own filters (the page's)
+  view?: "ownership" | "all";  // web W115: the Data Sources tab's columns (the page's)
+  /** web W119: an application id or "none", an organization, a department, a hosting or "not_set" */
+  application?: string; organization?: string; department?: string; hosting?: Hosting | "not_set";
+  /** web W130: the Data Sources tab's order (the page's): a column and its direction */
+  sort?: SourceSort; dir?: "asc" | "desc";
+  /** web W132: a source's objects with findings found or none, of a category, of an extension */
+  found?: "yes" | "no"; category?: OverviewCategory; ext?: string;
 }
+export type SourceSort = "confidential" | "coverage" | "elements";
 
 /** gap T74: Detection Preview before the scan: one file's first place as shapes, each
  *  candidate with the levels that keep it (the browser narrows to the person's choices). */
@@ -569,9 +756,18 @@ export interface DetectionCandidate {
   segment_id: string; start: number; end: number; entity: string; type_name: string; category: string;
   source: "rules" | "model"; score: number | null; validation: string; review: boolean;
   kept: { strict: boolean; balanced: boolean; broad: boolean };
+  /** web W97: its boxes on the page (fractions); empty when not drawn there. */
+  rects: PageRect[];
 }
 export interface DetectionPreview {
   file_id: string; name: string; place: string | null; more_places: boolean; read_from_image: boolean;
-  sections: { segment_id: string; where: string; text: string }[];
-  candidates: DetectionCandidate[]; unavailable_reason: string | null;
+  /** web W103: the parts a person can pick (pages, sheets...), and which this is */
+  places: string[]; place_index: number;
+  /** `original`: web W97, a text format's original, only when a reviewer asked. */
+  sections: { segment_id: string; where: string; text: string; original?: string }[];
+  candidates: DetectionCandidate[];
+  /** web W97: a PDF's or image's first page as a picture (base64 JPEG), values painted out unless asked. */
+  page: { page: number; pages: number | null; method: string | null; before: string | null;
+          unavailable_reason: string | null } | null;
+  unavailable_reason: string | null;
 }

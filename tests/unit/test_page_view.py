@@ -6,6 +6,7 @@ import base64
 import io
 import json
 import shutil
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -17,6 +18,7 @@ from test_redact_pdf import build, text_stream
 import pii_app.api.routes as api
 from pii_app.audit.keys import KeyRing
 from pii_app.pipeline import Pipeline
+from pii_app.schema import ScanError
 from pii_app.settings import Settings
 from pii_app.transform import pages as module
 from pii_app.transform.redact import RedactionError
@@ -134,11 +136,50 @@ def test_a_pdf_page_read_as_text(client):  # noqa: F811
     assert page_of(client, scan_id, 2).json()["unavailable_reason"] == "page_not_found"
 
 
+def inked(image: Image.Image, rect) -> bool:
+    """Some dark pixel inside the box: the value's own text is there."""
+    w, h = image.size
+    box = image.crop((int(rect[0] * w), int(rect[1] * h), int(rect[2] * w), int(rect[3] * h))).convert("L")
+    return box.getextrema()[0] < 100
+
+
+# web W95 (K1 departure): a reviewer who asks gets the page with its found values as the file
+# has them; the copy still blacks out what is redacted, and a kept value is left as it is
+def test_the_values_are_shown_only_when_asked_and_recorded(client):  # noqa: F811
+    pdf = build([text_stream([f"Email: {EMAIL}", f"Phone: {PHONE}"])])
+    scan_id = scanned(client, [("letter.pdf", pdf)])
+    masked = page_of(client, scan_id).json()
+    email = next(d for d in masked["detections"] if d["entity"] == "EMAIL")
+    assert not any(inked(picture(masked["before"]), rect) for rect in email["rects"])
+    assert ("values_viewed", "alex") not in events(client, scan_id)
+
+    response = page_of(client, scan_id, values="true")
+    body = response.json()
+    assert body["unavailable_reason"] is None, body
+    assert EMAIL not in response.text  # in the picture only, never as text
+    email = next(d for d in body["detections"] if d["entity"] == "EMAIL")
+    assert email["shape"] == "XXXX.XXXXXX@XXXXXXX.XXX"
+    before, after = picture(body["before"]), picture(body["after"])
+    for rect in email["rects"]:
+        assert inked(before, rect)  # the value as the file has it
+        assert dark(centre(after, rect))  # the copy's black box
+    assert ("values_viewed", "alex") in events(client, scan_id)
+
+    assert client.put(f"/v1/upload-scans/{scan_id}/decisions/types/EMAIL",
+                      json={"decision": "keep", "reason": "Shared inbox"},
+                      headers=NAMED).status_code == 200
+    kept = page_of(client, scan_id, values="true").json()
+    email = next(d for d in kept["detections"] if d["entity"] == "EMAIL")
+    assert all(inked(picture(kept["after"]), rect) for rect in email["rects"])  # left as it is
+
+
 # web W40, K6: the page is the original: reviewers and admins only, named
 def test_a_viewer_or_a_shared_key_cannot_see_the_page(client, monkeypatch):  # noqa: F811
     scan_id = scanned(client, [("letter.pdf", build([text_stream([f"Email: {EMAIL}"])]))])
     monkeypatch.setattr(api.app.state, "api_roles", {"alex": "viewer"})
     refused = page_of(client, scan_id)
+    assert (refused.status_code, refused.json()["detail"]) == (403, "role_required")
+    refused = page_of(client, scan_id, values="true")  # web W95: nor its values
     assert (refused.status_code, refused.json()["detail"]) == (403, "role_required")
     api.app.dependency_overrides[api.authenticate] = lambda: api.SHARED_KEY_ACTOR
     try:
@@ -147,6 +188,7 @@ def test_a_viewer_or_a_shared_key_cannot_see_the_page(client, monkeypatch):  # n
     finally:
         api.app.dependency_overrides.pop(api.authenticate)
     assert ("original_viewed", "alex") not in events(client, scan_id)
+    assert ("values_viewed", "alex") not in events(client, scan_id)
 
 
 # web W40: text formats keep the line-by-line view; nothing is recorded
@@ -157,6 +199,52 @@ def test_a_text_file_has_no_page(client):  # noqa: F811
     assert ("original_viewed", "alex") not in events(client, scan_id)
     assert client.get(f"/v1/upload-scans/{scan_id}/files/{file_id(client, scan_id)}/pages/0",
                       headers=NAMED).status_code == 422
+
+
+# web W109: a WebP image is shown as its page for review, its detections placed and painted
+# out; web W122: with its copy as the writer draws it (BMP and GIF alike), no longer scan only
+@needs_tesseract
+def test_a_webp_image_is_shown_as_its_page_with_its_copy(client, ocr_on):  # noqa: F811
+    scan_id = scanned_with_ocr(client, [("record.webp", encoded(page(), "WEBP", lossless=True))])
+    body = page_of(client, scan_id).json()
+    assert body["unavailable_reason"] is None and body["after_reason"] is None
+    assert (body["pages"], body["method"]) == (1, "image_ocr")
+    for raw in (EMAIL, "alex.morgan", "98765"):
+        assert raw not in json.dumps(body)
+    email = next(d for d in body["detections"] if d["entity"] == "EMAIL")
+    before, after = picture(body["before"]), picture(body["after"])
+    for rect in email["rects"]:
+        assert light(centre(before, rect))  # painted out on the server
+        assert dark(centre(after, rect))  # the copy's black box
+    assert any(email["occurrence_id"] in r["occurrence_ids"] for r in body["redactions"])
+    assert ("original_viewed", "alex") in events(client, scan_id)
+
+
+# web W109, W110: an iPhone photo is shown as its page (the `heic` extra), its copy as the
+# JPEG writer draws it
+@needs_tesseract
+def test_a_heic_photo_is_shown_as_its_page(client, ocr_on):  # noqa: F811
+    pytest.importorskip("pi_heif")
+    data = (Path(__file__).parent.parent / "fixtures" / "photo.heic").read_bytes()
+    scan_id = scanned_with_ocr(client, [("IMG_0001.heic", data)])
+    body = page_of(client, scan_id).json()
+    assert body["unavailable_reason"] is None and body["after_reason"] is None
+    phone = next(d for d in body["detections"] if d["entity"] == "PHONE")
+    assert phone["rects"] and "555-123-4567" not in json.dumps(body)
+    before, after = picture(body["before"]), picture(body["after"])
+    assert all(light(centre(before, rect)) for rect in phone["rects"])
+    assert all(dark(centre(after, rect)) for rect in phone["rects"])
+
+
+# web W109: without the extra a HEIC page fails with its reason, never an empty page
+def test_a_heic_page_without_the_extra_is_a_reason(monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "pi_heif", None)
+    data = (Path(__file__).parent.parent / "fixtures" / "photo.heic").read_bytes()
+    with pytest.raises(ScanError) as error:
+        module.render_page(data, ".heic", 1, [], [], None)
+    assert error.value.code == "format_extra_missing"
 
 
 # web W40: a page that reads differently now is not shown, never guessed at

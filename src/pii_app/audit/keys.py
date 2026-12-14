@@ -20,16 +20,21 @@ actor it identifies:
 Secrets are never logged, printed or included in exception messages.
 """
 
+import base64
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
 import stat
+from datetime import date, datetime, time
+from decimal import Decimal
 from pathlib import Path
+from uuid import UUID
 
-from ..schema import Fingerprint
+from ..schema import Fingerprint, RecordIdentity
 from .normalize import NORMALIZATION_VERSION, normalize
 
 MIN_KEY_BYTES = 32
@@ -45,6 +50,7 @@ IDENTITY_COLUMNS = (
     "entity",
     "normalization_version",
     "value_digest",
+    "record_identity_digest",
 )
 
 
@@ -127,6 +133,24 @@ def load_source_key(path: str | None) -> SourceKey | None:
     return SourceKey(_secret_key(path, "source"))
 
 
+class LedgerKey(bytes):
+    """The task ledger's key (gap T114): raw object paths kept for workers. Never printed."""
+
+    def __repr__(self) -> str:
+        return "LedgerKey(<hidden>)"
+
+    __str__ = __repr__
+
+
+def load_ledger_key(path: str | None) -> LedgerKey | None:
+    """gap T114: the key in PII_LEDGER_KEY_FILE (same rules as the pseudonym key). Not the
+    storage key, the fingerprint key ring, the pseudonym, vault or source key. None when no
+    file is configured: ledger mode is then refused."""
+    if not path:
+        return None
+    return LedgerKey(_secret_key(path, "ledger"))
+
+
 def _read_json(path: str | None, missing_code: str) -> object:
     if not path:
         raise KeyConfigError(missing_code)
@@ -154,6 +178,12 @@ class KeyRing:
         message = "\x00".join((NORMALIZATION_VERSION, entity, normalized)).encode("utf-8")
         return hmac.new(self._keys[key_id], message, hashlib.sha256).hexdigest()
 
+    def mac(self, purpose: str, text: str) -> str:
+        """gap T117 S9c: a keyed digest of text for one purpose under the active key (a folder's
+        name in a change checkpoint), never the text."""
+        message = "\x00".join(("mac:v1", purpose, text)).encode("utf-8")
+        return hmac.new(self._keys[self.active], message, hashlib.sha256).hexdigest()
+
     def fingerprint(self, entity: str, value: str) -> Fingerprint:
         """Fingerprint a raw detected value under the active key and every
         retired key. The value is normalized first and is not retained."""
@@ -166,6 +196,49 @@ class KeyRing:
                 key_id: self._digest(key_id, entity, normalized) for key_id in self.retired
             },
         )
+
+    def record_identity(self, purpose: str,
+                        values: list[tuple[str, object]]) -> RecordIdentity:
+        """Pseudonymize stable source key values; raw keys never leave this call."""
+        encoded = json.dumps([[name, _identity_value(value)] for name, value in values],
+                             separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        prefix = "\x00".join(("record:v1", purpose, encoded)).encode("utf-8")
+        digests = {key_id: hmac.new(key, prefix, hashlib.sha256).hexdigest()
+                   for key_id, key in self._keys.items()}
+        return RecordIdentity(key_id=self.active, digest=digests[self.active],
+                              retired={key_id: digest for key_id, digest in digests.items()
+                                       if key_id != self.active})
+
+
+def _identity_value(value: object) -> list[str | None]:
+    """Encode a supported key scalar with its type so `1`, `1.0`, and `"1"` differ."""
+    if value is None:
+        return ["null", None]
+    if isinstance(value, bool):
+        return ["bool", "true" if value else "false"]
+    if isinstance(value, int):
+        return ["int", str(value)]
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("record_identity_value_unsupported")
+        return ["float", value.hex()]
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError("record_identity_value_unsupported")
+        return ["decimal", str(value)]
+    if isinstance(value, datetime):
+        return ["datetime", value.isoformat()]
+    if isinstance(value, date):
+        return ["date", value.isoformat()]
+    if isinstance(value, time):
+        return ["time", value.isoformat()]
+    if isinstance(value, UUID):
+        return ["uuid", str(value)]
+    if isinstance(value, str):
+        return ["str", value]
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return ["bytes", base64.b64encode(bytes(value)).decode("ascii")]
+    raise ValueError("record_identity_value_unsupported")
 
 
 def load_keyring(path: str | None) -> KeyRing:
@@ -192,8 +265,9 @@ def load_keyring(path: str | None) -> KeyRing:
 
 
 def finding_identity(
-    asset_id: str, structural_path: str, entity: str, fingerprint: Fingerprint
-) -> tuple[str, str, str, str, str]:
+    asset_id: str, structural_path: str, entity: str, fingerprint: Fingerprint,
+    record_identity: RecordIdentity | None = None,
+) -> tuple[str, str, str, str, str, str]:
     """The identity of one finding across runs, in IDENTITY_COLUMNS order."""
     return (
         asset_id,
@@ -201,6 +275,7 @@ def finding_identity(
         entity,
         fingerprint.normalization_version,
         fingerprint.digest,
+        record_identity.digest if record_identity is not None else "",
     )
 
 

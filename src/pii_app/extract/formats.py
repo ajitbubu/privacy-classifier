@@ -5,7 +5,8 @@
   a text format must not carry a binary one (a PDF renamed .txt). A mismatch is refused with
   a reason; the other files of a scan carry on.
 - PowerPoint (.pptx): the text of every slide, in the presentation's order, and its speaker
-  notes: one segment per paragraph (tables and grouped shapes included). Read from the zip with
+  notes: one segment per paragraph (tables and grouped shapes included); then the masters' text
+  (web W128: slide masters, layouts, notes and handout masters; their prompt placeholders left out). Read from the zip with
   defusedxml, under the same zip limits as DOCX and XLSX; embedded objects (a chart's
   workbook) are listed as not scanned instead of refusing the deck.
 - HTML: the text a reader sees, plus the alt, title, placeholder and value attributes
@@ -14,6 +15,9 @@
   \\'hh and \\uN characters are decoded (the document's code page), and destinations that
   are not text (fonts, colours, styles, pictures, field instructions, metadata) are skipped.
 - Excel 97-2003 (.xls): every sheet's cells through xlrd (BSD), as an .xlsx file's are.
+- SVG (web W123): the drawing's words (text and its tspans, title, desc, metadata, foreignObject,
+  aria-label) through defusedxml with no DTD; scripts and styles are not text, and embedded
+  pictures are counted as not scanned. Scan only.
 """
 
 import codecs
@@ -35,6 +39,11 @@ _OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _ZIP = b"PK\x03\x04"
 
 
+# web W108: the ISO base media file's major brand of a HEIF image (HEVC-coded: iPhone photos)
+HEIF_BRANDS = {b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"hevm", b"hevs", b"mif1",
+               b"msf1"}
+
+
 def _family(head: bytes) -> str | None:
     """The binary family the first bytes say, or None (text, or unknown)."""
     if head.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -47,6 +56,9 @@ def _family(head: bytes) -> str | None:
         return "gif"
     if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
         return "webp"
+    # web W108: a box size (big-endian, so it starts with zero bytes), "ftyp", the brand
+    if head[:2] == b"\0\0" and head[4:8] == b"ftyp" and head[8:12] in HEIF_BRANDS:
+        return "heif"
     if head.startswith((_ZIP, b"PK\x05\x06")):
         return "zip"
     if head.startswith(_OLE):
@@ -59,13 +71,21 @@ def _family(head: bytes) -> str | None:
 # What each extension must start with; None: a text format (no binary signature allowed).
 EXPECTED: dict[str, str | None] = {
     ".pdf": "pdf", ".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".tif": "tiff",
-    ".tiff": "tiff", ".gif": "gif", ".bmp": "bmp", ".webp": "webp",
+    ".tiff": "tiff", ".gif": "gif", ".bmp": "bmp", ".webp": "webp", ".heic": "heif", ".heif": "heif",
     ".docx": "zip", ".xlsx": "zip", ".pptx": "zip", ".xls": "ole", ".msg": "ole",
     ".rtf": "rtf", ".parquet": "parquet", ".avro": "avro", ".zip": "zip",
     ".txt": None, ".md": None, ".log": None, ".csv": None, ".json": None, ".jsonl": None,
     ".xml": None, ".yaml": None, ".yml": None, ".eml": None, ".html": None, ".htm": None,
+    ".svg": None,  # web W123: XML text
+    ".dcm": "dicom",  # web W125: "DICM" after the 128-byte preamble
+    ".ppt": "ole",  # web W127: PowerPoint 97-2003
+    ".doc": "ole",  # web W126: Word 97-2003 (or RTF Word saved with the .doc name, see check_signature)
 }
-IMAGES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".gif", ".bmp", ".webp"}
+IMAGES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".gif", ".bmp", ".webp", ".heic", ".heif"}
+
+
+def is_rtf(head: bytes) -> bool:
+    return head.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"{\\rtf")
 
 
 def _has(head: bytes, family: str) -> bool:
@@ -73,8 +93,10 @@ def _has(head: bytes, family: str) -> bool:
         return b"%PDF-" in head[:1024]  # the format allows bytes before its header
     if family == "bmp":
         return head.startswith(b"BM")
+    if family == "dicom":
+        return head[128:132] == b"DICM"
     if family == "rtf":
-        return head.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"{\\rtf")
+        return is_rtf(head)
     if family == "parquet":
         return head.startswith(b"PAR1")
     if family == "avro":
@@ -95,7 +117,7 @@ def check_signature(suffix: str, head: bytes) -> None:
         if suffix in EXPECTED and _family(head) is not None:
             raise ScanError("file_type_mismatch")  # a binary file named as text
         return
-    if _has(head, family):
+    if _has(head, family) or (suffix == ".doc" and is_rtf(head)):  # web W126: Word's RTF as .doc
         return
     if suffix in IMAGES:
         raise ScanError("image_signature_mismatch")
@@ -111,6 +133,11 @@ _P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 _R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 _REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 _NOTES = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide"
+_LAYOUT = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout"
+# web W128: on a master or layout only these placeholders' text is the deck's own; the others
+# (title, body, object, picture, ...; one without a type is an object) hold the "Click to edit
+# Master..." prompt, which no slide shows
+_MASTER_KEEPS = {"hdr", "ftr", "dt", "sldNum"}
 
 
 def _xml(archive: zipfile.ZipFile, name: str) -> Any:
@@ -118,7 +145,7 @@ def _xml(archive: zipfile.ZipFile, name: str) -> Any:
         return ElementTree.fromstring(archive.read(name))
     except KeyError:
         raise ScanError("invalid_pptx") from None
-    except ElementTree.ParseError:
+    except (ElementTree.ParseError, zipfile.BadZipFile):  # a part that fails its CRC too
         raise ScanError("invalid_pptx") from None
 
 
@@ -151,10 +178,25 @@ def _paragraphs(root: Any) -> Iterator[str]:
             yield text
 
 
-def pptx_paragraphs(data: bytes) -> tuple[list[tuple[str, int, str]], int]:
-    """([(path, slide number, text)], embedded objects not scanned), slides in the
-    presentation's order; each slide's notes after its own text."""
-    out: list[tuple[str, int, str]] = []
+def _master_paragraphs(root: Any) -> Iterator[str]:
+    """A master's or layout's own text (web W128): its prompt placeholders and its fields (the
+    date and slide number PowerPoint fills in, cached) left out."""
+    for parent in root.iter():
+        for child in list(parent):
+            placeholder = child.find(f"{_P}nvSpPr/{_P}nvPr/{_P}ph") if child.tag == f"{_P}sp" else None
+            if child.tag == f"{_A}fld" or (placeholder is not None
+                                           and placeholder.get("type", "obj") not in _MASTER_KEEPS):
+                parent.remove(child)
+    yield from _paragraphs(root)
+
+
+def pptx_paragraphs(data: bytes) -> tuple[list[tuple[str, int | None, str]], int, int]:
+    """([(path, slide number or None, text)], embedded objects not scanned, masters not read),
+    slides in the presentation's order; each slide's notes after its own text; then the masters'
+    text (web W128): slide masters, their layouts, the notes master, the handout master. A master
+    that can't be read is counted, so the deck's slides still are (Partly Scanned)."""
+    not_read = 0
+    out: list[tuple[str, int | None, str]] = []
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         embedded = sum(1 for n in archive.namelist() if n.startswith("ppt/embeddings/"))
         presentation = _xml(archive, "ppt/presentation.xml")
@@ -171,7 +213,34 @@ def pptx_paragraphs(data: bytes) -> tuple[list[tuple[str, int, str]], int]:
                 if part in archive.namelist():
                     for index, text in enumerate(_paragraphs(_xml(archive, part)), start=1):
                         out.append((f"pptx/slide/{number}/notes/para/{index}", number, text))
-    return out, embedded
+
+        def listed(tag: str) -> list[str]:
+            return [relations[m.get(f"{_R}id", "")][1] for m in presentation.iter(f"{_P}{tag}")
+                    if m.get(f"{_R}id", "") in relations]
+
+        masters = listed("sldMasterId")
+        layouts = []
+        for master in masters:
+            if master in archive.namelist():
+                try:
+                    own = _rels(archive, master)
+                    ids = [m.get(f"{_R}id", "") for m in _xml(archive, master).iter(f"{_P}sldLayoutId")]
+                except ScanError:
+                    continue  # counted below, when its text is read
+                layouts += [own[i][1] for i in ids if own.get(i, ("", ""))[0] == _LAYOUT]
+        parts = [*((f"pptx/master/{n}", part) for n, part in enumerate(masters, start=1)),
+                 *((f"pptx/layout/{n}", part) for n, part in enumerate(layouts, start=1)),
+                 *(("pptx/notes_master", part) for part in listed("notesMasterId")[:1]),
+                 *(("pptx/handout_master", part) for part in listed("handoutMasterId")[:1])]
+        for prefix, part in parts:
+            if part in archive.namelist():
+                try:
+                    texts = list(_master_paragraphs(_xml(archive, part)))
+                except ScanError:
+                    not_read += 1
+                    continue
+                out += [(f"{prefix}/para/{index}", None, text) for index, text in enumerate(texts, start=1)]
+    return out, embedded, not_read
 
 
 # --- HTML ------------------------------------------------------------------------------------
@@ -410,3 +479,62 @@ def xls_sheets(data: bytes) -> Iterator[list[list[Any]]]:
             book.unload_sheet(index)
     finally:
         book.release_resources()
+
+
+# --- SVG drawings (web W123) -------------------------------------------------------------------
+
+# Elements whose words a person reads, or a screen reader says: each is one line, its tspans and
+# textPaths included. metadata and foreignObject hold text too (an author, an HTML label).
+_SVG_TEXT = {"text", "title", "desc", "metadata", "foreignObject"}
+_SVG_HIDDEN = {"script", "style"}
+
+
+def svg_text(data: bytes) -> tuple[str, int]:
+    """A drawing's words, one line per text element in document order, with its aria-label
+    attributes; and how many pictures it embeds (<image>: not read). Parsed with defusedxml (no
+    DTD, no entities, nothing fetched); scripts and styles are not text."""
+    from defusedxml.common import DefusedXmlException
+
+    try:
+        root = ElementTree.fromstring(data, forbid_dtd=True)
+    except DefusedXmlException:
+        raise ScanError("xml_unsafe_construct") from None
+    except ElementTree.ParseError:
+        raise ScanError("svg_invalid") from None
+    if _svg_local(root.tag) != "svg":
+        raise ScanError("svg_invalid")
+    lines: list[str] = []
+    images = 0
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        name = _svg_local(node.tag)
+        if name in _SVG_HIDDEN:
+            continue
+        if name == "image":
+            images += 1
+        label = node.get("aria-label")
+        if label and label.strip():
+            lines.append(label)
+        if name in _SVG_TEXT:
+            lines.append(" ".join(_svg_words(node)))
+            continue
+        stack.extend(reversed(list(node)))
+    cleaned = (re.sub(r"\s+", " ", line).strip() for line in lines)
+    return "\n".join(line for line in cleaned if line), images
+
+
+def _svg_words(node: Any) -> Iterator[str]:
+    """An element's text and its children's, without any script or style inside it (an HTML
+    label in a foreignObject may hold one)."""
+    if node.text:
+        yield node.text
+    for child in node:
+        if _svg_local(child.tag) not in _SVG_HIDDEN:
+            yield from _svg_words(child)
+        if child.tail:
+            yield child.tail
+
+
+def _svg_local(tag: Any) -> str:
+    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""

@@ -136,7 +136,7 @@ def test_scan_runs_and_reports_status(client):
     assert "alex.morgan" not in json.dumps(scan)
     listed = client.get("/v1/upload-scans", headers=AUTH).json()["scans"]
     assert [s["id"] for s in listed] == [scan_id]
-    assert listed[0]["progress"] == {"files_finished": 2, "findings": 1}
+    assert listed[0]["progress"] == {"files_finished": 2, "findings": 1, "percent": 100}
 
 
 def test_control_errors_are_codes(client):
@@ -478,7 +478,7 @@ ROUTES_NEEDING_A_KEY = [
     ("GET", "/v1/upload-scans/s/files/f/pages/{page}"),  # web W40
     ("GET", "/v1/catalog"), ("GET", "/v1/limits"), ("POST", "/v1/scans"),
     ("PUT", "/v1/findings/x/suppression"), ("DELETE", "/v1/findings/x/suppression"),
-    ("GET", "/v1/sources/share/suppressions"), ("POST", "/v1/lookup"),
+    ("GET", "/v1/sources/share/suppressions"), ("POST", "/v1/lookup"), ("POST", "/v1/lookup/person"),
     ("POST", "/v1/detokenize"), ("POST", "/v1/vault/erase"),  # gap T26c
     ("GET", "/v1/lookups"), ("GET", "/v1/session"), ("DELETE", "/v1/session"),
     ("GET", "/v1/policies"), ("POST", "/v1/policies"), ("DELETE", "/v1/policies/p"),
@@ -499,10 +499,19 @@ ROUTES_NEEDING_A_KEY = [
     ("POST", "/v1/saved-sources/n/test"), ("POST", "/v1/saved-sources/n/scan"),
     ("DELETE", "/v1/saved-sources/n/scan"),  # web W92
     ("PUT", "/v1/saved-sources/n/scan-schedule"),  # web W93
+    ("PUT", "/v1/saved-sources/n/data-class"),  # gap T112
     ("DELETE", "/v1/saved-sources/n"), ("GET", "/v1/saved-sources/n/events"),
     ("PUT", "/v1/saved-sources/n/schedule"), ("POST", "/v1/sources/n/scan"),  # web W23
     ("PUT", "/v1/sources/n/owner"),  # web W61
+    ("POST", "/v1/sources/n/revoke"),  # sap R18
+    ("GET", "/v1/applications"), ("POST", "/v1/applications"),  # web W119
+    ("PUT", "/v1/applications/a"), ("DELETE", "/v1/applications/a"), ("PUT", "/v1/sources/n/context"),
     ("GET", "/v1/inventory"), ("GET", "/v1/inventory/sources/n"), ("GET", "/v1/inventory/export"),  # web W62
+    ("GET", "/v1/inventory/sources/n/objects"),  # web W113
+    ("GET", "/v1/inventory/objects"), ("GET", "/v1/inventory/uploads"),  # web W114
+    ("GET", "/v1/inventory/sources/n/elements"),  # web W121
+    ("GET", "/v1/inventory/sources/n/report"),  # web W134
+    ("PUT", "/v1/inventory/sources/n/elements/review"),  # web W121
 ]
 # Signing in is the one route that takes no key header or cookie: the key is its body.
 PUBLIC_ROUTES = [("POST", "/v1/session")]
@@ -519,7 +528,7 @@ def test_the_route_list_covers_every_v1_route():
     """A new route must be added to ROUTES_NEEDING_A_KEY (or this fails)."""
     names = {"{scan_id}": "s", "{scan_file_id}": "f", "{entity}": "EMAIL", "{occurrence_id}": "o",
              "{finding_id}": "x", "{scope}": "uploads", "{source}": "share", "{policy_id}": "p", "{custom_type_id}": "c", "{report_id}": "r",
-             "{name}": "n", "{upload_id}": "u"}
+             "{name}": "n", "{upload_id}": "u", "{application_id}": "a"}
     routes = set()
     for route in api.app.routes:
         if not route.path.startswith("/v1/"):
@@ -565,3 +574,20 @@ def test_ordinary_unicode_names_are_still_accepted():
 def test_a_scan_keeps_the_name_it_was_given(client):
     scan_id = new_scan(client)
     assert client.get(f"/v1/upload-scans/{scan_id}", headers=AUTH).json()["name"] == "Q3 records"
+
+
+def test_findings_page_after_a_row(client):
+    """gap T132 (infra T10): GET /v1/findings?after=<id> gives the page after that row;
+    an id that is no row is refused, never read as the first page."""
+    scan_id = new_scan(client, (("notes.txt", CONTENT), ("more.txt", CONTENT)))
+    client.post(f"/v1/upload-scans/{scan_id}/start", json={"pack": "GDPR"}, headers=AUTH)
+    run_worker()
+    whole = client.get("/v1/findings?status=all", headers=AUTH).json()
+    assert len(whole["rows"]) == 2 and whole["next_after"] is None
+    first = client.get("/v1/findings?status=all&limit=1", headers=AUTH).json()
+    assert first["next_after"] == whole["rows"][0]["id"]
+    second = client.get(f"/v1/findings?status=all&limit=1&after={first['next_after']}",
+                        headers=AUTH).json()
+    assert [r["id"] for r in second["rows"]] == [whole["rows"][1]["id"]]
+    response = client.get("/v1/findings?status=all&after=no-such-id", headers=AUTH)
+    assert (response.status_code, response.json()["detail"]) == (400, "after_not_found")

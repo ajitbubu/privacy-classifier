@@ -1,15 +1,16 @@
-"""SAP S/4HANA business data through its OData v2 APIs (gap T102). Standard library only.
+"""SAP S/4HANA business data through its OData v2 or v4 APIs (gap T102). Standard library only.
 
 The default service is the Business Partner API (/sap/opu/odata/sap/API_BUSINESS_PARTNER):
 business partners, customers, suppliers, their addresses, email addresses, phone numbers and
-bank details. `services` names others (OData v2 only).
+bank details. `services` names others; `odata_version` selects the configured service protocol.
 
 - One asset per entity set of each service, listed from the service document, with
   include/exclude on entity set names. A service the system does not have (404) or will not
   show the user (403) is counted; none at all fails the source (s4hana_service_missing, or
   s4hana_forbidden when one refused).
 - Each entity set is read as a table (connectors/odata.py, sql.rows_result): sampled, full or
-  metadata_only.
+  metadata_only. Where EDMX declares key fields, paged reads request those keys in stable order;
+  this does not create a source snapshot or justify full coverage for a multipage scan.
 - Sign-in is either Basic (a communication or technical user and its password) or OAuth 2.0
   client credentials (token_url, client_id and a client secret): exactly one. The credentials
   go only to base_url, the client secret only to token_url; both must be https (plain http
@@ -30,7 +31,8 @@ from typing import Any
 from ..schema import Document
 from .base import AssetReadError, AssetRef, SourceError, read_secret
 from .http import Http, HttpStatus, check_endpoint
-from .odata import NAME, ODataService, read_error, scan_set, source_error
+from .odata import NAME, ODataParts, ODataService, read_error, scan_set, source_error
+from .sap_contract import S4HANA_ODATA_V2, S4HANA_ODATA_V4
 
 DEFAULT_SERVICES = ["/sap/opu/odata/sap/API_BUSINESS_PARTNER"]
 SERVICE_PATH = re.compile(r"^(/[A-Za-z0-9_.;=~-]{1,200}){1,20}$")
@@ -73,23 +75,30 @@ def auth_method(username: str | None, password_secret: str | None, token_url: st
 
 class S4HanaConnector:
     kind = "s4hana"
+    sap_capabilities = S4HANA_ODATA_V2
     resample = True  # records change in place: never skipped as unchanged (gap O1)
 
     def __init__(self, *, base_url: str, services: list[str] | None = None,
                  include: list[str] | None = None, exclude: list[str] | None = None,
                  mode: str = "sampled", sample_rows: int = 1000, sap_client: str | None = None,
+                 odata_version: str = "v2",
                  username: str | None = None, password_secret: str | None = None,
                  token_url: str | None = None, client_id: str | None = None,
                  client_secret_secret: str | None = None,
                  mask: Callable[[str], str] = lambda name: name,
                  sleep: Callable[[float], None] | None = None):
         self.base_url = check_base_url(base_url)
+        if odata_version not in {"v2", "v4"}:
+            raise SourceError("s4hana_odata_version_invalid")
+        self.odata_version = odata_version
+        self.sap_capabilities = S4HANA_ODATA_V4 if odata_version == "v4" else S4HANA_ODATA_V2
         self.method = auth_method(username, password_secret, token_url, client_id,
                                   client_secret_secret)
         self.token_url = (check_endpoint(token_url, "s4hana_endpoint_not_https")
                           if token_url is not None else None)
         if sap_client is not None and not SAP_CLIENT.match(sap_client):
             raise SourceError("s4hana_sap_client_invalid")
+        self.sap_client = sap_client  # sap R9: the tenant a resume cursor is bound to
         self.username, self.password_secret = username, password_secret
         self.client_id, self.client_secret_secret = client_id, client_secret_secret
         self.include = include if include is not None else ["*"]
@@ -105,7 +114,8 @@ class S4HanaConnector:
         self._token: str | None = None
         query = {"sap-client": sap_client} if sap_client else {}
         self._services = {path: ODataService(self.base_url + path, http=self._http,
-                                             authorization=self._authorization, query=query)
+                                             authorization=self._authorization, query=query,
+                                             version=odata_version)
                           for path in dict.fromkeys(check_service(s) for s in
                                                     (services or DEFAULT_SERVICES))}
 
@@ -169,7 +179,10 @@ class S4HanaConnector:
                     continue
                 self.stats["entity_sets"] += 1
                 yield AssetRef(locator=f"{path.strip('/')}/{name}", filename=f"{name}.sqltable",
-                               digest=f"s4hana:{self.mode}", metadata={"kind": "table"})
+                               # sap R9 (review N2): another client is another read
+                               digest=f"s4hana:{self.odata_version}:{self.mode}" + (
+                                   f":client={self.sap_client}" if self.sap_client else ""),
+                               metadata={"kind": "table"})
         self.stats.update(services=found, services_not_found=missing,
                           services_not_permitted=refused)
         if not found:
@@ -197,12 +210,18 @@ class S4HanaConnector:
     def read(self, ref: AssetRef) -> bytes:
         raise AssetReadError("sql_tables_are_read_as_rows")
 
-    def scan(self, ref: AssetRef) -> tuple[list[Document], str, dict[str, Any]]:
+    def scan(self, ref: AssetRef, *, checkpoint: str | None = None,
+             checkpoint_key: Any = None, checkpoint_context: str | None = None,
+             start_part: int = 0, record_fingerprinter: Any = None
+             ) -> tuple[list[Document] | ODataParts, str, dict[str, Any]]:
         """(documents, coverage, extra metadata) for one entity set, as SqlConnector.scan."""
         service, name = self._resolve(ref)
         try:
             return scan_set(service, name, mode=self.mode, sample_rows=self.sample_rows,
                             mask=self.mask, retention_rules=self.retention_rules,
-                            now_ms=self.now_ms)
+                            now_ms=self.now_ms, checkpoint=checkpoint,
+                            checkpoint_key=checkpoint_key,
+                            checkpoint_context=checkpoint_context, start_part=start_part,
+                            record_fingerprinter=record_fingerprinter)
         except HttpStatus as exc:
             raise read_error("s4hana", exc) from None

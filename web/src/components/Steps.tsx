@@ -21,8 +21,12 @@ const FLOWS: Record<Flow, { label: string; steps: string[]; href: (index: number
   },
 };
 
-export function Steps({ current, scanId, flow = "scan" }: {
+export function Steps({ current, scanId, flow = "scan", skipped, hrefs }: {
   current: 1 | 2 | 3 | 4; scanId?: string; flow?: Flow;
+  /** web W113: a step this scan doesn't use (a source scan has no redaction style), and why */
+  skipped?: { step: number; why: string };
+  /** web W113: links (or, for a step on the same page, actions) for the finished steps */
+  hrefs?: (string | (() => void) | undefined)[];
 }) {
   const { label: navLabel, steps, href: stepHref } = FLOWS[flow];
   return (
@@ -30,17 +34,21 @@ export function Steps({ current, scanId, flow = "scan" }: {
       <ol className="steps">
         {steps.map((label, index) => {
           const number = index + 1;
-          const state = number < current ? "done" : number === current ? "current" : "todo";
-          const href = state === "done" ? stepHref(index, scanId) : undefined;
+          const skip = skipped?.step === number;
+          const state = skip ? "skipped" : number < current ? "done" : number === current ? "current" : "todo";
+          const href = state === "done" ? (hrefs ? hrefs[index] : stepHref(index, scanId)) : undefined;
           return (
             <li key={label} className={`step step--${state}`}
                 aria-current={state === "current" ? "step" : undefined}>
               <span className="step-dot" aria-hidden="true">{number}</span>
               <span className="step-text">
                 <span className="step-of">Step {number} of {steps.length}</span>
-                {href ? <Link className="step-label" to={href}>{label}</Link>
-                      : <span className="step-label">{label}</span>}
+                {typeof href === "function"
+                  ? <button type="button" className="step-label link-button" onClick={href}>{label}</button>
+                  : href ? <Link className="step-label" to={href}>{label}</Link>
+                  : <span className="step-label">{label}</span>}
                 {state === "done" && <span className="sr-only"> (done)</span>}
+                {skip && <span className="step-why">{skipped.why}</span>}
               </span>
             </li>
           );

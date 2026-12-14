@@ -4,6 +4,7 @@ scanned-page tests need the Tesseract binary."""
 
 import io
 import shutil
+import sys
 
 import pypdfium2 as pdfium
 import pytest
@@ -236,6 +237,106 @@ def test_a_page_pdfium_reads_differently_from_the_scan_is_refused(monkeypatch):
     assert error.value.code == "source_map_mismatch"
 
 
+def moved_label_stream() -> bytes:
+    """A value drawn before its label but placed after it: the scan (pypdf) reads in drawing
+    order, PDFium by position, so the two readings order the line differently."""
+    return (b"BT /F1 14 Tf 72 720 Td (Employee record for Alex Morgan) Tj ET "
+            b"BT /F1 14 Tf 140 700 Td (" + EMAIL.encode() + b" ) Tj ET "
+            b"BT /F1 14 Tf 72 700 Td (Email:) Tj ET "
+            b"BT /F1 14 Tf 72 680 Td (Notes: none) Tj ET")
+
+
+def test_a_block_pdfium_reads_in_another_order_is_placed(monkeypatch):
+    """gap T106: the same characters, one whole block in another place: each block is placed
+    where PDFium has it, and the value is gone from the copy."""
+    data = build([moved_label_stream()])
+    document = extract(data, "a.pdf", ocr=False)
+    ours = [c for ch in document.segments[0].text for c in module._plain(ch)]
+    theirs = [c for c in module._plain_text(page_text(data))]
+    assert ours != theirs and sorted(ours) == sorted(theirs)  # the case: same text, moved
+    spans = spans_for(data)
+    assert "EMAIL" in {span.entity for span in spans}
+    redacted = WRITERS[".pdf"](data, spans)
+    assert EMAIL not in page_text(redacted.data)
+    assert "Email:" in page_text(redacted.data)
+    assert EMAIL.encode() not in redacted.data
+
+
+def test_a_reading_with_other_characters_or_an_ambiguous_move_is_still_refused(monkeypatch):
+    """gap T106: only whole blocks that match exactly one block on the other side move;
+    a different character, or a block that could go to two places, is refused."""
+    class Page:
+        def __init__(self, text):
+            self.text = text
+
+        def count_chars(self):
+            return len(self.text)
+
+    def mapped(ours, theirs):
+        return module._char_map(ours, Page(theirs))
+
+    import pypdfium2.raw as pdfium_c
+
+    monkeypatch.setattr(pdfium_c, "FPDFText_GetUnicode", lambda page, index: ord(page.text[index]))
+    assert mapped("ab cd", "cd ab") == {0: [3], 1: [4], 3: [0], 4: [1]}
+    for ours, theirs in (("ab cd", "ab ce"),       # another character
+                         ("xy ab ab", "ab xy ab"),  # the same block twice: which one moved?
+                         ("ab cd", "abc")):        # a character missing
+        with pytest.raises(RedactionError) as error:
+            mapped(ours, theirs)
+        assert error.value.code == "source_map_mismatch"
+
+
+def test_the_alignment_takes_unique_moved_blocks_only():
+    """gap T106: one rule for placing and for the read-back check."""
+    assert module._aligned("abcd", "abcd") == [(0, 0), (1, 1), (2, 2), (3, 3)]
+    assert sorted(module._aligned("Name:JoeEmail:x", "Email:xName:Joe")) == sorted(
+        [(i, i + 7) for i in range(8)] + [(8 + i, i) for i in range(7)])
+    for a, b in (("abcd", "abce"), ("abab", "baba"), ("xyabab", "abxyab"), ("abc", "ab")):
+        assert module._aligned(a, b) is None, (a, b)
+
+
+def test_the_read_back_takes_a_moved_block_but_nothing_else():
+    """gap T106: the copy is read by position, the layer was written in the scan's order."""
+    data = build([text_stream(["Name: Joe", "Email: x"])])
+    sizes = {0: (1, 1)}
+    module._verify(data, {}, sizes, None, {0: "Email: x Name: Joe"})
+    for layer in ("Name: Joe Email: xx", "Name: Joe Email:", "Name: Jo Email: xe"):
+        with pytest.raises(RedactionError) as error:
+            module._verify(data, {}, sizes, None, {0: layer})
+        assert error.value.code == "verification_failed"
+
+
+def test_a_line_end_hyphen_is_read_as_a_hyphen():
+    """gap T106: PDFium reads a hyphen that ends a line as U+0002; the scan reads "-".
+    Both the placing and the read-back check take it as "-"."""
+    lines = ["Notes: call back as a follow-", f"up with {EMAIL} today"]
+    data = build([text_stream(lines)])
+    assert module.HYPHEN_IN_RANGE in page_text(data)  # the case: PDFium's own marker
+    spans = spans_for(data)
+    assert "EMAIL" in {span.entity for span in spans}
+    redacted = WRITERS[".pdf"](data, spans)
+    assert EMAIL not in page_text(redacted.data)
+
+
+@pytest.mark.parametrize("font", [b"Helvetica", b"Times-Roman"])
+def test_a_comma_right_after_a_value_is_not_text_under_its_box(monkeypatch, font):
+    """gap T106: at body-text sizes a box's padding reached the centre of the comma written
+    right after a value, and the file was refused as kept text under a box. The comma is beside
+    the value's characters, so it is not under the box (gap T147, which replaced T106's stop of
+    the padding); the comma stays, the value goes."""
+    monkeypatch.setattr(sys.modules[__name__], "FONT",
+                        b"<< /Type /Font /Subtype /Type1 /BaseFont /" + font + b" >>")
+    line = f"Contact {EMAIL}, phone {PHONE}, today"
+    data = build([f"BT /F1 10 Tf 40 720 Td 18 TL (Record) Tj T* ({line}) Tj ET".encode()])
+    spans = spans_for(data)
+    assert {"EMAIL", "PHONE"} <= {span.entity for span in spans}
+    redacted = WRITERS[".pdf"](data, spans)
+    text = page_text(redacted.data)
+    assert EMAIL not in text and "98765" not in text
+    assert text.count(",") == 2
+
+
 def test_a_box_that_was_not_drawn_fails_the_check(monkeypatch):
     from PIL import ImageDraw
 
@@ -244,7 +345,7 @@ def test_a_box_that_was_not_drawn_fails_the_check(monkeypatch):
     monkeypatch.setattr(ImageDraw.ImageDraw, "rectangle", lambda *args, **kwargs: None)
     with pytest.raises(RedactionError) as error:
         WRITERS[".pdf"](data, spans)
-    assert error.value.code == "verification_failed"
+    assert (error.value.code, error.value.detail) == ("verification_failed", "pdf_box_not_black")  # gap T146
 
 
 def test_a_page_with_no_text_needs_ocr(monkeypatch):
@@ -310,7 +411,8 @@ def test_a_visible_character_with_no_box_refuses_the_file(monkeypatch):
         box = real(self, index, loose=loose)
         if not seen and chr(pdfium.raw.FPDFText_GetUnicode(self, index)) == "@":
             seen.append(index)
-            return (box[0], box[1], box[0], box[3])  # no width
+        if index in seen:  # the first "@" has no width, however often it is asked for
+            return (box[0], box[1], box[0], box[3])
         return box
 
     monkeypatch.setattr(pdfium.PdfTextPage, "get_charbox", flat_once)
@@ -422,7 +524,8 @@ def test_a_layer_that_is_not_what_was_written_fails_the_check(monkeypatch):
                         lambda runs, size: real(runs + [("extra", (10, 10, 60, 30))], size))
     with pytest.raises(RedactionError) as error:
         WRITERS[".pdf"](data, spans_for(data))
-    assert error.value.code == "verification_failed"
+    assert (error.value.code, error.value.detail) == (  # gap T146
+        "verification_failed", "pdf_text_layer_mismatch")
 
 
 def test_a_word_under_a_box_is_never_written(monkeypatch):
@@ -436,7 +539,8 @@ def test_a_word_under_a_box_is_never_written(monkeypatch):
     monkeypatch.setattr(module, "_native_runs", leaking)
     with pytest.raises(RedactionError) as error:
         WRITERS[".pdf"](data, spans_for(data))
-    assert error.value.code == "verification_failed"
+    assert (error.value.code, error.value.detail) == (  # gap T146
+        "verification_failed", "pdf_kept_text_under_box")
 
 
 def test_a_page_without_findings_read_differently_is_kept_not_refused(monkeypatch):
@@ -550,3 +654,478 @@ def test_a_page_thumbnail_and_metadata_are_not_carried_over():
     page = PdfReader(io.BytesIO(out)).pages[0]
     assert "/Thumb" not in page and "/PieceInfo" not in page
     assert EMAIL.encode() not in out
+
+
+# --- gap T146: which check refused the copy ---------------------------------------------------
+
+def _written(data: bytes, spans: list[Span] | None = None) -> tuple[bytes, dict, dict, dict]:
+    """A copy as the writer wrote it, with what _verify is given for it: boxes, sizes, layers."""
+    spans = spans_for(data) if spans is None else spans
+    calls = {}
+    real = module._verify
+
+    def keep(output, boxes, sizes, lang, layers):
+        calls.update(output=output, boxes=boxes, sizes=sizes, layers=layers)
+        real(output, boxes, sizes, lang, layers)
+
+    import unittest.mock
+
+    with unittest.mock.patch.object(module, "_verify", keep):
+        WRITERS[".pdf"](data, spans)
+    return calls["output"], calls["boxes"], calls["sizes"], calls["layers"]
+
+
+def _refused_by(output, boxes, sizes, layers) -> str | None:
+    with pytest.raises(RedactionError) as error:
+        module._verify(output, boxes, sizes, None, layers)
+    assert error.value.code == "verification_failed"  # the reason stays the same
+    return error.value.detail
+
+
+def test_each_check_on_the_stored_copy_names_itself():
+    """gap T146: the six checks each give their own fixed detail code with verification_failed;
+    the copy as written passes all of them."""
+    output, boxes, sizes, layers = _written(build([text_stream(LINES)]))
+    module._verify(output, boxes, sizes, None, layers)  # as written: verified
+
+    from pypdf import PdfWriter
+    from pypdf.generic import DictionaryObject, NameObject
+
+    writer = PdfWriter(clone_from=io.BytesIO(output))
+    writer.pages[0][NameObject("/PieceInfo")] = DictionaryObject()
+    extra_key = io.BytesIO()
+    writer.write(extra_key)
+    assert _refused_by(extra_key.getvalue(), boxes, sizes, layers) == "pdf_page_keys_left"
+
+    assert _refused_by(output, boxes, {**sizes, 1: sizes[0]}, layers) == "pdf_page_count_changed"
+    assert _refused_by(output, boxes, sizes, {0: "Something else"}) == "pdf_text_layer_mismatch"
+    width, height = sizes[0]
+    assert _refused_by(output, boxes, {0: (width + 40, height)}, layers) == "pdf_page_size_changed"
+    white = [((20, 20, 80, 40), "")]  # a box where the page is paper
+    assert _refused_by(output, {0: white}, sizes, layers) == "pdf_box_not_black"
+    assert module.DETAILS == {"pdf_kept_text_under_box", "pdf_page_keys_left",
+                              "pdf_page_count_changed", "pdf_text_layer_mismatch",
+                              "pdf_page_size_changed", "pdf_box_not_black"}
+
+
+def _under_a_box_child(conn, data, extension, spans, memory_mb, expected=None):
+    """A writer child whose kept words include one inside the email's box (module-level: the
+    spawned process imports it)."""
+    from pii_app.transform import redact_pdf
+    from pii_app.transform.redaction_service import _redact_child
+
+    real = redact_pdf._native_runs
+    redact_pdf._native_runs = lambda *a, **kw: real(*a, **kw) + [("leak", (250, 165, 470, 182))]
+    _redact_child(conn, data, extension, spans, memory_mb, expected)
+
+
+def test_the_check_that_refused_the_copy_is_kept_with_the_files_result(env, caplog):  # noqa: F811
+    """gap T146: the detail goes from the writer's child to the file's row (redaction_files
+    .reason_detail) and to Scan Results, and is logged as a code: no name, no value."""
+    import logging
+
+    from pii_app.transform.results import summarize
+
+    store, storage = env
+    scan_id = store.create_draft_scan("Q3 records", "alex", retention_days=7)
+    with storage.writer(scan_id) as writer:
+        writer.write(build([text_stream(LINES)]))
+    store.add_scan_file(scan_id, UploadedFile(
+        display_name="record-of-alex.pdf", extension=".pdf", size_bytes=writer.result.size_bytes,
+        content_sha256=writer.result.sha256, storage_key=writer.result.storage_key))
+    store.queue_scan(scan_id, {"pack": "DPDP_INDIA"}, "cfg")
+    keyring = KeyRing("k1", {"k1": b"k" * 32})
+    ScanWorker(store, storage, Pipeline(), keyring, Settings(provider="none", ocr=HAS_TESSERACT,
+               file_timeout_seconds=60), poll_seconds=0.1).run_once()
+    service = RedactionService(store, storage, Pipeline(), poll_seconds=0.05, keyring=keyring,
+                               child_target=_under_a_box_child)
+    service.approve(scan_id, "alex", "blackout", store.snapshot_hashes(scan_id, "blackout"), {})
+    with caplog.at_level(logging.INFO, logger="pii_app.transform.redaction_service"):
+        service.run_once()
+    [output] = service.outputs(scan_id)["files"]
+    assert (output["status"], output["reason_code"], output["reason_detail"], output["output_key"]) == (
+        "not_redacted", "verification_failed", "pdf_kept_text_under_box", None)
+    [file] = summarize(store, scan_id)["files"]
+    assert (file["outcome_reason"], file["outcome_detail"]) == (
+        "verification_failed", "pdf_kept_text_under_box")
+    [done] = [r for r in caplog.records if r.getMessage() == "redaction file done"]
+    assert (done.code, done.detail) == ("verification_failed", "pdf_kept_text_under_box")
+    logged = " ".join(f"{r.getMessage()} {r.__dict__}" for r in caplog.records)
+    assert "record-of-alex" not in logged and EMAIL not in logged and "98765" not in logged
+
+
+def test_only_a_known_detail_code_reaches_the_files_row():
+    """gap T146: what a child sends as a detail is kept only when it is one of the fixed codes."""
+    from pii_app.transform.redaction_service import _refusal
+
+    assert _refusal("verification_failed") == ("verification_failed", None)
+    assert _refusal(("verification_failed", "pdf_box_not_black")) == (
+        "verification_failed", "pdf_box_not_black")
+    assert _refusal(("verification_failed", f"leaked {EMAIL}")) == ("verification_failed", None)
+
+
+def test_the_detail_column_migrates_up_and_down(tmp_path):
+    """gap T146: migration 0054 adds redaction_files.reason_detail, and rolls back."""
+    import sqlalchemy as sa
+
+    from pii_app.store import store as store_mod
+
+    url = f"sqlite:///{tmp_path / 'detail.db'}"
+
+    def columns() -> set[str]:
+        with store_mod.create_store_engine(url).connect() as conn:
+            return {c["name"] for c in sa.inspect(conn).get_columns("redaction_files")}
+
+    assert store_mod.migrate(url, revision="0053") == "0053"
+    assert "reason_detail" not in columns()
+    assert store_mod.migrate(url) == "0054"
+    assert "reason_detail" in columns()
+    assert store_mod.migrate(url, revision="0053") == "0053"
+    assert "reason_detail" not in columns()
+    assert store_mod.migrate(url) == "0054"
+
+
+# --- gap T147: a box may lie over kept leader characters only ---------------------------------
+
+def _redact_value(stream: bytes, value: str, entity: str = "PERSON") -> tuple[bytes, str]:
+    """The page's copy with `value` (found in the scan's text to build the span: a test fixture,
+    never how the writer places it) approved for redaction; and the scan's text."""
+    data = build([stream])
+    segment = extract(data, "a.pdf", ocr=False).segments[0]
+    start = segment.text.index(value)
+    redacted = WRITERS[".pdf"](data, [Span(segment.anchor.path, start, start + len(value),
+                                           entity, "blackout")])
+    return redacted.data, segment.text
+
+
+NAME = "Alex Morgan"
+FILL_IN = "_" * 22
+FORM_LINE = (b"BT /F1 11 Tf 72 700 Td (Name:) Tj ET "
+             b"BT /F1 11 Tf 110 699 Td (" + FILL_IN.encode() + b") Tj ET ")
+NAME_ON_IT = b"BT /F1 11 Tf 130 700 Td (Alex Morgan) Tj ET "
+
+
+@pytest.mark.parametrize("stream", [FORM_LINE + NAME_ON_IT, NAME_ON_IT + FORM_LINE],
+                         ids=["line-first", "name-first"])
+def test_a_name_printed_on_a_forms_fill_in_line_is_redacted(stream):
+    """gap T147: forms print names over fill-in lines, so no box covers the name without part of
+    the line: underscores (kept) under the box no longer refuse the copy. The name is gone, the
+    line and its label stay."""
+    out, _scanned = _redact_value(stream, NAME)
+    text = page_text(out)
+    assert "Alex" not in text and "Morgan" not in text and NAME.encode() not in out
+    assert "Name:" in text and FILL_IN in text
+
+
+@pytest.mark.parametrize("leaders", ["_" * 18, "." * 18, "-" * 18, "_.-" * 6])
+def test_leader_characters_drawn_beside_a_value_may_lie_under_its_box(leaders):
+    """gap T147: dots and dashes as well as underscores (leaders drawn beside a value)."""
+    stream = (b"BT /F1 11 Tf 72 700 Td (Name:) Tj ET BT /F1 11 Tf 110 699 Td (" + leaders.encode()
+              + b") Tj ET " + NAME_ON_IT)
+    out, _scanned = _redact_value(stream, NAME)
+    assert "Morgan" not in page_text(out) and leaders in page_text(out)
+
+
+@pytest.mark.parametrize("kept", [b"X", b"7", b"Smith", b"__x__", b"_7_"],
+                         ids=["letter", "digit", "word", "letter-in-leaders", "digit-in-leaders"])
+def test_any_other_kept_text_under_a_box_still_refuses_the_copy(kept):
+    """gap T147: only a word made of `_` `.` `-` alone may lie under a box. A letter or digit, a
+    word, or one held among leader characters is still kept text under a box: refused."""
+    stream = FORM_LINE + NAME_ON_IT + b"BT /F1 11 Tf 150 700 Td (" + kept + b") Tj ET"
+    with pytest.raises(RedactionError) as error:
+        _redact_value(stream, NAME)
+    assert (error.value.code, error.value.detail) == ("verification_failed", "pdf_kept_text_under_box")
+
+
+@pytest.mark.parametrize("word,refused", [("______", False), ("-.-.", False), ("_a_", True),
+                                          ("....7", True), ("leak", True)])
+def test_a_leader_run_never_lets_a_real_word_through(monkeypatch, word, refused):
+    """gap T147: the rule is per kept word: any character other than `_` `.` `-` in it refuses
+    the copy, whatever else it holds."""
+    data = build([text_stream(LINES)])
+    real = module._native_runs
+
+    def with_word(text, spans, at, textpage, conv, **kw):
+        return real(text, spans, at, textpage, conv, **kw) + [(word, (250, 165, 470, 182))]
+
+    monkeypatch.setattr(module, "_native_runs", with_word)  # a word inside the email's box
+    if not refused:
+        assert EMAIL not in page_text(WRITERS[".pdf"](data, spans_for(data)).data)
+        return
+    with pytest.raises(RedactionError) as error:
+        WRITERS[".pdf"](data, spans_for(data))
+    assert error.value.detail == "pdf_kept_text_under_box"
+
+
+TIGHT = b"BT /F1 6 Tf -0.5 Tc 40.25 720 Td (PAN ABCDE1234F%s next) Tj ET"
+
+
+@pytest.mark.parametrize("mark", [b",", b";", b":"])
+def test_a_mark_right_after_a_value_is_judged_by_the_values_characters(mark):
+    """gap T147: with tight letter spacing a mark written right after a value had its centre half
+    a pixel inside the value's box, which is drawn a pixel wider than the value's characters from
+    rounding: refused as kept text under a box. Its centre is past the value's characters, so it
+    is beside the box, not under it: the value goes, the mark stays."""
+    out, _scanned = _redact_value(TIGHT % mark, "ABCDE1234F", "IN_PAN")
+    assert page_text(out) == f"PAN {mark.decode()} next"
+
+
+def test_a_boxs_padding_is_never_stopped_by_a_kept_word(monkeypatch):
+    """gap T147 (changes gap T106's rule): the boxes the writer draws on a page are padded on
+    every side, though a kept word ends inside the padding right before the value. Through
+    `_native_frame`, the path where gap T106 stopped the padding: "Ref " drawn tight before an
+    italic name, whose middle is before the value and whose end is inside the left padding, so
+    T106's stop cut the left padding back to the value's edge."""
+    import math
+
+    monkeypatch.setattr(sys.modules[__name__], "FONT",
+                        b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Italic >>")
+    data = build([b"BT /F1 12 Tf -0.4 Tc 40.25 720 Td (Ref ) Tj (Jeff) Tj (. next) Tj ET"])
+    segment = extract(data, "a.pdf", ocr=False).segments[0]
+    start = segment.text.index("Jeff")  # the fixture's span, never how the writer places it
+    span = Span(segment.anchor.path, start, start + 4, "PERSON", "blackout")
+    document = pdfium.PdfDocument(data)
+    try:
+        page = document[0]
+        _frame, rects, runs, _conv, lines, _in_text = module._native_frame(page, segment.text, [span])
+        page.close()
+    finally:
+        document.close()
+    pad = module.PAD
+    [(box, _covered)] = rects
+    [line] = lines
+    assert box == (int(line[0]) - pad, int(line[1]) - pad, int(line[2] + 1) + pad,
+                   int(line[3] + 1) + pad)
+    [ref] = [b for word, b in runs if word == "Ref"]
+    # where T106 stopped: the word's middle before the value, its end inside the left padding
+    assert (ref[0] + ref[2]) / 2 < int(line[0]) and math.ceil(ref[2]) > box[0]
+
+
+def _value_ink_outside(drawn: bytes, hidden: bytes, boxes: list) -> tuple | None:
+    """Where the value's ink (darker with it drawn than without it, by more than 24 of 255, as the
+    review's probe measured) lies outside every drawn box: the bounding box of it, or None."""
+    from PIL import ImageChops, ImageDraw
+
+    ink = ImageChops.subtract(rendered(hidden).convert("L"), rendered(drawn).convert("L"))
+    paint = ImageDraw.Draw(ink)
+    for box, _covered in boxes:
+        paint.rectangle((box[0], box[1], box[2] - 1, box[3] - 1), fill=0)
+    return ink.point(lambda v: 255 if v > 24 else 0).getbbox()
+
+
+def test_an_italic_value_right_after_a_tight_word_has_no_ink_outside_its_box(monkeypatch):
+    """gap T147: the padding used to stop at a kept word beside the value (gap T106). With "Ref "
+    drawn tight before an italic name, the left padding was cut back to the value's edge and the
+    name's italic J reached up to 4 pixels past its box. The box is padded in full now: none of
+    the value's ink is left outside it, and the kept words stay."""
+    monkeypatch.setattr(sys.modules[__name__], "FONT",
+                        b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Italic >>")
+    head = b"BT /F1 12 Tf -0.4 Tc 40.25 720 Td (Ref ) Tj "
+    drawn = build([head + b"(Jeff) Tj (. next) Tj ET"])
+    hidden = build([head + b"3 Tr (Jeff) Tj 0 Tr (. next) Tj ET"])  # the same, the name unseen
+    segment = extract(drawn, "a.pdf", ocr=False).segments[0]
+    start = segment.text.index("Jeff")  # the fixture's span, never how the writer places it
+    out, boxes, _sizes, _layers = _written(drawn, [Span(segment.anchor.path, start, start + 4,
+                                                        "PERSON", "blackout")])
+    assert _value_ink_outside(drawn, hidden, boxes[0]) is None
+    text = page_text(out)
+    assert "Jeff" not in text and "Ref" in text and "next" in text
+
+
+@pytest.mark.parametrize("kept", [b"1", b"l"], ids=["digit", "letter"])
+def test_a_letter_or_digit_drawn_tight_against_a_value_still_refuses_the_copy(kept):
+    """gap T147: only a mark with no letter or digit may lie beside the value under its box (the
+    user's decision: boxes may cover kept `_` `.` `-`, any other kept text is refused). A digit
+    drawn tight against an ID, which the finding's span missed, refuses the copy."""
+    with pytest.raises(RedactionError) as error:
+        _redact_value(TIGHT % kept, "ABCDE1234F", "IN_PAN")
+    assert (error.value.code, error.value.detail) == ("verification_failed", "pdf_kept_text_under_box")
+
+
+def test_a_mark_over_the_values_characters_is_still_refused():
+    """gap T147: a mark drawn so close that its centre is within the value's characters (much
+    tighter spacing) is still kept text under the box."""
+    stream = b"BT /F1 6 Tf -1 Tc 40.25 720 Td (PAN ABCDE1234F, next) Tj ET"
+    with pytest.raises(RedactionError) as error:
+        _redact_value(stream, "ABCDE1234F", "IN_PAN")
+    assert error.value.detail == "pdf_kept_text_under_box"
+
+
+def _upright(*boxes, upright: bool = True) -> "module.TextFrame":
+    """gap T147: what `_in_text` gives for an unturned page whose text reads upright: each box in
+    page points (the same box flipped), and upright."""
+    return module.TextFrame({b: (b[0], 400 - b[3], b[2], 400 - b[1]) for b in boxes}, upright)
+
+
+def test_a_word_on_another_line_inside_a_box_is_still_judged_by_the_box():
+    """gap T147: only a word on the box's own line is judged by the value's characters; another
+    line's word whose centre is inside the drawn box is still under it."""
+    rects = [((100, 100, 200, 120), "x")]
+    line = (101.0, 101.0, 199.0, 119.0)
+    other = (101.0, 60.0, 199.0, 80.0)
+    below = ("Smith", (150, 112, 260, 140))  # centre (205, 126): outside the box
+    past_the_edge = (",", (196, 102, 202, 118))  # centre x 199: in the box, past the line
+    frame = _upright(line, other, below[1], past_the_edge[1], (120, 102, 160, 118))
+    assert not module._under_box(below, rects, [line], frame)
+    assert module._under_box(("Smith", (120, 102, 160, 118)), rects, [line], frame)  # over the value
+    assert not module._under_box(past_the_edge, rects, [line], frame)  # beside it, on its line
+    assert module._under_box(("Smith", past_the_edge[1]), rects, [line], frame)  # a word: refused
+    assert module._under_box(past_the_edge, rects)  # no line known (OCR pages): the box decides
+    # the same place, but the box's line is elsewhere: another line's word, judged by the box
+    assert module._under_box(past_the_edge, rects, [other], frame)
+
+
+def test_leader_characters_are_excused_only_on_the_boxs_own_line():
+    """gap T147: leader characters may lie under a box only on the line of the value it covers
+    (the fill-in line the value is printed on); on another line, or where no line is known, a
+    word of them inside a box is kept text under it, as any other."""
+    rects = [((100, 100, 200, 120), "x")]
+    line = (101.0, 101.0, 199.0, 119.0)
+    leaders = ("______", (110, 102, 190, 118))  # centre (150, 110): over the value
+    assert not module._under_box(leaders, rects, [line])
+    assert module._under_box(leaders, rects, [(101.0, 60.0, 199.0, 80.0)])  # the box's line is elsewhere
+    assert module._under_box(leaders, rects)  # no line known
+    # in the page's coordinates (an unturned page: the same lines, flipped), as the writer gives them
+    other = (101.0, 60.0, 199.0, 80.0)
+    frame = _upright(line, other, leaders[1])
+    assert not module._under_box(leaders, rects, [line], frame)
+    assert module._under_box(leaders, rects, [other], frame)
+
+
+def _fill_in_line(page_dict: bytes) -> tuple[bytes, bytes, Span]:
+    """A name printed on a fill-in line on a page with `page_dict` (/Rotate): the page, the same
+    page with the name drawn invisibly (3 Tr), and the name's span."""
+    line = b"BT /F1 11 Tf 72 700 Td (Name:) Tj ET BT /F1 11 Tf 110 699 Td (" + b"_" * 30 + b") Tj ET "
+    name = b"BT /F1 11 Tf 150 700 Td (Jeff Griff) Tj ET"
+    drawn = build([line + name], page_dict=page_dict)
+    hidden = build([line + name.replace(b"Td (", b"Td 3 Tr (")], page_dict=page_dict)
+    segment = extract(drawn, "a.pdf", ocr=False).segments[0]
+    start = segment.text.index("Jeff Griff")  # the fixture's span, never how the writer places it
+    return drawn, hidden, Span(segment.anchor.path, start, start + 10, "PERSON", "blackout")
+
+
+@pytest.mark.parametrize("font", [b"Helvetica", b"Times-Italic"])
+@pytest.mark.parametrize("turn", [b"/Rotate 90", b"/Rotate 270"])
+def test_a_name_on_a_fill_in_line_is_redacted_on_a_turned_page(monkeypatch, turn, font):
+    """gap T147: on a page turned 90 or 270 degrees the text runs down the rendered page, so each
+    of the name's characters gets a box of its own and an underscore lying across two of them was
+    on neither one's line in the picture: the copy was refused. The line is judged in the page's
+    own coordinates: the copy is written, the name gone, none of its ink outside the boxes."""
+    monkeypatch.setattr(sys.modules[__name__], "FONT",
+                        b"<< /Type /Font /Subtype /Type1 /BaseFont /" + font + b" >>")
+    drawn, hidden, span = _fill_in_line(turn)
+    out, boxes, _sizes, _layers = _written(drawn, [span])
+    assert _value_ink_outside(drawn, hidden, boxes[0]) is None
+    text = page_text(out)
+    assert "Jeff" not in text and "Griff" not in text and "Name:" in text and "_" * 30 in text
+
+
+LANDSCAPE = {"90": (b"/Rotate 90", b"0 1 -1 0 612 0 cm "), "270": (b"/Rotate 270", b"0 -1 1 0 0 792 cm ")}
+
+
+@pytest.mark.parametrize("turn", ["90", "270"])
+@pytest.mark.parametrize("below", [7, -7], ids=["below", "above"])
+def test_leaders_on_the_next_line_of_a_landscape_page_are_still_refused(turn, below):
+    """gap T147: a landscape page is turned (/Rotate 90 or 270) with its content turned back by
+    a transform, so its text runs along the page's y. Judged in the page's coordinates, a word of
+    leaders on the next line, under the name's box, counted as on the name's line and was let
+    through. The line is judged across the way the characters run (their angle): refused."""
+    rotate, cm = LANDSCAPE[turn]
+    name = b"BT /F1 11 Tf 150 300 Td (Jeff Griff) Tj ET "
+    stream = b"q " + cm + b"BT /F1 11 Tf 150 %d Td (______) Tj ET " % (300 - below) + name + b"Q"
+    data = build([stream], page_dict=rotate)
+    segment = extract(data, "a.pdf", ocr=False).segments[0]
+    start = segment.text.index("Jeff Griff")  # the fixture's span, never how the writer places it
+    with pytest.raises(RedactionError) as error:
+        _written(data, [Span(segment.anchor.path, start, start + 10, "PERSON", "blackout")])
+    assert (error.value.code, error.value.detail) == ("verification_failed", "pdf_kept_text_under_box")
+
+
+def test_a_name_on_a_fill_in_line_of_a_landscape_page_is_redacted():
+    """gap T147: on the same landscape page (/Rotate 90), a fill-in line the name is printed on
+    is on the name's line across the way the characters run: written, none of the name's ink
+    outside its box. (At /Rotate 270 this layout is refused, as before: PDFium reads the label and
+    the underscores as one kept word there, and "Name:" is under the box.)"""
+    rotate, cm = LANDSCAPE["90"]
+    line = (b"BT /F1 11 Tf 72 300 Td (Name:) Tj ET BT /F1 11 Tf 110 299 Td (" + b"_" * 30
+            + b") Tj ET ")
+    name = b"BT /F1 11 Tf 150 300 Td (Jeff Griff) Tj ET "
+    drawn = build([b"q " + cm + line + name + b"Q"], page_dict=rotate)
+    hidden = build([b"q " + cm + line + name.replace(b"Td (", b"Td 3 Tr (") + b"Q"], page_dict=rotate)
+    segment = extract(drawn, "a.pdf", ocr=False).segments[0]
+    start = segment.text.index("Jeff Griff")  # the fixture's span, never how the writer places it
+    out, boxes, _sizes, _layers = _written(drawn, [Span(segment.anchor.path, start, start + 10,
+                                                        "PERSON", "blackout")])
+    assert _value_ink_outside(drawn, hidden, boxes[0]) is None
+    assert "Griff" not in page_text(out) and "_" * 30 in page_text(out)
+
+
+TURNED = {"rotate-90": (b"/Rotate 90", b"", 700), "rotate-270": (b"/Rotate 270", b"", 700),
+          "text-turned-90": (b"", b"0 1 -1 0 612 0 cm ", 300)}
+
+
+@pytest.mark.parametrize("setup", list(TURNED))
+def test_a_mark_on_the_next_line_of_a_turned_page_is_refused(setup):
+    """gap T147: where the text runs down the rendered page (a page turned 90 or 270 degrees with
+    its content drawn unturned, or an upright page with its text turned), the next text line is
+    the neighbouring column of the picture, and the picture took a `*` there for a mark beside the
+    name's characters. The user, 2026-12-08, "Refuse marks on turned pages": a mark under a box
+    is excused only where the text reads upright in the picture; here it refuses the copy."""
+    rotate, cm, y = TURNED[setup]
+    other = b"BT /F1 11 Tf 170 %d Td (*) Tj ET " % (y - 7)  # under the name's box
+    name = b"BT /F1 11 Tf 150 %d Td (Jeff Griff) Tj ET " % y
+    data = build([b"q " + cm + other + name + b"Q"], page_dict=rotate)
+    segment = extract(data, "a.pdf", ocr=False).segments[0]
+    start = segment.text.index("Jeff Griff")  # the fixture's span, never how the writer places it
+    with pytest.raises(RedactionError) as error:
+        _written(data, [Span(segment.anchor.path, start, start + 10, "PERSON", "blackout")])
+    assert (error.value.code, error.value.detail) == ("verification_failed", "pdf_kept_text_under_box")
+
+
+@pytest.mark.parametrize("setup", list(TURNED))
+def test_a_mark_right_after_a_name_on_a_turned_page_is_refused(setup):
+    """gap T147: on the same pages a comma drawn tight after the name, under its box, refuses the
+    copy too (on an upright page it is written: the mark tests above)."""
+    rotate, cm, y = TURNED[setup]
+    stream = b"q " + cm + b"BT /F1 6 Tf -0.3 Tc 150 %d Td (Jeff Griff) Tj (,) Tj ET Q" % y
+    data = build([stream], page_dict=rotate)
+    segment = extract(data, "a.pdf", ocr=False).segments[0]
+    start = segment.text.index("Jeff Griff")  # the fixture's span, never how the writer places it
+    with pytest.raises(RedactionError) as error:
+        _written(data, [Span(segment.anchor.path, start, start + 10, "PERSON", "blackout")])
+    assert (error.value.code, error.value.detail) == ("verification_failed", "pdf_kept_text_under_box")
+
+
+def test_a_mark_beside_a_value_is_excused_only_on_upright_text():
+    """gap T147: the mark rule applies only where the text reads upright in the picture; on a
+    turned page, or where the characters' angle is not known, a mark under a box is refused."""
+    rects = [((100, 100, 200, 120), "x")]
+    line = (101.0, 101.0, 190.0, 119.0)
+    comma = (",", (192, 102, 196, 118))  # centre x 194: in the box, past the value's characters
+    assert not module._under_box(comma, rects, [line], _upright(line, comma[1]))
+    assert module._under_box(comma, rects, [line], _upright(line, comma[1], upright=False))
+    assert module._under_box(comma, rects, [line])  # the angle not known
+
+
+def test_a_fill_in_line_on_a_page_turned_upside_down_is_still_refused():
+    """gap T147: a page turned 180 degrees is refused as before (recorded in the T147 row): a kept
+    word of the label is read joined across the line there, and lies under the name's box."""
+    drawn, _hidden, span = _fill_in_line(b"/Rotate 180")
+    with pytest.raises(RedactionError) as error:
+        _written(drawn, [span])
+    assert (error.value.code, error.value.detail) == ("verification_failed", "pdf_kept_text_under_box")
+
+
+@pytest.mark.parametrize("mark", ["\u093e", "\u094d", "\u0e31", "\u0e48", "\u05b7"],
+                         ids=["devanagari-aa", "virama", "thai-mai-han-akat", "thai-mai-ek", "hebrew-patah"])
+def test_a_combining_mark_beside_a_value_counts_as_a_letter(mark):
+    """gap T147: a combining mark (Unicode category M) is part of a letter the value's span
+    missed, so a kept word of it beside the value under the box is refused, as a letter is; a
+    plain mark there is not."""
+    rects = [((100, 100, 200, 120), "x")]
+    line = (101.0, 101.0, 190.0, 119.0)
+    beside = (192, 102, 196, 118)  # centre x 194: in the box, past the value's characters
+    frame = _upright(line, beside)
+    assert module._under_box((mark, beside), rects, [line], frame)
+    assert module._under_box(("\u0915" + mark, beside), rects, [line], frame)
+    assert not module._under_box((",", beside), rects, [line], frame)

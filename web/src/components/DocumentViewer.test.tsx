@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -70,7 +70,7 @@ describe("DocumentPages", () => {
       "GET /v1/upload-scans/s1/files/f1/pages/1": PAGE,
       "GET /v1/upload-scans/s1/files/f1/pages/2": { ...PAGE, page: 2, detections: [], redactions: [] },
     });
-    render(<DocumentPages scanId="s1" fileId="f1" selection={null} onPick={() => {}} showAfter={false} />);
+    render(<DocumentPages scanId="s1" fileId="f1" selection={null} onPick={() => {}} panes="detection" />);
     await screen.findByText("Page 1 of 2");
     expect(screen.queryByRole("heading", { name: /After/ })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Next page" }));
@@ -78,6 +78,26 @@ describe("DocumentPages", () => {
     expect(screen.getByRole("button", { name: "Next page" })).toHaveProperty("disabled", true);
     expect(fetchMock.mock.calls.map(([u]) => String(u))).toEqual([
       "/api/v1/upload-scans/s1/files/f1/pages/1", "/api/v1/upload-scans/s1/files/f1/pages/2"]);
+  });
+
+  // web W96: Detection Review's panes: Original File (shapes in place, no boxes) beside What We
+  // Detect (the boxes); Show Values takes the shapes away and asks for the values, once
+  it("shows the original page beside what was detected", async () => {
+    const fetchMock = mockFetch({ "GET /v1/upload-scans/s1/files/f1/pages/1": PAGE });
+    const { container } = render(<DocumentPages scanId="s1" fileId="f1" selection={null} onPick={() => {}}
+                                                panes="detection" canShowValues />);
+    const original = (await screen.findByRole("heading", { name: "Original File" })).closest("section")!;
+    const detected = screen.getByRole("heading", { name: "What We Detect" }).closest("section")!;
+    expect(within(original).queryAllByRole("button")).toHaveLength(0);
+    expect(original.querySelectorAll(".pv-orig").length).toBeGreaterThan(0);
+    expect(within(detected).getAllByRole("button").length).toBeGreaterThan(0);
+    expect(within(original).getByText("Original")).toBeTruthy();
+    expect(within(detected).getByText("Detection view")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Show Values" }));
+    await screen.findByRole("button", { name: "Hide Values" });
+    expect(container.querySelectorAll(".pv-orig")).toHaveLength(0);
+    expect(fetchMock.mock.calls.map(([u]) => String(u))).toEqual([
+      "/api/v1/upload-scans/s1/files/f1/pages/1", "/api/v1/upload-scans/s1/files/f1/pages/1?values=true"]);
   });
 
   it("zooms both sides together", async () => {

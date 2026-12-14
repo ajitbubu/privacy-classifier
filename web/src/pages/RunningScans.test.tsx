@@ -17,7 +17,7 @@ function scan(id: string, state: Scan["state"], extra: Partial<Scan> = {}): Scan
   return { id, name: `Scan ${id}`, state, control: null, created_by: "alex", created_ms: now - 60_000,
            started_ms: now - 50_000, finished_ms: null, expires_ms: now + 1e9, files_total: 4,
            files_state: "present", error_code: null, config: {},
-           progress: { files_finished: 1, findings: 12 }, ...extra };
+           progress: { files_finished: 1, findings: 12, percent: 25 }, ...extra };
 }
 
 // web W41: the page also lists source runs; none unless a test gives some.
@@ -52,6 +52,29 @@ describe("Running Scans", () => {
     expect(within(table).getAllByText("12")).toHaveLength(2);
     expect(within(table).getByRole("link", { name: "Scan a" }).getAttribute("href")).toBe("/scans/a");
     expect(within(table).queryByText("Scan d")).toBeNull();  // cancelled draft is gone
+  });
+
+  // web W98: the percent is the scan page's (bytes), from the API, not files finished of all
+  it("shows the percent the scan's own page shows", async () => {
+    mockFetch({ "GET /v1/upload-scans": { scans: [scan("a", "running", {
+                  progress: { files_finished: 1, findings: 0, percent: 62 } })] },
+                "GET /v1/health": HEALTH_OK });
+    renderPage();
+    const table = await screen.findByRole("table", { name: "Active scans" });
+    expect(within(table).getByRole("progressbar", { name: "Scan a progress" })
+      .getAttribute("aria-valuenow")).toBe("62");
+  });
+
+  // web W98: a draft goes on to its setup; the tabs carry no count until the lists load
+  it("offers Continue Setup on a draft, and no tab counts while loading", async () => {
+    mockFetch({ "GET /v1/upload-scans": { scans: [scan("d", "draft", { started_ms: null, progress: undefined })] },
+                "GET /v1/health": HEALTH_OK });
+    renderPage();
+    expect(screen.getByRole("tab", { name: "Active" })).toBeTruthy();  // loading: no "0"
+    const table = await screen.findByRole("table", { name: "Active scans" });
+    expect(within(table).getByRole("link", { name: "Continue Setup: Scan d" }).getAttribute("href"))
+      .toBe("/scans/d/configure");
+    expect(screen.getByRole("tab", { name: /Active 1/ })).toBeTruthy();
   });
 
   // web W84: the canvas's lede, no number cards (another design's), and a queued scan's place
@@ -152,7 +175,10 @@ describe("Running Scans", () => {
     await act(async () => {
       await userEvent.setup().click(screen.getByRole("tab", { name: /Completed 1/ }));
     });
-    expect(screen.getByRole("table", { name: "Completed scans" })).toBeTruthy();
+    const table = screen.getByRole("table", { name: "Completed scans" });
+    // web W106 (canvas 05): nothing here can be paused or stopped, so no empty select column
+    expect(within(table).getAllByRole("columnheader")[0].textContent).toBe("Scan");
+    expect(within(table).queryByRole("checkbox")).toBeNull();
   });
 
   // PRD S8
@@ -190,6 +216,37 @@ describe("Running Scans", () => {
                                       run("r3", "running", { kind: "sharepoint", resumable: false, started_by: null })],
                               truncated: false },
       ...extra,
+    });
+
+    it("shows safe SAP request and recovery counters in run history", async () => {
+      mockFetch(routes({ "GET /v1/source-runs": { runs: [run("sap", "completed", {
+        kind: "s4hana", started_ms: now - 1000, finished_ms: now, assets_done: 2,
+        sap_telemetry: { http_requests: 23, http_failures: 2, throttled_retries: 1,
+          auth_renewals: 1, cursor_expired_restarts: 1, provider_budget_wait_ms: 4_500,
+          throttle_retry_wait_ms: 2_000, provider_budget_deferrals: 1 },
+      })], truncated: false } }));
+      renderPage();
+      await userEvent.setup().click(await screen.findByRole("tab", { name: /Completed/ }));
+      const table = await screen.findByRole("table", { name: "Completed scans" });
+      expect(within(table).getByText(
+        "SAP S/4HANA · 10 files · Average run rate: 2.00 objects/s · HTTP requests: 23 · HTTP failures: 2 · Throttle retries: 1 · Auth renewals: 1 · Cursor restarts: 1 · Provider wait: 4.5s · Retry-After wait: 2.0s · Deferred waits: 1",
+      )).toBeTruthy();
+    });
+
+    // sap R18 (app check): a run stopped because its source was deleted says so, in the style a
+    // failed run's reason uses; a run a person stopped has no reason to show
+    it("says why a run was stopped when it has a reason", async () => {
+      mockFetch(routes({ "GET /v1/source-runs": { runs: [
+        run("gone", "stopped", { finished_ms: now - 1000, error_code: "source_deleted" }),
+        run("asked", "stopped", { finished_ms: now - 2000, control: "stop", control_by: "Priya Menon" }),
+      ], truncated: false } }));
+      renderPage();
+      await userEvent.setup().click(await screen.findByRole("tab", { name: /Stopped/ }));
+      const table = await screen.findByRole("table", { name: "Stopped scans" });
+      const note = within(table).getByText("The scan stopped because its source was deleted.");
+      expect(note.className).toBe("sc-problem");
+      expect(within(table).queryByText("source_deleted")).toBeNull();
+      expect(table.querySelectorAll(".sc-problem")).toHaveLength(1);
     });
 
     it("has no number tiles and no scheduled list: the list is the page", async () => {
@@ -355,7 +412,7 @@ describe("Running Scans", () => {
     const user = userEvent.setup();
     const t = (id: string, startedAgo: number, finished: number) => scan(id, "running", {
       created_ms: now - startedAgo, started_ms: now - 600_000, segment_started_ms: now - 600_000, active_ms: 0,
-      files_total: 10, progress: { files_finished: finished, findings: 0 } });
+      files_total: 10, progress: { files_finished: finished, findings: 0, percent: finished * 10 } });
     mockFetch({ "GET /v1/upload-scans": { scans: [t("slow", 1000, 1), t("fast", 5000, 9), t("new", 500, 0)] },
                 "GET /v1/health": HEALTH_OK });
     renderPage();

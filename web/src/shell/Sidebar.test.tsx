@@ -56,14 +56,14 @@ describe("Sidebar", () => {
     expect(hrefs()).toEqual(SECTIONS.map((s) => s.to));  // one list, shared with the palette (web W57)
     expect(screen.getAllByRole("link").map((a) => a.textContent)).toEqual([
       "Overview", "Sources", "Scans", "Findings", "Policies", "Redaction", "Reports",
-      "Detection", "Data Inventory", "Lookup"]);
+      "Detection", "Data Ecosystem", "Lookup"]);
   });
 
   // web W63: a viewer sees the Data Inventory, and still not Lookup
   it("shows the Data Inventory to a viewer, without Lookup", () => {
     render(<AsRole role="viewer"><MemoryRouter>
       <Sidebar activeCount={0} open={false} onNavigate={() => {}} /></MemoryRouter></AsRole>);
-    expect(screen.getByRole("link", { name: "Data Inventory" }).getAttribute("href")).toBe("/inventory");
+    expect(screen.getByRole("link", { name: "Data Ecosystem" }).getAttribute("href")).toBe("/inventory");
     expect(screen.queryByRole("link", { name: "Lookup" })).toBeNull();
   });
 

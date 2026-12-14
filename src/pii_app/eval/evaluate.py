@@ -71,8 +71,10 @@ MODEL: dict[str, Any] = {"corpus": "gold/model/corpus", "gold_file": "gold/model
 
 
 def _squash(value: str) -> str:
-    """For "is this part inside that value": the entities normalize case and spaces differently."""
-    return value.replace(" ", "").casefold()
+    """For "is this part inside that value": the entities normalize case, spaces and (gap T109:
+    a ZIP+4 postcode, its hyphen dropped, inside an address that keeps it) punctuation
+    differently, so letters and digits alone are compared."""
+    return "".join(ch for ch in value if ch.isalnum()).casefold()
 
 
 def _ratio(numerator: int, denominator: int) -> float:

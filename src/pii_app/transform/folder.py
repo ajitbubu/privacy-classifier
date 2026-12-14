@@ -61,7 +61,7 @@ from .redact import (
     merge_spans,
     unscanned_kept,
 )
-from .redact_image import IMAGE_FORMATS
+from .redact_image import IMAGE_FORMATS, copy_name
 from .vault import TokenBatch, VaultError
 
 ACTOR = "cli:redact"  # the vault audit's actor for tokens made here
@@ -231,7 +231,8 @@ def redact_file(data: bytes, filename: str, pipeline: Pipeline, settings: Settin
     # A copy that is a picture is read as the scan reads one: with OCR.
     check = {**ocr, "ocr": ocr["ocr"] or extension in IMAGE_FORMATS}
     try:
-        masked.check(extract_documents(redacted.data, filename, **check), detect)
+        # web W110: the copy is read as the type it is written as
+        masked.check(extract_documents(redacted.data, copy_name(filename), **check), detect)
     except ScanError as exc:
         if not (extension in BOXED and exc.code == "no_text_extracted"):
             raise  # everything readable covered is fine for a picture; nothing else is
@@ -287,7 +288,7 @@ def redact_folder(source: Path, target: Path, pipeline: Pipeline, settings: Sett
                             continue  # another run saved a value first: redo with its token
                         raise
                     break
-                _write(root, ref.locator, data)
+                _write(root, copy_name(ref.locator), data)  # web W110: IMG_1.heic -> IMG_1.jpg
             except VaultError as exc:
                 refused[exc.code] += 1
                 continue

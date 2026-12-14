@@ -53,7 +53,10 @@ def test_an_empty_store_has_no_figures_and_lists_only_built_packs(env):  # noqa:
     store, _ = env
     view = overview(store, NOW, 8)
     assert view["uploads"] == {"found": 0, "redacted": 0, "not_redacted": 0, "awaiting": 0, "files": 0}
-    assert view["sources"] == {"connected": 0, "failing": 0, "assets_scanned": 0, "values": 0}
+    assert view["sources"] == {"connected": 0, "failing": 0, "assets_scanned": 0, "values": 0,
+                               "applications": 0,  # web W129
+                               "hosting": {"on_prem": 0, "cloud": 0, "this_computer": 0, "not_set": 0},
+                               "new_by_week": [0] * 8}
     assert view["attention"] == [] and view["hotspots"] == []
     assert len(view["weeks"]) == 8 and all(w["found"] == w["redacted"] == 0 for w in view["weeks"])
     assert view["weeks"][0]["start_ms"] == NOW - 8 * WEEK_MS
@@ -133,13 +136,48 @@ def test_a_source_whose_latest_run_failed_needs_attention(env, tmp_path):  # noq
             "source_name": "share", "error_code": "source_unreachable"} in view["attention"]
 
 
+# web W117 (08a): a source nobody answers for needs attention, as the Data Ecosystem counts it
+def test_sources_without_an_owner_need_attention_until_one_is_set(env, tmp_path):  # noqa: F811
+    store, _ = env
+    scheduled(store, tmp_path, name="share")
+    scheduled(store, tmp_path, name="archive")
+    view = overview(store, NOW, 8)
+    assert {"kind": "no_owner", "tone": "warning", "count": 2, "source_name": "archive"} in view["attention"]
+    store.set_source_owner("archive", "Records team", "alex")
+    store.set_source_owner("share", "People team", "alex")
+    assert not any(a["kind"] == "no_owner" for a in overview(store, NOW, 8)["attention"])
+
+
+def test_the_last_scan_is_the_newest_finished_scan_or_source_read(env, tmp_path):  # noqa: F811
+    store, storage = env
+    assert overview(store, NOW, 8)["last_scan_ms"] is None
+    scanned(store, storage, [EMAIL_TEXT])
+    upload_done = overview(store, NOW, 8)["last_scan_ms"]
+    assert upload_done is not None
+    scheduled(store, tmp_path)
+    assert overview(store, NOW, 8)["last_scan_ms"] >= upload_done
+
+
 def test_active_scans_and_failed_scans(env):  # noqa: F811
     store, storage = env
     queued = make_scan(store, storage, [EMAIL_TEXT])
     view = overview(store, NOW, 8)
     assert view["active_scans"] == {"count": 1, "scans": [
-        {"id": queued, "name": "Q3 records", "state": "queued", "files_finished": 0,
-         "files_total": 1}]}
+        {"kind": "upload", "id": queued, "name": "Q3 records", "state": "queued", "files_finished": 0,
+         "files_total": 1, "percent": 0}]}
+
+
+# web W100 (canvas 00a): a connected source's run going on, and one waiting, are active scans
+def test_a_sources_run_is_an_active_scan(env, tmp_path):  # noqa: F811
+    store, _ = env
+    source_id = scheduled(store, tmp_path)
+    run_id, lease = store.start_run(source_id, {}, {}, 60_000)
+    view = overview(store, NOW, 8)
+    [row] = [s for s in view["active_scans"]["scans"] if s["kind"] == "source"]
+    assert (row["id"], row["name"], row["state"], row["percent"]) == (run_id, "share", "running", 0)
+    assert view["active_scans"]["count"] == 1
+    store.finish_run(lease, "completed", {})
+    assert overview(store, NOW, 8)["active_scans"] == {"count": 0, "scans": []}
 
 
 def test_no_value_is_in_the_overview(env, tmp_path):  # noqa: F811
@@ -151,9 +189,8 @@ def test_no_value_is_in_the_overview(env, tmp_path):  # noqa: F811
         assert value not in text
 
 
-@pytest.mark.parametrize("weeks, status", [(0, 422), (27, 422), (4, 200)])
-def test_the_route_bounds_the_period(monkeypatch, tmp_path, weeks, status):
-    from test_upload_api import AUTH, KEY
+def route_client(monkeypatch, tmp_path):
+    from test_upload_api import KEY
 
     import pii_app.api.routes as api
     from pii_app.store import store as store_mod
@@ -171,8 +208,115 @@ def test_the_route_bounds_the_period(monkeypatch, tmp_path, weeks, status):
                         "PII_OCR": "off"}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("PII_API_KEYS_FILE", raising=False)
-    with TestClient(api.app) as client:
+    return TestClient(api.app)
+
+
+@pytest.mark.parametrize("weeks, status", [(0, 422), (27, 422), (4, 200)])
+def test_the_route_bounds_the_period(monkeypatch, tmp_path, weeks, status):
+    from test_upload_api import AUTH
+
+    with route_client(monkeypatch, tmp_path) as client:
         response = client.get(f"/v1/overview?weeks={weeks}", headers=AUTH)
     assert response.status_code == status
     if status == 200:
         assert len(response.json()["weeks"]) == 4
+
+
+# --- web W120: the Overview by organization and department, and by application -------------
+
+def test_applications_are_compared_and_an_organization_narrows_the_sources(env, tmp_path):  # noqa: F811
+    store, storage = env
+    scanned(store, storage, [EMAIL_TEXT])
+    scheduled(store, tmp_path, name="payroll-db")
+    scheduled(store, tmp_path, text="Mail ravi.k@example.org\n", name="claims")
+    scheduled(store, tmp_path, text="nothing here\n", name="loose")
+    payroll = store.save_application(None, "Payroll", "Acme India", "HR", None, "admin")
+    claims = store.save_application(None, "Claims", "Acme UK", "Finance", None, "admin")
+    store.save_application(None, "Empty", "Acme India", "Legal", None, "admin")
+    store.set_source_context("payroll-db", payroll["id"], None, None, "admin")
+    store.set_source_context("claims", claims["id"], None, None, "admin")
+
+    view = overview(store, int(time.time() * 1000), 8)
+    assert view["scope"] is None and view["uploads"]["found"] == 1
+    rows = {r["name"]: r for r in view["by_application"]}
+    assert [r["name"] for r in view["by_application"]] == ["Payroll", "Claims", None]  # most values, none last
+    assert rows["Payroll"]["risk"] == "high" and rows["Payroll"]["sources"] == 1
+    assert rows["Payroll"]["values"] == sum(c["count"] for c in rows["Payroll"]["categories"])
+    assert rows["Claims"]["organization"] == "Acme UK" and rows["Claims"]["top_category"] == "pi"
+    assert (rows[None]["id"], rows[None]["sources"], rows[None]["values"], rows[None]["risk"]) == (None, 1, 0, None)
+    assert "Empty" not in rows  # an application with no connected source
+
+    india = overview(store, int(time.time() * 1000), 8, organization="Acme India")
+    assert india["scope"] == {"organization": "Acme India", "department": None, "applications": 2, "sources": 1}
+    assert india["sources"]["connected"] == 1 and india["sources"]["values"] == rows["Payroll"]["values"]
+    assert india["uploads"]["found"] == 0 and india["uploads"]["files"] == 0  # uploads belong to no application
+    assert all(h["kind"] == "source" for h in india["hotspots"]) and len(india["hotspots"]) == 1
+    assert [r["name"] for r in india["by_application"]] == ["Payroll"]
+    assert india["objects"]["upload_files"] == 0
+    assert {"kind": "no_owner", "tone": "warning", "count": 1, "source_name": "payroll-db"} in india["attention"]
+    finance = overview(store, int(time.time() * 1000), 8, department="Finance")
+    assert [r["name"] for r in finance["by_application"]] == ["Claims"]
+    nobody = overview(store, int(time.time() * 1000), 8, organization="Acme India", department="Finance")
+    assert nobody["sources"]["connected"] == 0 and nobody["scope"]["applications"] == 0
+    assert nobody["by_application"] == [] and nobody["hotspots"] == []
+
+
+def test_the_route_narrows_by_organization_and_department(monkeypatch, tmp_path):
+    from test_upload_api import AUTH
+
+    with route_client(monkeypatch, tmp_path) as client:
+        body = client.get("/v1/overview?organization=Acme%20India&department=HR", headers=AUTH).json()
+        assert body["scope"] == {"organization": "Acme India", "department": "HR", "applications": 0, "sources": 0}
+        assert client.get("/v1/overview?organization=", headers=AUTH).json()["scope"] is None
+        assert client.get(f"/v1/overview?department={'x' * 201}", headers=AUTH).status_code == 422
+
+
+# --- web W129: 08a's key numbers: hosting, applications, new values by week; untagged elements --
+
+def test_connected_sources_are_split_by_hosting_and_counted_by_application(env, tmp_path):  # noqa: F811
+    store, _ = env
+    scheduled(store, tmp_path, name="branch-share")
+    scheduled(store, tmp_path, name="core-share")
+    scheduled(store, tmp_path, name="loose")
+    core = store.save_application(None, "Core Banking", "Acme", None, None, "admin")
+    store.save_application(None, "Empty", "Acme", None, None, "admin")
+    store.set_source_context("core-share", core["id"], "on_prem", None, "admin")
+    store.set_source_context("branch-share", core["id"], None, None, "admin")
+    sources = overview(store, int(time.time() * 1000), 8)["sources"]
+    # a folder's hosting is never derived: not set until an admin says (web W119)
+    assert sources["hosting"] == {"on_prem": 1, "cloud": 0, "this_computer": 0, "not_set": 2}
+    assert sources["applications"] == 1  # an application with no connected source isn't counted
+
+
+def test_standing_source_values_are_counted_by_the_week_first_found(env, tmp_path):  # noqa: F811
+    store, _ = env
+    scheduled(store, tmp_path)
+    view = overview(store, int(time.time() * 1000) + 1000, 8)
+    assert view["sources"]["values"] > 0
+    assert view["sources"]["new_by_week"] == [0] * 7 + [view["sources"]["values"]]
+    # found before the window: standing, but not new in it
+    later = overview(store, int(time.time() * 1000) + 9 * WEEK_MS, 8)
+    assert later["sources"]["new_by_week"] == [0] * 8 and later["sources"]["values"] == view["sources"]["values"]
+
+
+def test_a_value_marked_not_sensitive_is_not_counted_as_new(env, tmp_path):  # noqa: F811
+    store, _ = env
+    scheduled(store, tmp_path)
+    before = sum(overview(store, int(time.time() * 1000) + 1000, 8)["sources"]["new_by_week"])
+    finding = store.source_findings()[0]
+    store.suppress_finding(finding["id"], "test value", "alex")
+    after = overview(store, int(time.time() * 1000) + 1000, 8)["sources"]
+    assert sum(after["new_by_week"]) == before - 1 == after["values"]
+
+
+def test_no_policy_file_means_no_element_is_tagged(env, tmp_path):  # noqa: F811
+    store, _ = env
+    assert not [a for a in overview(store, NOW, 8)["attention"] if a["kind"] == "policy_not_set"]  # nothing found
+    scheduled(store, tmp_path)
+    kinds = {a["kind"]: a for a in overview(store, NOW, 8)["attention"]}
+    assert kinds["policy_not_set"] == {"kind": "policy_not_set", "tone": "warning", "status": "not_set"}
+    missing = overview(store, NOW, 8, policy_path=str(tmp_path / "missing.yaml"))["attention"]
+    assert {"kind": "policy_not_set", "tone": "warning", "status": "error",
+            "code": "policy_file_unreadable"} in missing
+    good = overview(store, NOW, 8, policy_path="config/policy.example.yaml")["attention"]
+    assert not [a for a in good if a["kind"] == "policy_not_set"]

@@ -61,11 +61,15 @@ class Settings:
     # web W24: the key of credentials saved in the web UI (unset: sources that need one cannot
     # be saved or run), and the hosts a saved source may name (empty: any host).
     source_key_file: str | None = None
+    ledger_key_file: str | None = None  # gap T114: PII_LEDGER_KEY_FILE
     source_hosts: tuple[str, ...] = ()
     # web W43b: what a saved source may name instead of a pasted secret: environment variables
     # with this prefix, and files in this folder. Unset: no references.
     secret_ref_prefix: str | None = None
     secret_ref_dir: str | None = None
+    # web W121: the policy file whose verdict tags a confirmed data element (policy/engine.py);
+    # unset: no tags. Tags drive nothing else.
+    policy_path: str | None = None
     # Worker limits for one file's extraction, run in a child process.
     file_timeout_seconds: int = 300
     file_memory_mb: int = 2048
@@ -240,8 +244,10 @@ def load_settings() -> Settings:
         pause_limit_days=int(pause_limit),
         scan_roots=roots,
         source_key_file=os.getenv("PII_SOURCE_KEY_FILE") or None,
+        ledger_key_file=os.getenv("PII_LEDGER_KEY_FILE") or None,
         source_hosts=hosts,
         secret_ref_prefix=secret_ref_prefix(os.getenv("PII_SECRET_REF_PREFIX", "")),
         secret_ref_dir=os.path.realpath(ref_dir) if ref_dir else None,
+        policy_path=os.getenv("PII_POLICY_PATH") or None,
         **limits,
     )

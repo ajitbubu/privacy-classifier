@@ -154,7 +154,9 @@ describe("Upload", () => {
     await user.click(within(where).getByRole("button", { name: /^A Connected Source/ }));
     expect(await screen.findByRole("heading", { name: "Pick a Connected Source" })).toBeTruthy();
     expect(screen.queryByText("Browse Files")).toBeNull();
-    expect(screen.queryByRole("button", { name: /Continue to Configure/ })).toBeNull();
+    // web W113: in the header and the footer, off until a source is picked
+    const continues = screen.getAllByRole("button", { name: /Continue to Configure/ }) as HTMLButtonElement[];
+    expect(continues.map((b) => b.disabled)).toEqual([true, true]);
   });
 
   // web W80: the Sentinel F1's Summary, real rows only (no estimated time)
@@ -214,6 +216,21 @@ describe("Upload", () => {
     expect(within(table).getAllByRole("row")).toHaveLength(2);  // the header and the folder
     await userEvent.setup().click(within(row).getByRole("button", { name: "Remove Branch_scans" }));
     expect(removeDraftFile).toHaveBeenCalledTimes(3);
+  });
+
+  // web W106 (canvas 01): a file says what it is under its name, and its own time left
+  it("gives each file a second line and its own time left while it uploads", async () => {
+    const finish = heldUpload();
+    renderPage();
+    await add(file("notes.txt", 100));
+    const table = await screen.findByRole("table", { name: "Added files" });
+    const row = within(table).getByText("notes.txt").closest("tr")!;
+    expect(within(row).getByText("1 file")).toBeTruthy();
+    const start = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(start + 6_000);  // 40% sent in 6 s: 9 s to go
+    await waitFor(() => expect(within(row).getByText("40% · under a minute left")).toBeTruthy(), { timeout: 3000 });
+    vi.restoreAllMocks();
+    finish();
   });
 
   // PRD U9: the person names the upload

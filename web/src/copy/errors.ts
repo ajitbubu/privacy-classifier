@@ -95,8 +95,23 @@ const TABLE: Record<string, ErrorCopy> = {
   text_must_be_utf8: { title: "This text file isn't UTF-8.", fix: "Save it as UTF-8, then scan again." },
   binary_text_not_supported: { title: "This text file contains binary data.", fix: "Check the file type, then upload it again." },
   image_signature_mismatch: { title: "This image's contents don't match its file type.", fix: "Save it with the right extension." },
+  // web W108: a type read through an optional install (HEIC photos, Parquet, Avro, Outlook MSG)
+  format_extra_missing: { title: "Reading this file type needs an optional part that isn't installed.", fix: "Ask your administrator to install it, or save the file as another type (an iPhone photo as JPEG)." },
   // web W18 (PRD U3): the type is read from the content
   file_type_mismatch: { title: "This file's contents aren't what its extension says.", fix: "Save it with the right extension, then upload it again." },
+  // web W123: an SVG must parse, have an <svg> root and carry no DTD
+  // web W127: PowerPoint 97-2003 decks
+  ppt_invalid: { title: "This PowerPoint deck can't be read.", fix: "Open it in PowerPoint, save a fresh copy (as .pptx if you can), then scan again." },
+  ppt_version_not_supported: { title: "Decks from PowerPoint 95 and earlier aren't scanned.", fix: "Open it in PowerPoint and save it as .pptx, then scan again." },
+  encrypted_ppt_not_supported: { title: "Password-protected PowerPoint decks aren't scanned.", fix: "Save a copy without the password." },
+  // web W126: Word 97-2003 documents
+  doc_invalid: { title: "This Word document can't be read.", fix: "Open it in Word, save a fresh copy (as .docx if you can), then scan again." },
+  doc_version_not_supported: { title: "Word 6 and Word 95 documents aren't scanned.", fix: "Open it in Word and save it as .docx, then scan again." },
+  encrypted_doc_not_supported: { title: "Password-protected Word documents aren't scanned.", fix: "Save a copy without the password." },
+  svg_invalid: { title: "This SVG drawing can't be read.", fix: "Open it in a drawing app, export a fresh SVG, then scan again." },
+  xml_unsafe_construct: { title: "This file declares a DTD or entities, which aren't read.", fix: "Remove the DOCTYPE, save it again, then scan again." },
+  // web W125
+  dicom_invalid: { title: "This DICOM file can't be read.", fix: "Export it again from the imaging system, then scan again." },
   invalid_pptx: { title: "This PowerPoint file can't be opened.", fix: "Open it in PowerPoint, save a fresh copy, then scan again." },
   encrypted_pptx_not_supported: { title: "Password-protected PowerPoint files aren't scanned.", fix: "Save a copy without the password." },
   pptx_entry_limit: { title: "This PowerPoint file has too many parts.", fix: "Split the deck, then scan again." },
@@ -172,6 +187,14 @@ const TABLE: Record<string, ErrorCopy> = {
   source_secret_ref_missing: { title: "The named secret isn't on the server.",
                                fix: "Check the variable or file name with your server admin; it must exist and not be empty." },
   saved_source_not_found: { title: "That source was removed.", fix: "Reload the page." },
+  // sap R18: a revoked name stays blocked; a delete only stops the run that was going
+  source_revoked: { title: "A source with this name was revoked, so the name can't be used again.",
+                    fix: "Choose another name. Its earlier results stay hidden." },
+  source_deleted: { title: "The scan stopped because its source was deleted.",
+                    fix: "What it read before it stopped stays in the results." },
+  // sap R18 (user decision 2026-12-07): a deleted source that ran keeps its history and name
+  source_name_has_history: { title: "A deleted source with this name has scan history, so the name stays taken.",
+                             fix: "Choose another name. Its earlier results stay under the old one." },
   sftp_host_key_unconfirmed: { title: "Confirm the server's host key first.", fix: "Test the connection, then trust the key shown." },
   sftp_host_key_mismatch: { title: "The server's host key isn't the one you trusted.",
                             fix: "Ask the server's owner whether its key changed before you trust the new one." },
@@ -190,6 +213,9 @@ const TABLE: Record<string, ErrorCopy> = {
   page_not_found: { title: "The file has no page with that number.", fix: "Go back to the first page." },
   page_unreadable: { title: "This page couldn't be drawn.", fix: "Its findings are still in the tables below." },
   image_unreadable: { title: "This image couldn't be read.", fix: "Its findings are still in the tables below." },
+  // web W109: an image scanned without a redacted copy (BMP, GIF, WebP) has no "after" page
+  format_not_supported: { title: "This file type is scanned, but no redacted copy of it is written.",
+                          fix: "Save it as PNG or JPEG and scan it again for a redacted copy." },
   source_map_mismatch: { title: "The page reads differently now than when it was scanned.",
                          fix: "Scan the file again to place its findings on the page." },
   position_unmapped: { title: "A finding couldn't be placed on the page.",
@@ -203,12 +229,27 @@ const TABLE: Record<string, ErrorCopy> = {
   file_too_large_to_view: { title: "This file is too large to show here.", fix: "Its findings are in the tables below." },
   // web W63: the Data Inventory
   owner_invalid: { title: "An owner needs 1 to 200 characters.", fix: "Type a name, team or role." },
+  // web W119: applications and a source's business context
+  application_invalid: { title: "An application needs a name of 1 to 200 characters.", fix: "Type its name; the other fields are optional." },
+  application_name_taken: { title: "An application with this name already exists.", fix: "Choose another name, or edit that application." },
+  application_not_found: { title: "That application was deleted.", fix: "Reload the page to see the current applications." },
+  hosting_invalid: { title: "That hosting isn't one this app knows.", fix: "Choose On premises, Cloud / SaaS or This computer." },
+  residency_invalid: { title: "Data residency can be up to 100 characters.", fix: "Shorten it, for example India or EU (Frankfurt)." },
+  inventory_unknown_application: { title: "This link names an application that no longer exists.", fix: "Select Clear Filters." },
+  inventory_unknown_hosting: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
+  // web W121: an object's elements
+  object_not_found: { title: "This object isn't in the source's latest read.", fix: "Reload the page." },
+  element_not_found: { title: "That element isn't in this object any more.", fix: "Reload the page." },
+  element_reason_required: { title: "Say why it isn't personal data.", fix: "Add a reason, then mark it again." },
+  element_review_conflict: { title: "Someone else reviewed this element at the same moment.", fix: "Reload the page and check their decision." },
   inventory_unknown_type: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
   inventory_unknown_kind: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
   inventory_unknown_shape: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
   inventory_unknown_object_type: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
   inventory_unknown_regulation: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
   inventory_unknown_group: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
+  inventory_unknown_limit: { title: "This link asks for a page size the inventory doesn't offer.", fix: "Choose rows per page again." },
+  inventory_unknown_status: { title: "This link asks for a discovery status the inventory doesn't know.", fix: "Choose a status again." },
 };
 
 /** A connection test's failure: its own copy when there is one, else the code to look up

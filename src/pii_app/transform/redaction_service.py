@@ -54,7 +54,8 @@ from .redact import (
     verify_csv_stream,
     verify_plain_stream,
 )
-from .redact_image import IMAGE_FORMATS
+from .redact_image import IMAGE_FORMATS, copy_extension, copy_name
+from .redact_pdf import DETAILS
 from .vault import TokenBatch, Vault, VaultError
 
 log = logging.getLogger(__name__)
@@ -74,7 +75,8 @@ def _redact_child(conn: Any, data: bytes, extension: str, spans: list[Span], mem
         redacted = WRITERS[extension](data, spans, **options)
         conn.send(("ok", {"redacted": redacted}))
     except RedactionError as exc:
-        conn.send(("failed", exc.code))
+        # gap T146: with the check that refused the copy, when the writer named one
+        conn.send(("failed", (exc.code, exc.detail) if exc.detail else exc.code))
     except ScanError:
         conn.send(("failed", "verification_failed"))
     except MemoryError:
@@ -180,6 +182,15 @@ _CHILD_FAILURES = {"crashed": "redaction_crashed", "time_limit": "redaction_time
                    # The detector failed while re-scanning the output: never "verified"
                    # and never zero findings (CLAUDE.md), just this file failed.
                    "verification_detector_failed": "verification_detector_failed"}
+
+
+def _refusal(payload: Any) -> tuple[Any, str | None]:
+    """gap T146: a redaction child's failure as (code, detail): the detail is kept only when it
+    is one of the fixed codes a writer's checks give (DETAILS), so nothing else reaches the row."""
+    if isinstance(payload, tuple):
+        code, detail = payload
+        return code, detail if detail in DETAILS else None
+    return payload, None
 
 
 def _note_residuals(file: dict[str, Any], masked: Masked) -> None:
@@ -312,12 +323,14 @@ class RedactionService:
                 try:
                     self.store.record_redaction_file(run["id"], generation, file["id"],
                                                      status, reason, key,
-                                                     file.get("residuals"), approved_counts(file))
+                                                     file.get("residuals"), approved_counts(file),
+                                                     file.get("reason_detail"))
                 except LeaseLost:
                     if key:
                         self.storage.delete(key)
                     raise
-                log.info("redaction file done", extra={"status": status, "code": reason})
+                log.info("redaction file done", extra={"status": status, "code": reason,
+                                                       "detail": file.get("reason_detail")})
             self.store.finish_redaction_run(run["id"], generation, "completed")
         except LeaseLost:
             log.warning("redaction run lost its claim", extra={"run_id": run["id"]})
@@ -327,8 +340,10 @@ class RedactionService:
                      keep_claim: Callable[[], None] = lambda: None
                      ) -> tuple[str, str | None, str | None]:
         """One file's outcome: (status, reason code, output key). web W14 (PRD R7): when the
-        re-scan of the copy still finds something, file["residuals"] says what and where."""
+        re-scan of the copy still finds something, file["residuals"] says what and where; gap
+        T146: when a writer's check refused the copy, file["reason_detail"] says which."""
         file.pop("residuals", None)
+        file.pop("reason_detail", None)
         if (refused := refusal(file)) is not None:
             return "not_redacted", refused, None
         if file["size_bytes"] > MAX_REDACT_BYTES:
@@ -366,6 +381,9 @@ class RedactionService:
                                        self.timeout_s, self.poll_seconds, on_tick=tick)
         del data
         if status != "ok":
+            payload, detail = _refusal(payload)
+            if detail:
+                file["reason_detail"] = detail
             failure = _CHILD_FAILURES.get(payload)
             return ("failed", failure, None) if failure else ("not_redacted", payload, None)
         redacted = payload["redacted"]
@@ -376,7 +394,9 @@ class RedactionService:
         key = out.result.storage_key
         del redacted.data
         masked = Masked(redacted.placed, approved_values(file["items"]), collect=True)
-        status, reason = self._verify_stored(scan_id, key, file["extension"], masked, keep_claim)
+        # web W110: the copy is re-scanned as the type it is written as
+        status, reason = self._verify_stored(scan_id, key, copy_extension(file["extension"]),
+                                             masked, keep_claim)
         if status != "verified":
             self.storage.delete(key)
             _note_residuals(file, masked)
@@ -442,7 +462,8 @@ class RedactionService:
             self.storage.delete(state["key"])
             return "failed", "redaction_failed", None
         if status == "ok":
-            status, payload = self._verify_stored(scan_id, state["key"], file["extension"],
+            status, payload = self._verify_stored(scan_id, state["key"],
+                                                  copy_extension(file["extension"]),
                                                   state["masked"], keep_claim)
             if status == "verified":
                 refused = self._accepted(scan_id, state["key"], batch)
@@ -587,6 +608,7 @@ def _member_names(files: list[dict[str, Any]]) -> list[str]:
     names, seen = [], set()
     for file in files:
         base = file["display_name"].replace("\\", "/").rsplit("/", 1)[-1].strip() or "file"
+        base = copy_name(base)  # web W110: IMG_1.heic's copy is IMG_1.jpg
         name, n = base, 1
         while name in seen:
             n += 1

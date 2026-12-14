@@ -38,13 +38,18 @@ const TYPE_NAMES: Record<string, string> = {
   ".pptx": "PowerPoint deck", ".html": "Web page", ".htm": "Web page", ".rtf": "Rich text",
   ".xls": "Excel 97-2003 workbook", ".bmp": "Image (BMP)", ".gif": "Image (GIF)", ".webp": "Image (WEBP)",
   ".zip": "ZIP archive",  // web W19
+  ".heic": "Image (HEIC)", ".heif": "Image (HEIF)",  // web W108
+  ".svg": "Drawing (SVG)",  // web W123
+  ".dcm": "Medical image (DICOM)",  // web W125
+  ".doc": "Word 97-2003 document",  // web W126
+  ".ppt": "PowerPoint 97-2003 deck",  // web W127
 };
 const typeName = (ext: string) => TYPE_NAMES[ext] ?? (ext ? ext.slice(1).toUpperCase() : "Unknown");
 /** web W72: the canvas tints a file's icon by its kind. */
 const KINDS: Record<string, string> = {
   ".pdf": "pdf", ".xlsx": "sheet", ".xls": "sheet", ".csv": "sheet", ".parquet": "sheet", ".avro": "sheet",
   ".png": "image", ".jpg": "image", ".jpeg": "image", ".tif": "image", ".tiff": "image", ".bmp": "image",
-  ".gif": "image", ".webp": "image", ".zip": "archive", ".docx": "doc", ".pptx": "doc", ".rtf": "doc",
+  ".gif": "image", ".webp": "image", ".heic": "image", ".heif": "image", ".svg": "image", ".dcm": "image", ".zip": "archive", ".docx": "doc", ".doc": "doc", ".pptx": "doc", ".ppt": "doc", ".rtf": "doc",
   ".eml": "mail", ".msg": "mail",
 };
 const kindOf = (ext: string) => KINDS[ext] ?? "text";
@@ -113,6 +118,8 @@ export function Upload() {
   const [dragging, setDragging] = useState(false);  // web W72: the drop area's drag-over state
   const [problem, setProblem] = useState<string | null>(null);
   const canRun = useCan()("reviewer");
+  // web W113: in source mode the header's Continue to Configure is the source mode's own
+  const [sourceNext, setSourceNext] = useState<{ enabled: boolean; go: () => void } | null>(null);
 
   // Files dropped before the limits arrive wait here instead of being lost.
   const early = useRef<File[]>([]);
@@ -186,6 +193,8 @@ export function Upload() {
         meta="Pick where the data is: files you upload, or a database, app or storage you have connected."
         actions={mode === "upload" ? <Button variant="default" size="xl" disabled={!canContinue} onClick={() => void goNext()}>
           Continue to Configure<ArrowRight aria-hidden="true" />
+        </Button> : sourceNext ? <Button variant="default" size="xl" disabled={!sourceNext.enabled} onClick={sourceNext.go}>
+          Continue to Configure<ArrowRight aria-hidden="true" />
         </Button> : undefined} />
 
       <Steps current={1} />
@@ -194,25 +203,26 @@ export function Upload() {
       <section aria-labelledby="where-title" className="card section-pad">
         <div className="section-head">
           <h2 id="where-title" className="section-title">Where is the data?</h2>
-          <p className="muted section-lede">A scan looks at one place at a time.</p>
+          <p className="muted section-lede">A scan looks at one place at a time. You can run another scan for a different place afterwards.</p>
         </div>
         <div role="group" aria-labelledby="where-title" className="where-cards">
           <button type="button" className="where-card" aria-pressed={mode === "upload"} onClick={() => setMode("upload")}>
             <CloudUpload aria-hidden="true" /><b>Upload Files</b>
-            <span className="muted">Documents, spreadsheets, email and images from your computer.</span>
+            <span className="muted">PDF, Word, Excel, CSV, email, images and ZIP files from your computer.</span>
           </button>
           <button type="button" className="where-card" aria-pressed={mode === "source"} onClick={() => setMode("source")}>
             <Database aria-hidden="true" /><b>A Connected Source</b>
-            <span className="muted">A database, app or storage you have already connected.</span>
+            <span className="muted">A database, business app, file storage or mailbox you have already connected: PostgreSQL, Salesforce, Amazon S3, Microsoft 365 and more.</span>
           </button>
           <Link className="where-card where-card--link" to="/sources">
             <Plus aria-hidden="true" /><b>Connect a New Source</b>
-            <span className="muted">Add a connector, then come back here to choose what to scan.</span>
+            <span className="muted">Not listed yet? Add a database, app or storage in Sources, then come back to scan it.</span>
           </Link>
         </div>
       </section>
 
-      {mode === "source" ? <SourceMode initial={params.get("source") ?? undefined} /> : <>
+      {mode === "source" ? <SourceMode initial={params.get("source") ?? undefined} initialObject={params.get("object") ?? undefined}
+                                         onNext={setSourceNext} /> : <>
       {limitsError && <p role="alert" className="inline-error">
         <CircleAlert aria-hidden="true" />{errorCopy(limitsError.code).title}</p>}
 
@@ -305,7 +315,7 @@ export function Upload() {
               </TableHeader>
               <TableBody>
                 {rowsOf(items).map((row) => row.kind === "file"
-                  ? <FileRow key={row.item.key} item={row.item} limits={limits}
+                  ? <FileRow key={row.item.key} item={row.item} limits={limits} now={now}
                              onRemove={(keys) => void remove(keys)} onRetry={uploads.retry} />
                   : <FolderRow key={`folder-${row.name}`} name={row.name} items={row.items} now={now}
                                onRemove={(keys) => void remove(keys)} onRetry={uploads.retry} />)}
@@ -348,7 +358,7 @@ export function Upload() {
 
 interface RowProps { onRemove: (keys: number[]) => void; onRetry: (keys: number[]) => void }
 
-function FileRow({ item, limits, onRemove, onRetry }: RowProps & { item: Item; limits: Limits }) {
+function FileRow({ item, limits, now, onRemove, onRetry }: RowProps & { item: Item; limits: Limits; now: number }) {
   const note = capabilityNote(item, limits);
   const uploading = item.status === "uploading" || item.status === "pending";
   return (
@@ -356,7 +366,9 @@ function FileRow({ item, limits, onRemove, onRetry }: RowProps & { item: Item; l
       <TableCell style={{ paddingLeft: 20 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <span className={`file-icon file-icon--${kindOf(item.ext)}`}><FileIcon aria-hidden="true" /></span>
-          <span style={{ fontWeight: 500 }}>{item.name}</span>
+          {/* web W106 (canvas 01): a second line saying what the row is */}
+          <span className="up-file"><span style={{ fontWeight: 500 }}>{item.name}</span>
+            <span className="muted up-file-sub">{item.ext === ".zip" ? "Archive" : "1 file"}</span></span>
         </div>
       </TableCell>
       <TableCell>{typeName(item.ext)}</TableCell>
@@ -366,7 +378,7 @@ function FileRow({ item, limits, onRemove, onRetry }: RowProps & { item: Item; l
         {note && <span className="muted" style={{ display: "block", fontSize: 12, marginTop: 4 }}>{note}</span>}
       </TableCell>
       <TableCell style={{ minWidth: 220, whiteSpace: "normal" }}>
-        <UploadCell item={item} />
+        <UploadCell item={item} now={now} />
       </TableCell>
       <TableCell style={{ textAlign: "right", paddingRight: 16 }}>
         <div style={{ display: "inline-flex", gap: 4 }}>
@@ -474,12 +486,14 @@ function NotAddedPanel({ files, onDismiss }: { files: { key: number; name: strin
 }
 
 /** web W72 (the canvas's File Row with Stage): a badge with its figure, a thin bar under them. */
-function UploadCell({ item }: { item: Item }) {
+function UploadCell({ item, now }: { item: Item; now: number }) {
+  // web W106 (canvas 01 "62% · 2 min left"): each file's own time left while it uploads
+  const left = item.status === "uploading" ? timeLeft([item], now) : null;
   const copy = item.status === "error" ? errorCopy(item.code ?? "upload_interrupted") : null;
   const [variant, label, figure] =
     item.status === "done" ? ["success", "Uploaded", "100%"]
     : item.status === "pending" ? ["secondary", "Waiting", ""]
-    : item.status === "uploading" ? ["info", "Uploading", `${item.pct}%`]
+    : item.status === "uploading" ? ["info", "Uploading", `${item.pct}%${left ? ` · ${left}` : ""}`]
     : ["destructive", "Upload failed", item.pct > 0 ? `Stopped at ${item.pct}%` : ""];
   return (
     <div className="up-cell">

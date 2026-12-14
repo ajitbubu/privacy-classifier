@@ -88,3 +88,26 @@ def test_unreadable_metadata_is_no_date(data):
 def test_other_types_record_no_date():
     assert created_ms(b"anything", "a.txt") is None
     assert created_ms(b"anything", "noextension") is None
+
+
+def test_a_seekable_file_is_read_and_left_at_its_start():
+    """gap T137: a file read in parts gives its handle, not its bytes; the extractor reads it
+    from the start after."""
+    import openpyxl
+    from pypdf import PdfWriter
+
+    book = openpyxl.Workbook()
+    book.properties.created = datetime(2010, 1, 1)
+    xlsx = io.BytesIO()
+    book.save(xlsx)
+    xlsx.seek(37)
+    assert created_ms(xlsx, "a.xlsx") == JAN_2010 and xlsx.tell() == 0
+    writer = PdfWriter()
+    writer.add_blank_page(72, 72)
+    writer.add_metadata({"/CreationDate": "D:20100101000000Z"})
+    pdf = io.BytesIO()
+    writer.write(pdf)
+    assert created_ms(pdf, "a.pdf") == JAN_2010 and pdf.tell() == 0
+    broken = io.BytesIO(b"PK not a zip")
+    assert created_ms(broken, "a.xlsx") is None and broken.tell() == 0
+    assert not broken.closed  # the caller's file stays open

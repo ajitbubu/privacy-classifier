@@ -15,6 +15,14 @@ class Anchor(BaseModel):
     precision: str = "structural"
 
 
+class RecordIdentity(BaseModel):
+    """Keyed, value-free identity for one structured source record."""
+
+    key_id: str
+    digest: str
+    retired: dict[str, str] = Field(default_factory=dict)
+
+
 class Segment(BaseModel):
     id: str
     text: str
@@ -28,6 +36,7 @@ class Segment(BaseModel):
     # give a finding a stable location that never includes row numbers.
     structure: str = ""
     field_spans: list[tuple[int, int, str]] = Field(default_factory=list)
+    record_identity: RecordIdentity | None = None
 
 
 class Skip(BaseModel):
@@ -137,6 +146,7 @@ class StoredFinding(Finding):
 
     structural_path: str = ""
     fingerprint: Fingerprint | None = None
+    record_identity: RecordIdentity | None = None
     # web K8: the value's shape (audit/shape.py), set with the fingerprint; never public.
     shape: str | None = None
 

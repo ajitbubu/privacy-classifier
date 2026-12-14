@@ -10,9 +10,28 @@ import statistics
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from ..schema import ScanError
+
+# gap T107: an image whose longer side is under this many pixels (an ID card or a phone crop,
+# often around 500) is read gray and twice as large. Tesseract reads such small text poorly:
+# a field's label is lost while its value is kept, and the model needs the label. Measured
+# in bench/ocr/small_images.py. Larger images, and PDF pages rendered for OCR, are read as
+# before.
+SMALL_EDGE = 1000
+SMALL_FACTOR = 2
+
+
+def tesseract_input(image: Image.Image) -> tuple[Image.Image, int]:
+    """gap T107: the image Tesseract is given, and how many times larger it is than the
+    original. One rule for reading text (scanning) and reading word boxes (image
+    redaction), so both read the same words; boxes are divided by the factor."""
+    if max(image.size) >= SMALL_EDGE:
+        return image.convert("RGB"), 1
+    gray = ImageOps.grayscale(image)
+    return gray.resize((gray.width * SMALL_FACTOR, gray.height * SMALL_FACTOR),
+                       Image.Resampling.LANCZOS), SMALL_FACTOR
 
 
 class TesseractOCR:
@@ -25,7 +44,8 @@ class TesseractOCR:
     def __call__(self, image: Image.Image) -> str:
         import pytesseract
 
-        return str(pytesseract.image_to_string(image, lang=self.lang, timeout=30))
+        prepared, _factor = tesseract_input(image)  # gap T107
+        return str(pytesseract.image_to_string(prepared, lang=self.lang, timeout=30))
 
 
 def order_lines(items: list[tuple[Any, str]]) -> list[str]:

@@ -61,6 +61,11 @@ source:
   entities: [User, PerPerson, PerEmail, PerPhone, PerNationalId]
   mode: sampled                      # sampled | full | metadata_only
   sample_rows: 1000
+  # Optional temporal scope for effective-dated entities. Choose as_of_date OR a bounded range.
+  # as_of_date: "2025-01-01"
+  # from_date: "2024-01-01"
+  # to_date: "2024-12-31"
+  # filter_parent_date: true          # composite effective-dated child entities only
 ```
 
 ## What is read, and how
@@ -68,16 +73,38 @@ source:
 - **Listing.** Each entity is asked for one record. An entity the API user may not read (403), or
   that the instance does not have (400 or 404), is counted (`entities_not_permitted`), not listed.
   If none can be read, the source fails with `successfactors_forbidden`.
-- **Rows.** The columns are the first record's properties. `__metadata` and navigation properties
-  are left out. A complex value or a list is one cell of JSON text. Dates (`/Date(...)/`) become
-  ISO 8601 text in UTC. No `$metadata` document is read.
-- Effective-dated entities (PerPersonal, EmpJob...) give their current records only, as the API
-  does without `fromDate`/`toDate`: earlier history is not read.
+- **Rows.** The connector reads bounded OData EDMX metadata for declared property types,
+  nullability, primary keys and maximum lengths. `__metadata` and navigation properties are left
+  out. A complex value or a list is one cell of JSON text. Dates (`/Date(...)/`) become ISO 8601
+  text in UTC.
+- **Effective-dated entities.** SAP returns the record effective on its current date when no
+  effective-date parameter is sent. Set `as_of_date` for a fixed effective date, or set both
+  `from_date` and `to_date` for a bounded historical/future range; they cannot be combined.
+  `filter_parent_date: true` applies the parent's effective-date filter when querying a composite
+  effective-dated child. The selected date scope is included in asset metadata and asset identity,
+  so changing it triggers a new read. For a reproducible current-date scan, pin `as_of_date`; the
+  default follows SuccessFactors' date at request time. See SAP's [effective-dated OData query
+  guide](https://help.sap.com/docs/successfactors-platform/sap-successfactors-api-reference-guide-odata-v2/effective-dated-query-in-odata?locale=en-US).
 - `sampled` reads the first `sample_rows` records in the API's order. The total comes from
   `<entity>/$count`.
-- `full` reads every page (`__next`, else `$skip`). An entity over the extraction limit is refused
-  (`sql_table_too_large`), never cut short.
-- `metadata_only` reads one record's property names, and scans no value.
+- `full` reads every page (`__next`, else `$skip`; a full `$top` window the server paged and
+  ended without a link goes on with `$skip`, sap R6, within that read only; a resumed read
+  that reaches such a window end reads the entity again from page one, sap R9). Large entities are processed as bounded page
+  parts and committed incrementally; a single page over the configured extraction cell limit is
+  refused with `sql_table_too_large`, never silently cut short. Set `PII_LEDGER_KEY_FILE` to a
+  protected 32-byte key file to resume an interrupted entity at its last committed provider
+  cursor. Cursor values are encrypted in asset metadata and bound to the source, entity digest
+  and scan configuration. Without that key, reads restart from the beginning. Resume does not
+  provide a stable SAP snapshot. If the key changes or the API rejects a saved cursor with 400,
+  404 or 410, the connector safely replays the entity from page one. Multi-page reads are reported
+  as `partial:odata_no_snapshot`; a single response can report full coverage.
+- `metadata_only` reads EDMX properties and scans no record values. If EDMX is unavailable, it
+  reports metadata unavailable instead of sampling entity values.
+- Declared primary keys become keyed, value-free record identities. Raw SAP key values are not
+  stored or emitted in findings; missing keys are counted.
+- Configure the job's `requests_per_minute` to apply a shared request budget. Jobs share their
+  rate-limit and `Retry-After` state by API host, company ID and client ID. When several jobs share that budget, the strictest `requests_per_minute`
+  any of them sets applies to all of them, jobs without one included (sap R8).
 - Records change in place, so every run reads them again.
 
 ## Error codes
@@ -97,4 +124,5 @@ source:
 | `successfactors_list_failed` | An answer the scanner did not expect | Report it with the run's ID |
 
 For a single asset: `permission_denied`, `asset_vanished`, `throttled`, `sql_read_failed`,
-`next_link_unexpected` and `sql_table_too_large` (past the extraction limit).
+`next_link_unexpected`, `odata_page_repeated` (the server repeated a page while using `$skip`),
+and `sql_table_too_large` (one response exceeds the extraction limit).

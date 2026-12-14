@@ -77,6 +77,22 @@ The same as SharePoint Online: subfolders are read, unchanged files (by change t
 skipped, throttling (429/503) waits for Retry-After up to 5 tries, and a file's download link
 is followed without the token. Paths and names are masked before they are stored.
 
+### Changes between full runs (gap T117 S9c)
+
+Off unless the job asks. With
+
+```yaml
+changes: delta
+changes_every_minutes: 60
+```
+
+`serve` reads only what changed every 60 minutes, from Graph's delta feed, between the full runs
+(`interval_minutes`, still the reconciliation); `privacy-scan run --job job.yaml --changes` runs
+one now. The first full run takes the starting point. A file deleted or moved out of the folder
+is marked gone at that changes run; a renamed or moved folder's files are listed again. If Graph
+says the starting point is too old (`onedrive_changes_expired`), changes wait for the next full
+run. Sharing (permission) changes are not tracked. The same applies to SharePoint Online.
+
 ## Errors
 
 | Code | Cause | Fix |

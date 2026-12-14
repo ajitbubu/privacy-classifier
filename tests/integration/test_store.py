@@ -12,7 +12,7 @@ import threading
 import pytest
 import sqlalchemy as sa
 
-from pii_app.schema import Anchor, Fingerprint, StoredFinding
+from pii_app.schema import Anchor, Fingerprint, RecordIdentity, StoredFinding
 from pii_app.store import store as store_mod
 from pii_app.store.store import AssetRecord, LeaseLost, Store, StoreError
 
@@ -61,11 +61,13 @@ def store(url, clock):
     instance.close()
 
 
-def finding(digest="d1", key_id="k1", retired=None, path="csv/email", detector="rules"):
+def finding(digest="d1", key_id="k1", retired=None, path="csv/email", detector="rules",
+            record_identity=None):
     return StoredFinding(
         segment_id="s1", start=0, end=5, entity="EMAIL", detector=detector,
         id="x", anchor=Anchor(path="csv/row/2"), internal_label="CONFIDENTIAL",
         mappings=[], structural_path=path,
+        record_identity=record_identity,
         fingerprint=Fingerprint(key_id=key_id, normalization_version="1", digest=digest,
                                 retired=retired or {}),
     )
@@ -337,6 +339,55 @@ def test_same_finding_is_new_once(store):
     assert store.record_asset(lease, asset(), [finding()])["new_finding_ids"] == []
 
 
+def test_same_value_in_different_records_keeps_stable_record_identity(store):
+    source = store.ensure_source("share", "fs")
+    _, lease = start(store, source)
+    first = RecordIdentity(key_id="k1", digest="a" * 64)
+    second = RecordIdentity(key_id="k1", digest="b" * 64)
+    result = store.record_asset(lease, asset(), [
+        finding(record_identity=first), finding(record_identity=second)])
+    rows = store.findings_for_source(source)
+    assert len(result["new_finding_ids"]) == 2
+    assert {row.record_identity_digest for row in rows} == {"a" * 64, "b" * 64}
+    assert {row.structural_path for row in rows} == {"csv/email"}
+
+
+# sap R11 (review M6): going below 0050 would have to merge findings that differ only by record
+# identity; the downgrade is refused with a code, never a raw IntegrityError, and drops nothing.
+def test_a_downgrade_below_record_identities_is_refused_not_merged(url, clock):
+    store_mod.migrate(url)
+    store = Store(url, clock=clock)
+    try:
+        source = store.ensure_source("share", "fs")
+        _, lease = start(store, source)
+        store.record_asset(lease, asset(), [
+            finding(record_identity=RecordIdentity(key_id="k1", digest="a" * 64)),
+            finding(record_identity=RecordIdentity(key_id="k1", digest="b" * 64))])
+    finally:
+        store.close()
+    with pytest.raises(StoreError) as refused:
+        store_mod.migrate(url, "0049")
+    assert refused.value.code == "migration_downgrade_would_merge_findings"
+    reopened = Store(url, clock=clock)
+    try:
+        assert reopened.schema_revision() == store_mod._head_revision()
+        assert len(reopened.findings_for_source(source)) == 2
+    finally:
+        reopened.close()
+
+
+def test_record_identity_rotation_rewrites_the_existing_row(store):
+    source = store.ensure_source("share", "fs")
+    _, lease = start(store, source)
+    store.record_asset(lease, asset(), [finding(record_identity=RecordIdentity(
+        key_id="k1", digest="a" * 64))])
+    result = store.record_asset(lease, asset(), [finding(record_identity=RecordIdentity(
+        key_id="k2", digest="b" * 64, retired={"k1": "a" * 64}))])
+    [row] = store.findings_for_source(source)
+    assert result["new_finding_ids"] == []
+    assert (row.record_identity_key_id, row.record_identity_digest) == ("k2", "b" * 64)
+
+
 def test_second_detector_on_same_value_is_not_new(store):
     source = store.ensure_source("share", "fs")
     _, lease = start(store, source)
@@ -576,3 +627,34 @@ def test_only_a_run_that_listed_assets_makes_an_asset_unlisted(store, clock):
     _, lease = start(store, source)
     store.finish_run(lease, "failed", {}, error_code="source_unreachable")
     assert store.unlisted_asset_ids(source) == gone  # a.csv is not gone
+
+
+def test_a_read_in_parts_begun_again_in_its_run_retires_what_only_the_first_attempt_saw(store):
+    """gap T114, T115: a ledger task claimed again after its worker died reads its table from the
+    first part, in the same run. What only the first attempt's parts found is not detected once
+    the read is whole; what the second attempt sees again is current."""
+    from pii_app.jobs.diff import finding_status
+
+    source_id = store.ensure_source("db", "sql")
+    old_run, old = start(store, source_id)
+    store.record_asset(old, asset("t"), [finding("before"), finding("kept")])
+    store.finish_run(old, "completed", {})
+    run_id, lease = start(store, source_id)
+
+    def part(number, last, found):
+        record = AssetRecord(locator="t", asset_digest="sz:1", scan_config_hash="c",
+                             coverage="full" if last else f"reading:{number}/2",
+                             tier="CONFIDENTIAL", metadata={"read_in_parts": number})
+        store.record_asset(lease, record, found)
+
+    part(1, False, [finding("before"), finding("attempt-only")])  # the worker died after this
+    part(1, False, [finding("kept")])  # the task claimed again: from its first part
+    part(2, True, [])
+    [held] = store.assets_for_source(source_id)
+    with store.engine.connect() as conn:
+        rows = conn.execute(sa.select(store_mod.findings)
+                            .where(store_mod.findings.c.asset_id == held.id)).all()
+    status = {r.value_digest: finding_status(r, held, set()) for r in rows}
+    assert status == {"before": "not_detected", "attempt-only": "not_detected", "kept": "current"}
+    assert {r.value_digest: r.last_seen_run_id for r in rows if r.value_digest != "kept"} == {
+        "before": old_run, "attempt-only": store_mod.RESTARTED_READ}

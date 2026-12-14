@@ -82,6 +82,25 @@ Then `privacy-scan sources test --job team-drive.yaml`. It lists the files and d
   later runs.
 - Files in the trash are not listed.
 
+### Changes between full runs (gap T117 S9c)
+
+Off unless the job asks. With
+
+```yaml
+changes: delta
+changes_every_minutes: 60
+```
+
+`serve` reads only what changed every 60 minutes, from Drive's changes feed, between the full
+runs (`interval_minutes`, still the reconciliation); `privacy-scan run --job job.yaml --changes`
+runs one now. The first full run takes the starting point (Drive's page token and the folders'
+ids; never names). A file deleted, trashed or moved out of the folder is marked gone at that
+changes run; a renamed or moved folder's files are listed again, a trashed one's are gone. Each
+folder whose files changed is listed once, so a second file of the same name is named as a full
+run names it. If Drive refuses the starting point (`gdrive_changes_expired`), changes wait for the
+next full run. Sharing (permission) changes are not tracked. The account needs nothing more than
+`drive.readonly`.
+
 ## Errors
 
 | Code | Cause | Fix |
@@ -97,6 +116,8 @@ Then `privacy-scan sources test --job team-drive.yaml`. It lists the files and d
 | `permission_denied` | One file cannot be downloaded: no download permission, or a Google file too large to export (Google's limit is 10 MB) | Share it, or exclude it |
 | `file_size_limit` | The file is over the extraction limit | Exclude it, or split it |
 | `asset_vanished` | A file listed earlier was deleted or moved | Nothing, if it was on purpose |
+| `gdrive_changes_expired` | A changes run's starting point is no longer taken by Drive, or the HMAC key changed | Nothing: changes wait for the next full run |
+| `gdrive_changes_failed` | Drive answered the changes feed in a shape it should not | Run again; the next full run takes a new starting point |
 
 Errors never carry the key, the token, file names or ids.
 
@@ -104,5 +125,6 @@ Errors never carry the key, the token, file names or ids.
 
 - Google's "rate limit exceeded" answers come as 403 and are not retried: that file is
   `permission_denied` for that run. The next run reads it again.
-- No change watch: `watch: true` does not apply.
+- No change watch: `watch: true` does not apply (`changes: delta` above reads Drive's feed
+  instead).
 - Comments, revisions and a file's older versions are not scanned.

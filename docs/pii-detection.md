@@ -17,7 +17,7 @@ and [docs/specs/README.md](specs/README.md) (the PRD and citation rules).
 | Structured identifiers: email, phone, cards, SSN, IBAN, national IDs, IPs, MACs, dates of birth, labelled account numbers | **Rules**: regex patterns plus checksums or a nearby label | `detectors/detect.py` (`RuleDetector`), `detectors/identifiers.py` and `detectors/packs/*.yaml` |
 | Mentions of sensitive topics (health, religion, politics, sexuality, biometrics...) | **Keyword rules**, always review-only | `detectors/sensitive.py` |
 | Your own data types (employee codes, customer numbers...) | **User dictionary** and the custom types added in the UI | `detectors/dictionary.py` |
-| Names, addresses, places and free-text identifiers; special categories in context | **The model**: GLiNER2 PII with the released LoRA adapter (lora-6) | `detectors/detect.py` (`GLiNER2Detector`), `detectors/model_labels.py` |
+| Names, addresses, places and free-text identifiers; special categories in context | **The model**: GLiNER2 PII with the released LoRA adapter (lora-11) | `detectors/detect.py` (`GLiNER2Detector`), `detectors/model_labels.py` |
 | Borderline model findings | Context words, repetition, column prior, then the **verifier model** if configured, then the policy | `resolution/resolve.py`, `resolution/verifier.py` |
 | Text in images and scanned PDFs | **OCR**: Tesseract by default, PaddleOCR optional | `extract/ocr.py` |
 | Which regulation a finding may fall under | **Policy table**: entity, then traits, then candidate framework categories. No model is involved. | `policy/policy.py` |
@@ -48,7 +48,7 @@ Every upload and every scheduled source goes through the same loop,
    1. RuleDetector           (rules/0.5.0)        always on
    2. SensitiveTermDetector                       always on, review-only
    3. dictionary detector    (PII_DICTIONARY_PATH, custom types)   when configured
-   4. GLiNER2Detector        (gliner2/2.6.0+labels@...+adapter@...) when PII_NER_PROVIDER=gliner2
+   4. GLiNER2Detector        (gliner2/2.8.0+labels@...+adapter@...) when PII_NER_PROVIDER=gliner2
         |
         v
  merge (detectors/merge.py)        one finding where a model and a rule finding overlap
@@ -70,6 +70,12 @@ Every span is checked to lie inside its segment, or the scan fails with
 `invalid_detector_span`. A span inside a column header is reported once, from the header row,
 not again on every data row.
 
+A scheduled source's file past one read's 10 MiB, of a type read in pieces (TXT, MD, LOG, JSONL,
+CSV, XLSX, PDF, a ZIP's members; up to 2 GiB), is extracted in documents of at most 300,000
+characters and detected and committed about a million characters at a time; a remote file is
+first spooled to disk sealed under a key held only in memory (gap T116). Detection on each
+document is unchanged; other types past 10 MiB still fail with `file_size_limit`.
+
 For database tables, `scan_document_split` adds a column step (gap T46). All rows are detected
 first. Each column is then labelled from what was settled, and the review band is resolved with
 that label as a prior (`resolution/columns.py`).
@@ -79,9 +85,9 @@ that label as a prior (`resolution/columns.py`).
 | Model | Used for | Status | Loaded from |
 |---|---|---|---|
 | **GLiNER2 PII**: `fastino/gliner2-privacy-filter-PII-multi` (Apache 2.0) | Named-entity spans: names, addresses, places, identifiers without a fixed format, and special categories (zero-shot) | The only detection model (engine spec §1) | `PII_MODEL_PATH`, a local directory; optional SHA-256 manifest `PII_MODEL_MANIFEST` |
-| **LoRA adapter lora-6**, fine-tuned here with `privacy-scan train` | Improves GLiNER2 on our data types: identifiers by kind, tax IDs, licences (gaps T67, T68, T77) | Released; the Docker app loads `gliner2-lora-6` | `PII_MODEL_ADAPTER_PATH`; its weights' hash is part of the detector name |
+| **LoRA adapter lora-11**, fine-tuned here with `privacy-scan train` | Improves GLiNER2 on our data types: identifiers by kind, tax IDs, licences, identity cards as OCR reads them (gaps T67, T68, T77, T109) | Released; the Docker app loads `gliner2-lora-11` | `PII_MODEL_ADAPTER_PATH`; its weights' hash is part of the detector name |
 | **Verifier**: `microsoft/deberta-v3-small`, fine-tuned with `privacy-scan train-verifier` | A second opinion on model findings in the review band only. It scores 0 to 1: 0.70 or more accepts, 0.30 or less drops. | Optional and **not configured** in the app now | `PII_VERIFIER_PATH` |
-| **Tesseract** (default) or **PaddleOCR** (`PII_OCR_ENGINE=paddle`, local models) | Reading text from images and scanned pages; Tesseract also gives the word boxes that image redaction covers | Tesseract on | system binary / `PII_OCR_*` |
+| **Tesseract** (default) or **PaddleOCR** (`PII_OCR_ENGINE=paddle`, local models) | Reading text from images and scanned pages; Tesseract also gives the word boxes that image redaction covers. An image under 1000 pixels on its longer side (an ID card) is read gray and twice as large, for the text and the boxes alike (gap T107) | Tesseract on | system binary / `PII_OCR_*` |
 | External adjudicator | A slot after the verifier (gap T49) | **Off, none ships** | `PII_EXTERNAL_ADJUDICATOR` |
 
 Only `providers.py` and `settings.py` choose models, both from environment variables.
@@ -99,7 +105,10 @@ How the model is called (`GLiNER2Detector.detect`):
   - a criminal record's leading article and a tax ID's label are trimmed off;
   - a span typed as a number but holding no digit goes to review;
   - a name is never read as a special category;
-  - a span holding "@" is never a date.
+  - a span holding "@" is never a date;
+  - a middle name on exactly a first or last name's span is dropped (the same name twice);
+  - on a licence (a licence number and a date of birth found), the capitals on the line above a
+    given name, or in field 1 before field 2, are a last name for review (`LICENCE_LAYOUT`).
 
 ## What the rules find
 
@@ -114,7 +123,7 @@ match has no evidence.
 | Data | Entities | Evidence |
 |---|---|---|
 | Contact | EMAIL, PHONE | Format; phone numbers in North American, international and Indian forms, stronger with a label |
-| Payment | PAYMENT_CARD, CARD_EXPIRY, CARD_SECURITY_CODE | Luhn (a failed Luhn is review, "possible OCR"); expiry and CVV need their label |
+| Payment | PAYMENT_CARD, CARD_EXPIRY, CARD_SECURITY_CODE | Luhn (a failed Luhn is review, "possible OCR"); a Luhn pass that begins as no card network's numbers do, with no card word before it (an ID's document number), waits for a reviewer (gap T108); expiry and CVV need their label |
 | US SSN | US_SSN | Structure plus label (`ssn`, `social security...`) |
 | Network | IP_ADDRESS, SUBNET_MASK, ONLINE_IDENTIFIER (MAC addresses) | Format; netmask needs a label; some MAC forms need a "MAC" label |
 | Location | PRECISE_GEOLOCATION, ADDRESS (US military address form) | Coordinates with four or more decimals plus a label |
@@ -251,7 +260,9 @@ settled in this order:
 
 1. context words near the span (applied in the detector, above);
 2. repetition: the same value of the same entity already accepted elsewhere in the document;
-3. the column prior: in a table, a column the column classifier labelled with this entity;
+3. the column prior: in a table, a column the column classifier labelled with this entity (a
+   table too large for one read is read in parts, and its labels come from a sample of it,
+   the sampled mode's rows, applied to every part; gap T115);
 4. the verifier model, when configured: 0.70 or more accepts, 0.30 or less drops;
 5. the external adjudicator, when one is plugged in (none ships);
 6. the policy: a **RESTRICTED** entity is accepted, anything else **stays for review**.
@@ -346,8 +357,35 @@ saved policy can also set a decision and style per data type.
 - **PDF** (`redact_pdf.py`). Pages stay vector. The text objects that hold a redacted character
   are removed, and that line becomes an image patch with the box (gap T71). The kept words go
   back in as an invisible text layer, so the page stays searchable (gap T69). Rotated pages,
-  Form XObjects and /ActualText fall back to whole-page images. Some layouts are refused rather
-  than half-redacted.
+  Form XObjects and /ActualText fall back to whole-page images. The scan's text (pypdf) and the
+  writer's (PDFium) must hold the same characters; a block PDFium orders elsewhere is placed only
+  when it matches one block on the other side and occurs once in each reading (the copy's
+  read-back is held to the same rule), and PDFium's
+  line-end hyphen counts as "-" (gap T106). A box is the value's characters on one line, padded
+  on every side; the padding no longer stops at kept text beside the value (gap T147 replaced
+  gap T106's stop, which left a few pixels of an italic value's ink outside its box). Kept text
+  under a box refuses the copy, with two exceptions on the box's own line (gap T147): a kept word
+  made only of `_`, `.` and `-` (a form's fill-in line a name is printed on; the line is judged
+  across the way the characters run, from their angle: on a page turned 90 or 270 degrees the
+  fill-in line is the value's, and on a landscape page turned back by a transform the next line
+  is not; on text slanted more than a degree off a quarter turn the picture judges, and from
+  about 3 degrees a word of leaders on the next line can pass there, the value still covered), and
+  a mark with no letter, digit or combining mark whose centre is past the value's characters (a
+  comma right after a value, under the padding), only where the text reads upright in the
+  rendered page (the characters' turn and the page's /Rotate cancel out) and judged there. On any
+  other page (text running down the picture or upside down, slanted or mixed angles), or where
+  PDFium cannot give the characters' angle, a mark under a box refuses the copy (the user's
+  decision, 2026-12-08); one gap is recorded in gap T147: text sheared to run diagonally (a vertical
+  shear, which PDFium's angle ignores) counts as upright, so a mark from the next line can pass there.
+  Apart from such a mark beside the value, only `_` `.` `-` may sit under
+  a box, and no part of a value's ink may show outside it: a letter or digit right beside a value
+  (a raised footnote digit, a glued `s`,
+  `'s` after a small italic name), which gap T106's stop kept out of the box and which was
+  written then, is now under the box and refused (the user's decision, 2026-12-08). Some layouts are
+  refused rather than half-redacted. A refused copy's result says which of the writer's checks
+  refused it (gap T146): `pdf_kept_text_under_box`, `pdf_page_keys_left`,
+  `pdf_page_count_changed`, `pdf_text_layer_mismatch`, `pdf_page_size_changed` or
+  `pdf_box_not_black`, beside the reason `verification_failed`.
 - **Images** (`redact_image.py`). Black boxes cover the OCR word boxes, whatever the style.
   This uses Tesseract only. The text read again from the saved pixels must match the scan's
   keyed hash, or the file is refused.

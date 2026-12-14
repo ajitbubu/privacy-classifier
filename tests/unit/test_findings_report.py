@@ -99,9 +99,11 @@ def test_a_suppressed_finding_says_so(env):
 # gap T48 (R-OUT-3)
 def test_the_summary_counts(env):
     counts = summary(env["store"], "share", env["source_id"])
+    found = counts.pop("coverage")  # gap T140: tests/unit/test_report_coverage.py
+    assert found["objects"]["listed"] == found["objects"]["complete"] == 2
     assert counts == {"findings": 2, "by_source": {"share": 2},
                       "by_label": {"EMAIL": 1, "PERSON": 1},
-                      "by_detector": {"fake-model/1": 1, "rules/0.5.0": 1},
+                      "by_detector": {"fake-model/1": 1, "rules/0.6.0": 1},
                       "by_action": {"reported": 2}, "by_status": {"current": 2}, "assets": 2,
                       "assets_by_coverage": {"full": 2}}
 

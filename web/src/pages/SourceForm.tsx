@@ -28,7 +28,7 @@
  * of its own; the panel asks the server how it ended. Test and Save then send "grant:<state>",
  * which the server swaps for the refresh token: the token never reaches the browser.
  */
-import { CheckCircle2, Copy, KeyRound, LogIn, Lock, ShieldAlert } from "lucide-react";
+import { CheckCircle2, ChevronLeft, Copy, KeyRound, LogIn, Lock, ShieldAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { api, ApiError } from "../api/client";
@@ -36,7 +36,7 @@ import type {
   SavedSource, SecretRefLimits, SourceAuthMethod, SourceForm, SourceFormField, SourceTestResult,
 } from "../api/types";
 import type { Connector } from "./Sources";
-import { slug } from "./Sources";
+import { ADD_STEPS, slug } from "./Sources";
 import { baseName, FolderPicker } from "./FolderPicker";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
@@ -156,10 +156,12 @@ function FieldInput({ field, id, value, onChange, secret }: {
                 onChange={(e: { target: { value: string } }) => onChange(e.target.value)} />;
 }
 
-export function SourceDialog({ form, connector, existing, keyConfigured, refLimits, onClose, onSaved, onJobFile }: {
+export function SourceDialog({ form, connector, existing, keyConfigured, refLimits, onClose, onSaved, onJobFile, onBack }: {
   form: SourceForm; connector: Connector; existing?: SavedSource; keyConfigured: boolean;
   refLimits?: SecretRefLimits;
   onClose: () => void; onSaved: () => void; onJobFile?: () => void;
+  /** web W105: opened from Add a Source's step 1, which Back goes back to (the form is unchanged). */
+  onBack?: () => void;
 }) {
   const announce = useAnnounce();
   const [values, setValues] = useState<Values>(() => Object.fromEntries(
@@ -344,12 +346,18 @@ export function SourceDialog({ form, connector, existing, keyConfigured, refLimi
   );
   return (
     <AccessibleDialog open drawer onClose={onClose} icon={<connector.icon aria-hidden="true" />}
-      eyebrow={`${connector.category} connector`}
-      title={`${existing ? existing.name : connector.preset ? connector.name : form.label} configuration`}
-      description="The scanner only reads this source. Test the connection before you save it."
+      eyebrow={onBack ? "Step 2 of 2" : `${connector.category} connector`}
+      title={onBack ? `Connect ${connector.name}`
+        : `${existing ? existing.name : connector.preset ? connector.name : form.label} configuration`}
+      description={onBack ? `${connector.category} · ${connector.auth}. The scanner only reads this source. Test the connection before you save it.`
+        : "The scanner only reads this source. Test the connection before you save it."}
+      steps={onBack ? ADD_STEPS(2) : undefined}
       footer={
         <>
-          {onJobFile ? <Button variant="ghost" onClick={onJobFile}>Use a Job File Instead</Button> : <span />}
+          <span className="ad-foot-actions">
+            {onBack && <Button variant="ghost" onClick={onBack}><ChevronLeft aria-hidden="true" />Back</Button>}
+            {onJobFile ? <Button variant="ghost" onClick={onJobFile}>Use a Job File Instead</Button> : !onBack && <span />}
+          </span>
           <span className="ad-foot-actions">
             <Button variant="outline" onClick={onClose}>Cancel</Button>
             <Button variant="outline" disabled={busy !== null || blocked || needsSignIn} onClick={() => void test()}>

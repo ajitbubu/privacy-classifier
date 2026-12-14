@@ -1,18 +1,19 @@
 /**
- * Detection Review (web W33, W54; redesign E1; K6, K19, K20): one file's detections on its own
- * text. Detection only: nothing is redacted here (K19).
+ * Detection Review (web W33, W54, W96; redesign E1; K6, K19, K20): one file's detections on its
+ * own text. Detection only: nothing is redacted here (K19).
  *
- * The document viewer (components/DocumentViewer.tsx) shows two columns, line for line (web W94,
- * asked 2026-12-01 to match the design's Detection Preview): the original file on the left, hidden
- * behind a cover until a reviewer asks for it, and what we detect on the right, the text as the
- * API sends it: shapes unless a reviewer asked for the original, each such request recorded on the
- * scan's timeline (who and when, never the text), so viewers never see it. Each detection is
- * its shape with a category underline; the strip at the right edge marks where they are; j and k
+ * web W96 (the design's Detection Preview): two columns, Original File beside What We Detect,
+ * line for line (components/DocumentViewer.tsx), with the text as the API sends it: shapes
+ * unless a reviewer asks for the original, each such request recorded on the scan's timeline
+ * (who and when, never the text), so viewers never see it. In What We Detect each detection is its
+ * shape with a category underline; the strip at the right edge marks where they are; j and k
  * step to the next and previous one (not while typing); the inspector shows the selected one, its
  * score labelled uncalibrated (CLAUDE.md). Show Original is a button, never a single key.
  *
- * web W40, W45: an image's or PDF's original is its pages (DocumentPages), shown only when a
- * reviewer asks (Show Original), never by default; each page shown is recorded.
+ * web W40, W45, W96: an image's or PDF's original is its pages (DocumentPages, Original File
+ * beside What We Detect). A reviewer's opens as its pages, each page shown recorded; Show as
+ * Text goes back to the text; Show Values (web W95) shows the page with its values, recorded.
+ * Viewers keep the text as shapes.
  */
 import { ArrowLeft, Eye, EyeOff, Info, TextQuote } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -24,7 +25,8 @@ import { DocumentPages, DocumentViewer, type DocRow, PAGE_EXTENSIONS, type Strip
 import { PageHeader } from "../components/PageHeader";
 import { errorCopy } from "../copy/errors";
 import { Badge, Button, TabsList, TabsTrigger } from "../ds";
-import { confidence, foundBy, lines, pieces, why } from "../detections";
+import { CATEGORY_SHORT } from "../categories";
+import { confidence, fieldName, folds, foundBy, layoutOf, lines, pieces, why } from "../detections";
 import { usePoll } from "../hooks/usePoll";
 import { RoleBanner, useCan } from "../session/SessionGate";
 import { typing } from "../shell/CommandPalette";
@@ -64,7 +66,9 @@ export function DetectionReview() {
     () => (fileId ? api.fileDocument(id, fileId, original) : Promise.resolve(null)), null,
     [id, fileId, original]);
   const [selected, setSelected] = useState<string | null>(null);
-  const [asPage, setAsPage] = useState(false);  // web W40
+  // web W104: the folded runs of lines opened again, by file, place and first line (as W94's)
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
+  const [asPage, setAsPage] = useState(true);  // web W40; W96: a reviewer's page format opens as its pages
   const [page, setPage] = useState<FilePage | null>(null);
   // Review of PR #9: when the original can't be had (refused, offline), go back to the
   // shapes and say why, so neither pane nor the toggle disappears.
@@ -134,11 +138,13 @@ export function DetectionReview() {
     const className = `dv-hit dv-cat-${span.category}` +
       (span.needs_review ? " dv-hit--review" : "") + (isOn(span, locus) ? " dv-hit--on" : "");
     if (!piece.first) return <span key={index} className={className}>{piece.text}</span>;
+    // web W104 (the canvas's File Viewer): each detection carries its category's short tag
+    const tag = CATEGORY_SHORT[span.category as keyof typeof CATEGORY_SHORT] ?? span.category;
     return (
       <button key={index} type="button" onClick={() => pick(span)} aria-pressed={isOn(span, locus)}
               aria-label={`${span.type_name}${span.needs_review ? ", needs review" : ""}, ` +
                           `${order.indexOf(span.occurrence_id) + 1} of ${order.length}`}
-              className={className}>{piece.text}</button>
+              className={className}>{piece.text}<span className="dv-tag" aria-hidden="true">{tag}</span></button>
     );
   };
   const marks: StripMark[] = [];
@@ -146,21 +152,60 @@ export function DetectionReview() {
   for (const section of data?.sections ?? []) {
     const title = <span className="dv-section-title">{section.where}</span>;
     rows.push({ key: `${section.locus}#title`, kind: "title", left: title, right: title });
-    lines(pieces(section.text, section.spans)).forEach((line, n) => {
+    const all = lines(pieces(section.text, section.spans));
+    const layout = layoutOf(section.locus);
+    const lineRow = (n: number) => {
+      const line = all[n];
       for (const piece of line) {
         if (piece.span && piece.first) marks.push({ key: piece.span.occurrence_id, at: rows.length,
           category: piece.span.category, on: isOn(piece.span, section.locus) });
       }
-      // web W94: the left column is the line as read, with nothing marked; the right, its detections
-      rows.push({ key: `${section.locus}#${n}`, kind: "line",
-                  left: shown ? line.map((piece) => piece.text).join("") : null,
-                  right: line.map((piece, index) => fragment(section.locus, index, piece)) });
-    });
+      const text = line.map((piece) => piece.text).join("");
+      const marked = line.map((piece, index) => fragment(section.locus, index, piece));
+      // web W104: a field's or header's name set apart from its value, on both sides
+      const name = layout === "text" ? 0 : fieldName(line[0]);
+      if (name === 0) {
+        // web W96: the same line, unmarked, on the Original File side
+        rows.push({ key: `${section.locus}#${n}`, kind: "line", left: text, right: marked,
+                    tone: layout === "text" ? undefined : layout });
+        return;
+      }
+      const key = <span className="dv-key">{text.slice(0, name)}</span>;
+      rows.push({ key: `${section.locus}#${n}`, kind: "line", tone: layout as "fields" | "headers",
+                  left: <>{key}{text.slice(name)}</>,
+                  right: <>{key}{line[0].text.slice(name)}{marked.slice(1)}</> });
+    };
+    // web W104: a long run of lines with nothing found is one row until opened (W94's folding);
+    // a detection's line is never folded, so the strip, j and k still reach every one
+    for (const part of folds(all.map((line) => line.some((p) => p.span)))) {
+      const key = `${fileId}:${original}:${section.locus}#${part.from}`;
+      const count = part.to - part.from;
+      if (part.kind === "lines" || opened.has(key)) {
+        for (let n = part.from; n < part.to; n += 1) lineRow(n);
+        continue;
+      }
+      const open = () => setOpened((now) => new Set(now).add(key));
+      rows.push({ key: `${section.locus}#fold${part.from}`, kind: "fold",
+        left: <button type="button" className="sbs-fold-open" aria-label={`${count} lines, nothing found. Show them`}
+                      onClick={open}>
+                {count} lines, nothing found · <span className="sbs-fold-show">Show them</span></button>,
+        right: <span className="muted">{count} lines, nothing found</span> });
+    }
   }
   for (const mark of marks) mark.at /= Math.max(rows.length, 1);
 
   const pages = can("reviewer") && !!file && PAGE_EXTENSIONS.includes(file.extension);
-  const count = `${spans.length} ${spans.length === 1 ? "detection" : "detections"}` + (review > 0 ? ` · ${review} needs review` : "");
+  // web W104: how many detections each page holds, for the page strip (from the shapes' text)
+  const pageCounts: Record<number, number> = {};
+  for (const section of data?.sections ?? []) {
+    const n = Number(/(?:^|\/)(?:page|frame)\/(\d+)/.exec(section.locus)?.[1]);
+    if (n) pageCounts[n] = (pageCounts[n] ?? 0) + section.spans.length;
+  }
+  // web W109: while nothing lists the detections (the file can't be shown, or its page is still
+  // loading), the header gives the file's own count, never 0
+  const listed = !!shownPage || (!showPage && !!data && !data.unavailable_reason);
+  const total = listed ? spans.length : (file?.findings_count ?? 0);
+  const count = `${total} ${total === 1 ? "detection" : "detections"}` + (listed && review > 0 ? ` · ${review} needs review` : "");
 
   return (
     <>
@@ -197,7 +242,7 @@ export function DetectionReview() {
           {review > 0 && <li><span aria-hidden="true" className="dv-swatch dv-swatch--review" />Needs review</li>}
         </ul>
         {pages && (
-          // web W45: an image's or PDF's original is its pages, only on request
+          // web W45, W96: an image's or PDF's original is its pages, a reviewer's by default
           <div className="pv-toggle">
             {showPage
               ? <Button variant="outline" className="h44" onClick={() => setAsPage(false)}>
@@ -205,7 +250,7 @@ export function DetectionReview() {
               : <Button variant="outline" className="h44" onClick={() => { setOriginal(false); setAsPage(true); }}>
                   <Eye aria-hidden="true" />Show Original</Button>}
             <span className="muted">{showPage
-              ? "Shown because you asked, as a reviewer, and recorded on the scan's activity (who and when, never the page)."
+              ? "Shown to you as a reviewer, and recorded on the scan's activity (who and when, never the page). Show as Text for the text as shapes."
               : "The original is each page as it looks. Viewing it is recorded."}</span>
           </div>
         )}
@@ -215,8 +260,9 @@ export function DetectionReview() {
         <div className="dr-main">
           {showPage && (
             <div className="dv-panes">
-              <DocumentPages key={fileId} scanId={id} fileId={fileId} showAfter={false}
-                             selection={selected} onPick={setSelected} onLoad={setPage} />
+              <DocumentPages key={fileId} scanId={id} fileId={fileId} panes="detection" canShowValues
+                             selection={selected} onPick={setSelected} onLoad={setPage}
+                             pageCounts={pageCounts} />
             </div>
           )}
 
@@ -248,10 +294,11 @@ export function DetectionReview() {
               )}
               left={{
                 id: "dv-orig", title: "Original File",
-                sub: shown ? "As read from the file" : "Hidden until a reviewer asks",
-                action: shown && (
-                  <Button variant="outline" onClick={() => { setOriginalProblem(null); setOriginal(false); }}>
-                    <EyeOff aria-hidden="true" />Hide Original</Button>
+                sub: shown ? "As read from the file" : "The text as shapes until you show it",
+                action: can("reviewer") && !pages && (
+                  <Button variant="outline" onClick={() => { setOriginalProblem(null); setOriginal(!original); }}>
+                    {original ? <><EyeOff aria-hidden="true" />Hide Original</> : <><Eye aria-hidden="true" />Show Original</>}
+                  </Button>
                 ),
                 note: shown ? (
                   <p role="status" className="banner banner-info">
@@ -259,11 +306,11 @@ export function DetectionReview() {
                     <span>Shown because you asked, as a reviewer. This view was recorded on the scan's
                       activity (who and when, never the text). Nothing here is stored.</span>
                   </p>
-                ) : null,
+                ) : <RoleBanner need="reviewer" what="Showing the original text" />,
               }}
               right={{
                 id: "dv-doc", title: "What We Detect",
-                sub: shown ? "Each detection marked on the original" : "The text as shapes, each detection underlined",
+                sub: "Each detection underlined, its colour the category",
               }} />
           )}
           </>}

@@ -31,6 +31,12 @@ CSV = ("name,email\n" + "".join(f"Person {n},p{n}@example.com\n" for n in range(
      "Member 1 · Member 2 · Text"),
     ("pptx/slide/4/para/2", "slide/4", "Slide 4", "Slide 4"),
     ("pptx/slide/4/notes/para/1", "slide/4", "Slide 4", "Slide 4 · notes"),
+    # web W128: a deck's masters, each once, after its slides
+    ("pptx/master/1/para/2", "master/1", "Slide master 1", "Slide master 1"),
+    ("pptx/layout/3/para/1", "layout/3", "Layout 3", "Layout 3"),
+    ("ppt/master/2/para/1", "master/2", "Slide master 2", "Slide master 2"),
+    ("ppt/notes_master/para/1", "notes_master", "Notes master", "Notes master"),
+    ("pptx/handout_master/para/1", "handout_master", "Handout master", "Handout master"),
     ("docx/body/2/row/0/cell/1/0", "docx", "Body", "Body"),
     ("docx/section/0/first_page_header/1", "section/1/first_page_header",
      "Section 1 · first page header", "Section 1 · first page header"),
@@ -47,6 +53,12 @@ CSV = ("name,email\n" + "".join(f"Person {n},p{n}@example.com\n" for n in range(
 def test_place_of_names_every_locus_kind(locus, key, label, where):
     place = place_of(locus)
     assert (place.key, place.label, place.where) == (key, label, where)
+
+
+def test_a_decks_masters_come_after_its_slides_and_footers_and_before_its_pictures():  # web W128
+    order = ["pptx/slide/999/para/1", "ppt/footers/para/1", "pptx/master/1/para/1", "pptx/master/2/para/1",
+             "pptx/layout/1/para/1", "pptx/notes_master/para/1", "pptx/handout_master/para/1", "pptx/media/1"]
+    assert sorted(order, key=lambda locus: place_of(locus).order) == order
 
 
 # web W15: a place is a position, never a name from inside the file.

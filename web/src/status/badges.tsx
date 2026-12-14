@@ -101,6 +101,12 @@ export const INVENTORY = {
   stopped: { variant: "secondary", icon: CircleStop, label: "Stopped" },
   failed: { variant: "destructive", icon: TriangleAlert, label: "Last run failed" },
   old: { variant: "warning", icon: CalendarClock, label: "Old" },
+  // web W115: the Data Ecosystem redesign's states. Discovered stays neutral, as coverage does:
+  // a read says nothing about the data being safe (ui design 2A).
+  discovered: { variant: "secondary", icon: CircleCheck, label: "Discovered" },
+  partly_read: { variant: "warning", icon: CircleDashed, label: "Partly read" },
+  partly_discovered: { variant: "info", icon: CircleDashed, label: "Partly discovered" },
+  needs_attention: { variant: "warning", icon: CircleAlert, label: "Needs attention" },
 } satisfies Record<string, BadgeSpec>;
 
 export const DOWNLOAD = {

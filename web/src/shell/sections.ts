@@ -26,7 +26,7 @@ export const SECTIONS: Section[] = [
   { key: "redaction", label: "Redaction", icon: EyeOff, to: "/redaction" },  // web W66
   { key: "reports", label: "Reports", icon: FileChartColumn, to: "/reports" },
   { key: "detection", label: "Detection", icon: Radar, to: "/detection" },  // web W65
-  { key: "inventory", label: "Data Inventory", icon: ClipboardList, to: "/inventory" },  // web W63
+  { key: "inventory", label: "Data Ecosystem", icon: ClipboardList, to: "/inventory" },  // web W63; web W115: the design's name
   // web W56 (redesign E3): admins only, as the API (POST /v1/lookup)
   { key: "lookup", label: "Lookup", icon: UserSearch, to: "/lookup", admin: true },
 ];

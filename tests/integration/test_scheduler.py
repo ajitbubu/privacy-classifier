@@ -226,3 +226,74 @@ def test_a_request_is_taken_once(env):
     store.request_job_scan("share", "admin@example.com")
     assert store.take_job_request(source_id) == (True, "admin@example.com")
     assert store.take_job_request(source_id) == (False, None)
+
+
+# sap R18 (review N4): serve reports a revoked job as skipped with the code source_revoked,
+# never as crashed, and stops that job's file watch.
+def test_a_revoked_job_is_reported_skipped_and_its_watch_stops(env, capsys):
+    from pii_app.cli import _print_outcome
+
+    class Watcher:
+        def __init__(self):
+            self.stopped = 0
+
+        def take(self):
+            return set()
+
+        def discard(self):
+            pass
+
+        def stop(self):
+            self.stopped += 1
+
+    watcher, outcomes = Watcher(), []
+    job = make_job(env["root"], "watched")
+    scheduler = Scheduler([job], env["store"], env["run_one"], watchers={"watched": watcher},
+                          run_changes=lambda job, paths: None,
+                          on_outcome=lambda job, out: outcomes.append(out))
+    assert scheduler.run_pending() == 1
+    assert env["store"].revoke_source("watched", "admin-person")
+    env["now"][0] += 16 * MINUTE
+    assert scheduler.run_pending() == 1
+    skipped = outcomes[-1]
+    assert (skipped.status, skipped.summary) == ("skipped", {"code": "source_revoked"})
+    assert watcher.stopped == 1 and "watched" not in scheduler.watchers
+    capsys.readouterr()
+    _print_outcome(job, skipped)
+    assert json.loads(capsys.readouterr().out) == {
+        "job": "watched", "status": "skipped", "code": "source_revoked"}
+
+
+# sap R18: revoking one job-file source fences that job only. Its next due run meets the
+# revocation, which is logged with the code source_revoked; the other job still runs, and a
+# restarted scheduler starts with the revoked job left out (it used to end serve for every job
+# and refuse to start again while that job file was there).
+def test_a_revoked_source_is_skipped_and_the_others_keep_running(env, caplog):
+    other = env["tmp"] / "other"
+    other.mkdir()
+    (other / "b.txt").write_text("synthetic text")
+    jobs = [make_job(env["root"], "a-revoked"), make_job(other, "b-other")]
+    scheduler = Scheduler(jobs, env["store"], env["run_one"])
+    assert scheduler.run_pending() == 2
+    assert env["store"].revoke_source("a-revoked", "admin-person")
+    env["now"][0] += 16 * MINUTE
+    env["calls"].clear()
+    with caplog.at_level(logging.WARNING, logger="pii_app.jobs.scheduler"):
+        assert scheduler.run_pending() == 2  # a-revoked is tried first, then b-other runs
+    assert env["calls"] == ["a-revoked", "b-other"]
+    assert [(r.job, r.code) for r in caplog.records if r.getMessage() == "job skipped"] == [
+        ("a-revoked", "source_revoked")]
+    assert [job.name for job in scheduler.jobs] == ["b-other"]
+    env["now"][0] += 16 * MINUTE
+    env["calls"].clear()
+    assert scheduler.run_pending() == 1 and env["calls"] == ["b-other"]
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="pii_app.jobs.scheduler"):
+        restarted = Scheduler(jobs, env["store"], env["run_one"])
+    assert [job.name for job in restarted.jobs] == ["b-other"]
+    assert [(r.job, r.code) for r in caplog.records if r.getMessage() == "job skipped"] == [
+        ("a-revoked", "source_revoked")]
+    env["now"][0] += 16 * MINUTE
+    env["calls"].clear()
+    assert restarted.run_pending() == 1 and env["calls"] == ["b-other"]
+    assert restarted.seconds_until_next() > 0

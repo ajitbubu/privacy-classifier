@@ -9,7 +9,7 @@ from pii_app.audit.normalize import NORMALIZATION_VERSION, RULES, normalize
 from pii_app.extract.core import extract, table_segments
 from pii_app.pipeline import Pipeline, structural_path
 from pii_app.policy.policy import ENTITY_TRAITS
-from pii_app.schema import Anchor, Fingerprint, ScanError, Segment
+from pii_app.schema import Anchor, Document, Fingerprint, RecordIdentity, ScanError, Segment
 
 
 def recording_fingerprinter():
@@ -88,6 +88,17 @@ def test_finding_in_one_column_maps_to_that_column_without_row_number():
     stored = Pipeline().scan_document(extract(data, "example.csv", ocr=False))
     paths = {item.structural_path for item in stored if item.entity == "EMAIL"}
     assert paths == {"csv/email"}
+
+
+def test_pipeline_carries_value_free_record_identity_to_findings():
+    identity = RecordIdentity(key_id="k1", digest="a" * 64)
+    segment = Segment(id="s1", text="email: alex@example.com", method="sql",
+                      anchor=Anchor(path="sql/row/1"), structure="sql",
+                      field_spans=[(0, 23, "email")], record_identity=identity)
+    findings = Pipeline().scan_document_split(Document(segments=[segment]))
+    [email] = [finding for finding in findings if finding.entity == "EMAIL"]
+    assert email.record_identity == identity
+    assert email.structural_path == "sql/email"
 
 
 def test_span_across_columns_maps_to_sorted_field_list():

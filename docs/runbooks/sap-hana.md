@@ -71,7 +71,9 @@ source:
   exclude: ["*audit*"]
   mode: sampled                   # sampled | full | metadata_only
   sample_rows: 1000
+  max_concurrent_requests: 2      # optional ceiling shared across workers on this HANA host
 interval_minutes: 1440
+requests_per_minute: 30             # optional shared query budget across HANA jobs on this host
 ```
 
 Then run `privacy-scan sources test --job erp-hana.yaml`. It lists the tables and reads one row.
@@ -85,9 +87,27 @@ convention); a name created in quotes with mixed case, or with characters like `
   (coverage `sampled:1000/~2500000`). A column table's random rows come from
   `TABLESAMPLE SYSTEM`, a share of its data; a row table's (TABLESAMPLE reads column tables only)
   from a `RAND()` filter, in one pass over the table. A table with no estimate is counted.
-- **full:** every row. A table over the extraction limit is refused (`sql_table_too_large`),
-  never cut short.
+- **full:** every row. A table over the extraction limit is read in bounded key ranges when it
+  has a primary key or a unique key whose columns are all `NOT NULL`; without such a key it is
+  refused (`sql_table_too_large`), never cut short. Set `PII_LEDGER_KEY_FILE` to a protected
+  32-byte key file to resume an interrupted table after its last committed key range. The
+  checkpoint is encrypted and bound to the source, table digest and scan configuration. Resume
+  requires the key signature and row count to match; otherwise the table safely restarts at the
+  beginning. A scan is best-effort: HANA changes during a run are not read from one snapshot.
+  If the table spans multiple keyset transactions, the scan reports best-effort consistency and
+  does not claim complete coverage unless another partial condition is already reported. Primary
+  or non-null unique key values are converted to keyed, value-free record identities; raw keys are
+  never stored in findings.
 - **metadata_only:** column names only, no values read.
+- When `requests_per_minute` is configured, HANA SQL statements use a shared host-level request
+  budget across jobs, including catalog reads (the host and port the connector connects to;
+  the job's URL secret is not read to choose it). The strictest limit any job on the host sets
+  applies to all of them (sap R8). `SET TRANSACTION READ ONLY` is not counted. This limits
+  request rate; it does not impose a guarantee of source-side workload capacity.
+- `max_concurrent_requests` is an optional cross-worker ceiling for checked-out HANA connections
+  across jobs on the same host. Workers renew short-lived permits while a connection is open;
+  permits expire after worker loss. When all permits stay occupied for five seconds, the scan is
+  reported as throttled and ledger runs defer the object for retry.
 - **Binary and spatial columns** (BLOB, VARBINARY, ST_GEOMETRY, ST_POINT) are skipped and listed;
   the table's coverage is then `partial:binary_columns_skipped`. CLOB, NCLOB and TEXT columns
   are read as text.

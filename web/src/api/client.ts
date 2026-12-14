@@ -7,6 +7,8 @@
  * the API's fixed code, never a message built from data.
  */
 import type {
+  Application,
+  ApplicationBody,
   Catalog,
   CustomType,
   CustomTypeEdit,
@@ -19,12 +21,18 @@ import type {
   FindingsPage,
   FolderListing,
   Health,
+  InventoryObjectsPage,
+  ElementReviewBody,
+  ObjectElements,
   InventoryOwner,
   InventoryPage,
   InventoryQuery,
+  InventoryStatus,
   InventorySystemPage,
+  InventoryUploadsPage,
   Limits,
   LookupRecord,
+  PersonResult,
   LookupResult,
   NewCustomType,
   NewReport,
@@ -45,7 +53,10 @@ import type {
   SavedSource,
   Scan,
   ScanConfig,
+  SourceContext,
   ScanFile,
+  ScanChoices,
+  ScanObjects,
   ScanScheduleSpec,
   Session,
   SignInStarted,
@@ -137,7 +148,10 @@ export const api = {
     request<Policy>("PUT", `/v1/policies/${id}`, policy),  // web W50
   health: () => request<Health>("GET", "/v1/health"),
   // web W26 (PRD V4)
-  overview: (weeks: number) => request<Overview>("GET", `/v1/overview?weeks=${weeks}`),
+  // web W120: an organization or department narrows the source figures (uploads left out)
+  overview: (weeks: number, scope: { organization?: string; department?: string } = {}) =>
+    request<Overview>("GET", `/v1/overview?${new URLSearchParams(
+      Object.entries({ weeks: String(weeks), ...scope }).filter(([, v]) => v) as [string, string][])}`),
   // web W21
   reports: () => request<{ reports: ReportMeta[] }>("GET", "/v1/reports"),
   createReport: (body: NewReport) => request<ReportMeta>("POST", "/v1/reports", body),
@@ -169,8 +183,9 @@ export const api = {
     request<SignInStatus>("GET", `/v1/oauth/sign-ins/${encodeURIComponent(state)}`),
   testSavedSource: (name: string, body: { settings: Record<string, unknown> | null; credentials: Record<string, string> | null }) =>
     request<SourceTestResult>("POST", `/v1/saved-sources/${encodeURIComponent(name)}/test`, body),
-  scanSavedSource: (name: string) =>
-    request<{ requested: boolean }>("POST", `/v1/saved-sources/${encodeURIComponent(name)}/scan`),
+  // web W113: choices for this scan only (none: the source's own settings)
+  scanSavedSource: (name: string, choices?: ScanChoices) =>
+    request<{ requested: boolean }>("POST", `/v1/saved-sources/${encodeURIComponent(name)}/scan`, choices),
   // web W92: take a saved source out of the queue before its run starts
   cancelSavedSourceScan: (name: string) =>
     request<void>("DELETE", `/v1/saved-sources/${encodeURIComponent(name)}/scan`),
@@ -185,8 +200,11 @@ export const api = {
       "PUT", `/v1/saved-sources/${encodeURIComponent(name)}/scan-schedule`, change),
   setSavedSchedule: (name: string, on: boolean) =>
     request<{ on: boolean }>("PUT", `/v1/saved-sources/${encodeURIComponent(name)}/schedule`, { on }),
-  scanFolderSource: (name: string) =>
-    request<{ requested: boolean }>("POST", `/v1/folder-sources/${encodeURIComponent(name)}/scan`),
+  scanFolderSource: (name: string, choices?: ScanChoices) =>
+    request<{ requested: boolean }>("POST", `/v1/folder-sources/${encodeURIComponent(name)}/scan`, choices),
+  // web W113: what one scan of a source may choose from
+  scanObjects: (name: string) =>
+    request<ScanObjects>("GET", `/v1/inventory/sources/${encodeURIComponent(name)}/objects`),
   // web W25
   findings: (query: FindingQuery) => request<FindingsPage>("GET", `/v1/findings?${findingParams(query)}`),
   finding: (scope: FindingScope, id: string) =>
@@ -200,10 +218,30 @@ export const api = {
   // web W63: the Data Inventory
   inventory: (query: InventoryQuery) =>
     request<InventoryPage>("GET", `/v1/inventory?${inventoryParams(query)}`),
+  // web W114: every object of the scanned systems, and the uploaded files
+  inventoryObjects: (query: { q?: string; offset?: number; limit?: number; status?: InventoryStatus;
+                              system?: string; object_type?: string }) =>
+    request<InventoryObjectsPage>("GET", `/v1/inventory/objects?${inventoryParams(query)}`),
+  inventoryUploads: (query: { q?: string; offset?: number; limit?: number; found?: "yes" | "no" }) =>
+    request<InventoryUploadsPage>("GET", `/v1/inventory/uploads?${inventoryParams(query)}`),
+  // web W121: an object's elements and a reviewer's decision on one
+  objectElements: (name: string, object: string) =>
+    request<ObjectElements>("GET", `/v1/inventory/sources/${encodeURIComponent(name)}/elements?object=${encodeURIComponent(object)}`),
+  reviewElement: (name: string, body: ElementReviewBody) =>
+    request<unknown>("PUT", `/v1/inventory/sources/${encodeURIComponent(name)}/elements/review`, body),
   inventorySystem: (name: string, query: InventoryQuery) =>
     request<InventorySystemPage>("GET", `/v1/inventory/sources/${encodeURIComponent(name)}?${inventoryParams(query)}`),
   setSourceOwner: (name: string, owner: string) =>
     request<InventoryOwner & { source: string }>("PUT", `/v1/sources/${encodeURIComponent(name)}/owner`, { owner }),
+  // web W119: applications (groups of sources) and a source's business context
+  applications: () => request<{ applications: Application[] }>("GET", "/v1/applications"),
+  createApplication: (body: ApplicationBody) => request<Application>("POST", "/v1/applications", body),
+  updateApplication: (id: string, body: ApplicationBody) =>
+    request<Application>("PUT", `/v1/applications/${encodeURIComponent(id)}`, body),
+  deleteApplication: (id: string) => request<null>("DELETE", `/v1/applications/${encodeURIComponent(id)}`),
+  setSourceContext: (name: string, body: SourceContext) =>
+    request<SourceContext & { source: string; set_by: string; set_ms: number }>(
+      "PUT", `/v1/sources/${encodeURIComponent(name)}/context`, body),
   limits: () => request<Limits>("GET", "/v1/limits"),
   // truncated: the API lists the newest 200 scans only.
   listScans: () => request<{ scans: Scan[]; truncated: boolean }>("GET", "/v1/upload-scans"),
@@ -244,8 +282,13 @@ export const api = {
     request("PUT", `/v1/upload-scans/${id}/decisions/findings/${occurrence}`, body),
   // web W33 (K6, K20): shapes by default; the original (reviewer, recorded) on request
   // gap T74: one draft file's first place, detected at the Broad level, as shapes
-  detectionPreview: (id: string, fileId: string) =>
-    request<DetectionPreview>("POST", `/v1/upload-scans/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}/detection-preview`),
+  // web W97: `original`, a reviewer's Show Values / Show Original (recorded)
+  /** web W103: `place`, the part of the file (0: its first). */
+  detectionPreview: (id: string, fileId: string, original = false, place = 0) => {
+    const query = new URLSearchParams({ ...(original ? { original: "true" } : {}), ...(place ? { place: String(place) } : {}) }).toString();
+    return request<DetectionPreview>("POST", `/v1/upload-scans/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}/detection-preview` +
+      (query ? `?${query}` : ""));
+  },
   fileDocument: (id: string, fileId: string, original = false, style?: Style) => {
     const query = new URLSearchParams({ ...(original ? { original: "true" } : {}), ...(style ? { style } : {}) });
     const qs = query.toString();
@@ -255,10 +298,13 @@ export const api = {
       (qs ? `?${qs}` : ""));
   },
   // web W40 (K6): one page of an image or PDF, a reviewer's request, recorded by the API
-  filePage: (id: string, fileId: string, page: number, style?: Style) =>
-    request<FilePage>("GET",
+  // web W95: `values`, a reviewer's Show Values: the page with its found values (recorded)
+  filePage: (id: string, fileId: string, page: number, style?: Style, values = false) => {
+    const query = new URLSearchParams({ ...(style ? { style } : {}), ...(values ? { values: "true" } : {}) }).toString();
+    return request<FilePage>("GET",
       `/v1/upload-scans/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}/pages/${page}` +
-      (style ? `?${new URLSearchParams({ style })}` : "")),
+      (query ? `?${query}` : ""));
+  },
   // web W32 (K19): the redaction job chooses the style after detection
   setRedactionStyle: (id: string, style: Style, style_options: StyleOptions,
                       type_styles: Record<string, Style> = {}) =>
@@ -283,6 +329,9 @@ export const api = {
   // web W56: admins; the value goes in the body only, never the address; each lookup is recorded
   lookup: (entity: string, value: string) => request<LookupResult>("POST", "/v1/lookup", { entity, value }),
   lookups: () => request<{ lookups: LookupRecord[] }>("GET", "/v1/lookups?limit=20"),
+  // web W112: one person by several identifiers; values in the body only, as lookup
+  lookupPerson: (identifiers: { entity: string; value: string }[]) =>
+    request<PersonResult>("POST", "/v1/lookup/person", { identifiers }),
   // web W55: a reviewer's; each fetch is recorded by the API (receipt_viewed)
   receipt: (id: string, fileId: string) => request<Receipt>(
     "GET", `/v1/upload-scans/${encodeURIComponent(id)}/redactions/files/${encodeURIComponent(fileId)}/receipt`),
@@ -430,6 +479,26 @@ export async function uploadFile(scanId: string, file: File,
 
 /** web W63: the inventory export as a file, fetched so the page can say it is preparing and show
  *  a failure (a plain link gives neither on a large estate). */
+/** web W134: one object's Summary or Detailed Report (CSV), named as the server names it. */
+export async function downloadObjectReport(system: string, object: string, level: "summary" | "detailed"
+                                           ): Promise<{ blob: Blob; name: string }> {
+  const params = new URLSearchParams({ object, level }).toString();
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/v1/inventory/sources/${encodeURIComponent(system)}/report?${params}`,
+                           { headers: baseHeaders() });
+  } catch {
+    throw new ApiError(0, "api_unreachable");
+  }
+  if (!response.ok) {
+    if (response.status === 401) unauthorized?.();
+    const payload = await response.json().catch(() => null);
+    throw new ApiError(response.status, typeof payload?.detail === "string" ? payload.detail : `http_${response.status}`);
+  }
+  const named = /filename\*=UTF-8''([^;]+)/.exec(response.headers.get("content-disposition") ?? "");
+  return { blob: await response.blob(), name: named ? decodeURIComponent(named[1]) : `${level}.csv` };
+}
+
 export async function downloadInventory(query: InventoryQuery, format: "csv" | "xlsx",
                                         level: "systems" | "objects", system?: string): Promise<{ blob: Blob; name: string }> {
   const params = inventoryParams({ ...query, group: undefined, value: undefined, offset: undefined });

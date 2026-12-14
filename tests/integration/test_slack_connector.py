@@ -64,6 +64,7 @@ class Workspace:
         self.downloads: list[str] = []
         self.error_for: dict[str, str] = {}  # method -> Slack error name
         self.foreign_url = False
+        self.short_body = False  # gap T135: a download that breaks off before its length
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -81,6 +82,13 @@ class Workspace:
                 if parts.path.startswith("/files/"):
                     file_id = parts.path.split("/")[2]
                     outer.downloads.append(file_id)
+                    if outer.short_body:
+                        self.send_response(200)
+                        self.send_header("Content-Length", str(len(outer.blobs[file_id]) + 100))
+                        self.end_headers()
+                        self.wfile.write(outer.blobs[file_id])
+                        self.close_connection = True
+                        return None
                     return self._send(200, outer.blobs[file_id], "application/octet-stream")
                 method = parts.path.rsplit("/", 1)[-1]
                 query = {k: v[0] for k, v in parse_qs(parts.query).items()}
@@ -297,3 +305,64 @@ def test_a_slack_job_reads_closed_months_once(workspace, tmp_path, monkeypatch):
             assert kept_out not in stored
     finally:
         store.close()
+
+
+# gap T135 (infra T5): a shared file past one read's limit, of a type the streaming extractor
+# takes, is read in parts through the encrypted spool; other types are still refused without a
+# download; a download that breaks off is refused, never a shorter file.
+def test_a_large_shared_file_is_read_in_parts_in_a_run(workspace, tmp_path, monkeypatch):
+    import tempfile
+
+    from pii_app.connectors import slack
+    from pii_app.extract import core
+    from pii_app.jobs import files
+
+    monkeypatch.setattr("pii_app.connectors.slack.time.time", lambda: NOW)
+    for module in (core, slack):
+        monkeypatch.setattr(module, "MAX_BYTES", 4_000)
+    monkeypatch.setattr(core, "MAX_CHARS", 1_000)
+    monkeypatch.setattr(files, "PART_CHARS", 3_000)
+    spools = tmp_path / "spools"
+    spools.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(spools))
+    big = ("name,email\n" + "".join(f"Person {n},person{n}@example.com\n"
+                                    for n in range(300))).encode()
+    workspace.blobs.update({"F010": big, "F011": b"PK" + b"\x00" * 5_000})
+    workspace.files["C001"] = [
+        {"id": "F010", "name": "contacts.csv", "size": len(big), "created": NOW - 100},
+        {"id": "F011", "name": "contacts.docx", "size": 5_002, "created": NOW - 100}]
+    job = Job.model_validate({"version": 1, "name": "chat", "source": {
+        "kind": "slack", **source(workspace), "include": ["general"]}})
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    try:
+        outcome = run_job(job, store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                          settings=Settings(provider="none", ocr=False),
+                          config=RunnerConfig(60, 120, 300))
+        assert outcome.status == "partial" and outcome.summary["failures"] == {"file_size_limit": 1}
+        source_id = store.ensure_source("chat", "slack")
+        assets = {a.locator.rsplit("/", 1)[-1]: a for a in store.assets_for_source(source_id)}
+        streamed = assets["contacts.csv"]
+        assert streamed.coverage == "full" and streamed.asset_metadata["read_in_parts"] > 3
+        emails = [f for f in store.findings_for_source(source_id)
+                  if f.asset_id == streamed.id and f.entity == "EMAIL"]
+        assert len(emails) == 300
+        assert assets["contacts.docx"].coverage == "failed:file_size_limit"
+        assert workspace.downloads == ["F010"]  # the docx was never downloaded
+        assert list(spools.iterdir()) == []
+    finally:
+        store.close()
+
+
+def test_a_shared_file_download_that_breaks_off_is_refused(workspace):
+    c = connector(workspace)
+    refs = {r.locator: r for r in c.list_assets()}
+    workspace.short_body = True
+    with pytest.raises(SourceError, match="slack_unreachable"):
+        c.read(refs["channels/C001/files/F001/notes.txt"])  # never the shorter file
+    month = next(r for locator, r in refs.items() if "/files/" not in locator)
+    with pytest.raises(AssetReadError, match="read_failed"):
+        b"".join(c.stream(month))  # a channel's month is built, never streamed

@@ -422,8 +422,9 @@ def test_column_named_after_a_value_is_masked_in_finding_paths(env, db_url):
 def test_table_over_the_cell_limit_is_refused_before_reading(env, monkeypatch):
     import pii_app.connectors.sql as sql_mod
 
-    monkeypatch.setattr(sql_mod, "MAX_CELLS", 100)
-    j = job(env, mode="full", include=["customers"])
+    monkeypatch.setattr(sql_mod, "MAX_CELLS", 1)
+    # gap T115: a table with no key to read it in parts by is still refused (the user's choice)
+    j = job(env, mode="full", include=["settings"])
     outcome = run(env, j)
     assert outcome.summary["failures"] == {"sql_table_too_large": 1}
 

@@ -8,14 +8,25 @@ import secrets
 import shutil
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Annotated, Any, Literal, cast
 from urllib.parse import quote, unquote
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Path, Query, Request, UploadFile
+from fastapi import (
+    Body,
+    Depends,
+    FastAPI,
+    File,
+    Header,
+    HTTPException,
+    Path,
+    Query,
+    Request,
+    UploadFile,
+)
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
@@ -34,6 +45,7 @@ from ..audit.keys import (
     load_source_key,
 )
 from ..audit.lookup import lookup, sources_awaiting_rescan, upload_matches, uploads_awaiting_rescan
+from ..audit.person import MAX_IDENTIFIERS, person_lookup
 from ..connectors.base import mask_locator
 from ..detectors.dictionary import CUSTOM_ENTITY, DictionaryError, custom_detector
 from ..extract.core import (
@@ -51,6 +63,7 @@ from ..extract.core import (
 )
 from ..jobs import saved as saved_sources
 from ..jobs.folders import FolderError, browse, check_folder
+from ..jobs.jobs import ScanOptions
 from ..jobs.oauth import SignInError, SignIns, sign_in_base
 from ..jobs.report import write_scan_report
 from ..jobs.schedule import ScanSchedule
@@ -68,7 +81,10 @@ from ..settings import Settings, load_settings
 from ..store.retention import delete_scan_files
 from ..store.storage import EncryptedStorage, StorageError, load_key
 from ..store.store import (
+    DEFAULT_DATA_CLASS,
+    HOSTINGS,
     OWNER_MAX,
+    RESIDENCY_MAX,
     ApprovalStale,
     Store,
     StoreError,
@@ -97,8 +113,23 @@ from ..transform.report_pdf import scan_report_pdf
 from ..transform.results import results
 from ..transform.vault import VaultError, build_vault
 from . import inventory_export
+from .elements import element_exists, object_elements, object_report
 from .findings import export_csv, finding_detail, list_findings
-from .inventory import GROUPS, OBJECT_GROUPS, SHAPES, Filters, inventory, system_objects
+from .inventory import (
+    EXTENSION,
+    GROUPS,
+    INVENTORY_CATEGORIES,
+    LIMITS,
+    OBJECT_GROUPS,
+    SHAPES,
+    STATUSES,
+    Filters,
+    all_objects,
+    inventory,
+    scan_objects,
+    system_objects,
+    upload_files,
+)
 from .overview import overview as build_overview
 from .redaction_overview import redaction_overview
 from .reports import ReportError, build_report
@@ -219,6 +250,7 @@ REVIEWER_WRITES = frozenset({
     ("POST", _UPLOAD + "/{scan_id}/files/{scan_file_id}/detection-preview"),  # gap T74
     ("PUT", "/v1/findings/{finding_id}/suppression"),
     ("DELETE", "/v1/findings/{finding_id}/suppression"),
+    ("PUT", "/v1/inventory/sources/{name}/elements/review"),  # web W121
     ("POST", "/v1/reports"),  # web W21: a report reads; making one is a reviewer's
 })
 
@@ -598,7 +630,7 @@ def list_upload_scans(up: Uploads = Depends(uploads)) -> Any:
     truncated = len(scans) > SCAN_LIST_LIMIT
     scans = scans[:SCAN_LIST_LIMIT]
     progress = up.store.scan_progress([scan["id"] for scan in scans])
-    empty = {"files_finished": 0, "findings": 0}
+    empty = {"files_finished": 0, "findings": 0, "percent": 0}
     return {"scans": [{**_scan_view(scan), "progress": progress.get(scan["id"], empty)}
                       for scan in scans],
             "truncated": truncated}
@@ -606,9 +638,14 @@ def list_upload_scans(up: Uploads = Depends(uploads)) -> Any:
 
 # web W26 (PRD V4): the Overview page in one read
 @app.get("/v1/overview", dependencies=[Depends(authenticate)], response_model=None)
-def get_overview(weeks: int = Query(default=8, ge=1, le=26),
+def get_overview(request: Request, weeks: int = Query(default=8, ge=1, le=26),
+                 organization: str | None = Query(default=None, max_length=OWNER_MAX),
+                 department: str | None = Query(default=None, max_length=OWNER_MAX),
                  up: Uploads = Depends(uploads)) -> Any:
-    return build_overview(up.store, int(time.time() * 1000), weeks)
+    # web W120: an organization or department narrows the source figures; uploads left out
+    return build_overview(up.store, int(time.time() * 1000), weeks, organization=organization or None,
+                          department=department or None,
+                          policy_path=request.app.state.settings.policy_path)  # web W129
 
 
 # web W22: scheduled sources, their schedule and latest run (read-only; jobs stay in files)
@@ -657,15 +694,26 @@ def create_folder_source(body: FolderSourceBody, request: Request,
         return up.store.add_folder_source(body.name, root, body.interval_minutes, actor,
                                           body.scan_now)
     except StoreError as exc:
-        if exc.code == "source_name_taken":
-            raise HTTPException(409, exc.code) from None
+        # sap R18: as /v1/saved-sources (a revoked name is 410, never an unhandled 500)
+        if exc.code in _NAME_REFUSALS:
+            raise _source_error(exc.code) from None
         raise
+
+
+def _scan_choices(body: ScanOptions | None) -> dict[str, Any] | None:
+    """web W113: a Scan Now's choices for that scan, checked before they are queued."""
+    if body is None:
+        return None
+    if body.data_types and not all(is_data_type(entity) for entity in body.data_types):
+        raise HTTPException(422, "unknown_data_type")
+    return body.model_dump(exclude_defaults=True) or None
 
 
 @app.post("/v1/folder-sources/{name}/scan", status_code=202, response_model=None)
 def scan_folder_source(name: str, actor: str = Depends(authenticate),
-                       up: Uploads = Depends(uploads)) -> Any:
-    if not up.store.request_folder_scan(name, actor):
+                       up: Uploads = Depends(uploads),
+                       body: ScanOptions | None = Body(default=None)) -> Any:
+    if not up.store.request_folder_scan(name, actor, _scan_choices(body)):
         raise HTTPException(404, "folder_source_not_found")
     return {"requested": True}
 
@@ -673,7 +721,9 @@ def scan_folder_source(name: str, actor: str = Depends(authenticate),
 @app.delete("/v1/folder-sources/{name}", status_code=204, response_model=None)
 def delete_folder_source(name: str, actor: str = Depends(authenticate),
                          up: Uploads = Depends(uploads)) -> Response:
-    if not up.store.delete_folder_source(name, actor):
+    # sap R18 (user decision 2026-12-07): a delete leaves no tombstone; only revoke does
+    saved = up.store.saved_source(name)
+    if saved is None or saved["kind"] != "fs" or not up.store.delete_folder_source(name, actor):
         raise HTTPException(404, "folder_source_not_found")
     return Response(status_code=204)
 
@@ -769,6 +819,13 @@ class ScanScheduleChange(_Scheduled):
     """web W93: Schedule on the Sources page: only the schedule changes."""
 
 
+class DataClassChange(BaseModel):
+    """gap T112: a saved source's data class (store.DATA_CLASSES)."""
+    model_config = ConfigDict(extra="forbid")
+
+    data_class: Literal["hot", "warm", "cold", "archive"]
+
+
 class SavedSourceTest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -778,7 +835,12 @@ class SavedSourceTest(BaseModel):
 
 _SOURCE_STATUS = {"source_name_taken": 409, "saved_source_not_found": 404,
                   "source_key_not_configured": 503,
+                  "source_revoked": 410,
+                  # sap R18 (user decision 2026-12-07): a deleted source's history keeps its name
+                  "source_name_has_history": 409,
                   "source_not_found": 404, "scheduler_not_running": 409}  # web W23
+# Why a new source's name is refused (sap R18).
+_NAME_REFUSALS = {"source_name_taken", "source_revoked", "source_name_has_history"}
 
 
 def _source_error(code: str) -> HTTPException:
@@ -801,6 +863,7 @@ def _saved_view(row: dict[str, Any], key: Any = None) -> dict[str, Any]:
     return {"name": row["name"], "kind": row["kind"], "settings": settings,
             "interval_minutes": row["interval_minutes"], "created_by": row["created_by"],
             "created_ms": row["created_ms"], "scan_requested": row["requested_ms"] is not None,
+            "data_class": row.get("data_class") or DEFAULT_DATA_CLASS,  # gap T112
             "credentials": {"set": row["credentials_set"], "set_by": row["credentials_set_by"],
                             "set_ms": row["credentials_set_ms"]}}
 
@@ -978,7 +1041,7 @@ def create_saved_source(body: SavedSourceBody, request: Request,
     except saved_sources.SavedSourceError as exc:
         raise _source_error(exc.code) from None
     except StoreError as exc:
-        if exc.code == "source_name_taken":
+        if exc.code in _NAME_REFUSALS:
             raise _source_error(exc.code) from None
         raise
     return _saved_view({**row, "credentials_set": blob is not None})
@@ -1104,8 +1167,9 @@ def test_saved_source(name: str, body: SavedSourceTest, request: Request,
 
 @app.post("/v1/saved-sources/{name}/scan", status_code=202, response_model=None)
 def scan_saved_source(name: str, actor: str = Depends(authenticate),
-                      up: Uploads = Depends(uploads)) -> Any:
-    if not up.store.request_folder_scan(name, actor):
+                      up: Uploads = Depends(uploads),
+                      body: ScanOptions | None = Body(default=None)) -> Any:
+    if not up.store.request_folder_scan(name, actor, _scan_choices(body)):
         raise _source_error("saved_source_not_found")
     return {"requested": True}
 
@@ -1142,6 +1206,19 @@ def set_saved_scan_schedule(name: str, body: ScanScheduleChange, actor: str = De
             "next_scan_ms": scheduled_due_ms(row, started)}
 
 
+# gap T112: a saved source's data class on its own (an admin's, as its schedule is); the reply
+# says when it is next scanned (never on its own for archive)
+@app.put("/v1/saved-sources/{name}/data-class", response_model=None)
+def set_saved_data_class(name: str, body: DataClassChange, actor: str = Depends(authenticate),
+                         up: Uploads = Depends(uploads)) -> Any:
+    if not up.store.set_data_class(name, body.data_class, actor):
+        raise _source_error("saved_source_not_found")
+    row = up.store.saved_source(name)
+    assert row is not None
+    return {"data_class": row["data_class"],
+            "next_scan_ms": scheduled_due_ms(row, up.store.latest_started_ms(name))}
+
+
 class ScheduleSwitch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     on: bool
@@ -1175,9 +1252,22 @@ def scan_job_source(name: str, actor: str = Depends(authenticate),
 @app.delete("/v1/saved-sources/{name}", status_code=204, response_model=None)
 def delete_saved_source(name: str, actor: str = Depends(authenticate),
                         up: Uploads = Depends(uploads)) -> Response:
-    if not up.store.delete_folder_source(name, actor):
+    if not up.store.delete_folder_source(name, actor):  # sap R18: no tombstone
         raise _source_error("saved_source_not_found")
     return Response(status_code=204)
+
+
+@app.post("/v1/sources/{name}/revoke", response_model=None)
+def revoke_source(name: str, actor: str = Depends(authenticate),
+                  up: Uploads = Depends(uploads)) -> dict[str, Any]:
+    """Fence a source for good and hide its prior results. sap R18 (user decision 2026-12-07):
+    nothing is purged; the response says so."""
+    if not up.store.revoke_source(name, actor):
+        raise _source_error("saved_source_not_found")
+    return {"source": name, "status": "revoked", "results_hidden": True,
+            "purge": "not_performed",
+            "note": ("Its runs and findings are hidden, not erased: they stay in storage until "
+                     "retention or a manual purge removes them.")}
 
 
 @app.get("/v1/saved-sources/{name}/events", dependencies=[Depends(authenticate)],
@@ -1249,8 +1339,13 @@ def get_findings(scope: FindingScope = "uploads", status: FindingStatus = "needs
                  source: str | None = Query(default=None, max_length=64),
                  q: str = Query(default="", max_length=200),
                  offset: int = Query(default=0, ge=0), limit: int = Query(default=50, ge=1, le=200),
+                 after: str | None = Query(default=None, max_length=64),
                  up: Uploads = Depends(uploads)) -> Any:
-    return list_findings(up.store, scope, status, category, pack, source, q, offset, limit)
+    try:  # gap T132: after, a row's id: the page after it (keyset)
+        return list_findings(up.store, scope, status, category, pack, source, q, offset, limit,
+                             after)
+    except LookupError:
+        raise HTTPException(400, "after_not_found") from None
 
 
 @app.get("/v1/findings/export", dependencies=[Depends(authenticate)], response_model=None)
@@ -1260,8 +1355,9 @@ def get_findings_export(scope: FindingScope = "uploads", status: FindingStatus =
                         source: str | None = Query(default=None, max_length=64),
                         q: str = Query(default="", max_length=200),
                         up: Uploads = Depends(uploads)) -> Response:
-    body = export_csv(up.store, scope, status, category, pack, source, q)
-    return Response(body, media_type="text/csv; charset=utf-8", headers={
+    # streamed a page at a time (review fix, gap T121); the first page is read before it starts
+    lines = export_csv(up.store, scope, status, category, pack, source, q)
+    return StreamingResponse(lines, media_type="text/csv; charset=utf-8", headers={
         "Content-Disposition": f'attachment; filename="findings-{scope}.csv"'})
 
 
@@ -1712,6 +1808,7 @@ def _reviewer(request: Request, actor: str) -> None:
 _LogEntity = Query(default=None, max_length=100)
 _LogFile = Query(default=None, max_length=36)
 _LogStyle = Query(default=None, max_length=20)
+_LogText = Query(default=None, max_length=200)  # web W101: a file name or place
 
 
 # web W13 (PRD R5, R9, X10): the Redacted Log, one row per redacted value (shape, place,
@@ -1720,12 +1817,13 @@ _LogStyle = Query(default=None, max_length=20)
 @app.get("/v1/upload-scans/{scan_id}/redacted-log", response_model=None)
 def get_redacted_log(scan_id: str, request: Request, entity: str | None = _LogEntity,
                      file_id: str | None = _LogFile, style: str | None = _LogStyle,
+                     q: str | None = _LogText,
                      offset: int = Query(default=0, ge=0),
                      limit: int = Query(default=50, ge=1, le=200),
                      actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
     _scan(up, scan_id)
     _reviewer(request, actor)
-    log = redacted_log(up.store, scan_id, entity=entity, file_id=file_id, style=style,
+    log = redacted_log(up.store, scan_id, entity=entity, file_id=file_id, style=style, q=q,
                        offset=offset, limit=limit)
     if offset == 0:  # paging through the same view is not a new view
         up.store.record_event(scan_id, "redacted_log_viewed", actor)
@@ -1735,11 +1833,12 @@ def get_redacted_log(scan_id: str, request: Request, entity: str | None = _LogEn
 @app.get("/v1/upload-scans/{scan_id}/redacted-log.csv", response_model=None)
 def download_redacted_log(scan_id: str, request: Request, entity: str | None = _LogEntity,
                           file_id: str | None = _LogFile, style: str | None = _LogStyle,
+                          q: str | None = _LogText,
                           actor: str = Depends(authenticate),
                           up: Uploads = Depends(uploads)) -> Any:
     _scan(up, scan_id)
     _reviewer(request, actor)
-    body = log_csv(up.store, scan_id, entity=entity, file_id=file_id, style=style)
+    body = log_csv(up.store, scan_id, entity=entity, file_id=file_id, style=style, q=q)
     up.store.record_event(scan_id, "redacted_log_exported", actor)
     return Response(body, media_type="text/csv; charset=utf-8",
                     headers=_attachment(f"redacted-log-{scan_id[:8]}.csv"))
@@ -1949,10 +2048,14 @@ def get_file_document(scan_id: str, scan_file_id: str, request: Request, origina
 # on, as shapes, each candidate with the levels that keep it; Configure narrows it to the
 # person's choices. A draft only (a started scan has its results); a reviewer's (it runs the
 # model); one at a time, like /v1/scan. Nothing is stored; a detection failure is an error.
+# web W97: with a PDF's or image's first page as a picture, and `original` (Show Values), recorded.
 @app.post("/v1/upload-scans/{scan_id}/files/{scan_file_id}/detection-preview", response_model=None)
-def post_detection_preview(scan_id: str, scan_file_id: str, request: Request,
+def post_detection_preview(scan_id: str, scan_file_id: str, request: Request, original: bool = False,
+                           place: int = Query(default=0, ge=0, le=10_000),  # web W103
                            actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
     scan = _scan(up, scan_id)
+    if original:  # web W97: the original is a named reviewer's
+        named_actor(actor)
     if scan["state"] != "draft":
         raise HTTPException(409, "scan_not_draft")
     file = next((f for f in up.store.list_scan_files(scan_id) if f["id"] == scan_file_id), None)
@@ -1962,8 +2065,16 @@ def post_detection_preview(scan_id: str, scan_file_id: str, request: Request,
         raise HTTPException(429, "scanner_busy")
     settings = request.app.state.settings
     try:
-        return detection_preview(up.storage, request.app.state.pipeline, settings, up.keyring.fingerprint,
-                                 scan, file, PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb))
+        view = detection_preview(up.storage, request.app.state.pipeline, settings, up.keyring.fingerprint,
+                                 scan, file, PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb),
+                                 original, actor != SHARED_KEY_ACTOR, place)
+        # web W97 (K6): a page shown, or a text's original, is recorded (who and when, never it)
+        page = view.get("page")
+        if page and page["before"] is not None:
+            up.store.record_event(scan_id, "values_viewed" if original else "original_viewed", actor)
+        elif original and view["unavailable_reason"] is None:
+            up.store.record_event(scan_id, "original_viewed", actor)
+        return view
     except ScanError as exc:  # never zero candidates for a detector that failed
         raise HTTPException(422, exc.code) from None
     finally:
@@ -1973,10 +2084,11 @@ def post_detection_preview(scan_id: str, scan_file_id: str, request: Request,
 # web W40 (K6): one page of an image or PDF as it looks, detected values painted out and
 # placed, beside the page as the copy will hold it. The page shows text the scan did not
 # flag, so it is the original: a named reviewer or admin, recorded on the scan's timeline
-# (who and when, never the page).
+# (who and when, never the page). web W95 (K1 departure): `values=true`, a reviewer's Show
+# Values, leaves the found values on the page, recorded as values_viewed instead.
 @app.get("/v1/upload-scans/{scan_id}/files/{scan_file_id}/pages/{page}", response_model=None)
 def get_file_page(scan_id: str, scan_file_id: str, request: Request, page: int = Path(ge=1),
-                  style: str | None = None, actor: str = Depends(authenticate),
+                  style: str | None = None, values: bool = False, actor: str = Depends(authenticate),
                   up: Uploads = Depends(uploads)) -> Any:
     scan = _scan(up, scan_id)
     chosen = _style(scan, style)
@@ -1989,9 +2101,10 @@ def get_file_page(scan_id: str, scan_file_id: str, request: Request, page: int =
         raise HTTPException(403, "role_required")
     settings = request.app.state.settings
     view = page_view(up.store, up.storage, scan, file, page,
-                     PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb), chosen)
+                     PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb), chosen,
+                     values)
     if view["unavailable_reason"] is None:  # only when a page was shown
-        up.store.record_event(scan_id, "original_viewed", actor)
+        up.store.record_event(scan_id, "values_viewed" if values else "original_viewed", actor)
     return view
 
 
@@ -2165,6 +2278,77 @@ def set_source_owner(name: str, body: SourceOwner, actor: str = Depends(named_ac
             "set_ms": row["set_ms"]}
 
 
+# --- applications and a source's business context (web W119) ----------------------------
+# Any role reads applications; an admin writes them and a source's context (writes not in
+# REVIEWER_WRITES), with a named key (who and when are kept, each change a source event). The
+# texts are shown and exported, never logged.
+
+class ApplicationBody(BaseModel):
+    name: str = Field(min_length=1, max_length=OWNER_MAX)
+    organization: str | None = Field(default=None, max_length=OWNER_MAX)
+    department: str | None = Field(default=None, max_length=OWNER_MAX)
+    owner: str | None = Field(default=None, max_length=OWNER_MAX)
+
+
+class SourceContextBody(BaseModel):
+    application_id: str | None = Field(default=None, max_length=36)
+    hosting: Literal["on_prem", "cloud", "this_computer"] | None = None
+    residency: str | None = Field(default=None, max_length=RESIDENCY_MAX)
+
+
+def _application_error(exc: StoreError) -> HTTPException:
+    status = {"application_not_found": 404, "application_name_taken": 409}.get(exc.code, 422)
+    return HTTPException(status, exc.code)
+
+
+@app.get("/v1/applications", dependencies=[Depends(authenticate)], response_model=None)
+def get_applications(store: Store = Depends(job_store)) -> Any:
+    """Every application with how many sources it holds."""
+    held = Counter(c["application_id"] for c in store.source_contexts().values() if c["application_id"])
+    return {"applications": [{k: a[k] for k in ("id", "name", "organization", "department", "owner")}
+                             | {"sources": held[a["id"]]} for a in store.applications()]}
+
+
+@app.post("/v1/applications", status_code=201, response_model=None)
+def create_application(body: ApplicationBody, actor: str = Depends(named_actor),
+                       store: Store = Depends(job_store)) -> Any:
+    try:
+        return store.save_application(None, body.name, body.organization, body.department,
+                                      body.owner, actor)
+    except StoreError as exc:
+        raise _application_error(exc) from None
+
+
+@app.put("/v1/applications/{application_id}", response_model=None)
+def change_application(application_id: str, body: ApplicationBody, actor: str = Depends(named_actor),
+                       store: Store = Depends(job_store)) -> Any:
+    try:
+        return store.save_application(application_id, body.name, body.organization,
+                                      body.department, body.owner, actor)
+    except StoreError as exc:
+        raise _application_error(exc) from None
+
+
+@app.delete("/v1/applications/{application_id}", status_code=204, response_model=None)
+def remove_application(application_id: str, actor: str = Depends(named_actor),
+                       store: Store = Depends(job_store)) -> Response:
+    if not store.delete_application(application_id, actor):
+        raise HTTPException(404, "application_not_found")
+    return Response(status_code=204)
+
+
+@app.put("/v1/sources/{name}/context", response_model=None)
+def set_source_context(name: str, body: SourceContextBody, actor: str = Depends(named_actor),
+                       store: Store = Depends(job_store)) -> Any:
+    try:
+        row = store.set_source_context(name, body.application_id, body.hosting, body.residency, actor)
+    except StoreError as exc:
+        status = {"source_not_found": 404, "application_not_found": 404}.get(exc.code, 422)
+        raise HTTPException(status, exc.code) from None
+    return {"source": row["name"], "application_id": row["application_id"], "hosting": row["hosting"],
+            "residency": row["residency"], "set_by": row["set_by"], "set_ms": row["set_ms"]}
+
+
 # --- the Data Inventory (web W62) ------------------------------------------------------
 # Any signed-in role reads it, as the Findings page; counts, data types and masked locators
 # only. Unknown filter values are refused (422), never read as "nothing matches".
@@ -2200,10 +2384,26 @@ def get_inventory(type_: list[str] = Query(default=[], alias="type", max_length=
                   object_type: str | None = None, regulation: str | None = None,
                   q: str = Query(default="", max_length=200), high_risk: bool = False,
                   not_fully_read: bool = False, group: str | None = None,
+                  application: str | None = Query(default=None, max_length=36),
+                  organization: str | None = Query(default=None, max_length=OWNER_MAX),
+                  department: str | None = Query(default=None, max_length=OWNER_MAX),
+                  hosting: str | None = None,
                   store: Store = Depends(job_store)) -> Any:
     filters = _inventory_filters(type_, kind, shape, object_type, regulation, q, high_risk,
                                  not_fully_read, group, GROUPS)
-    return inventory(store, filters, group)
+    return inventory(store, _with_context(store, filters, application, organization, department,
+                                          hosting), group)
+
+
+def _with_context(store: Store, filters: Filters, application: str | None, organization: str | None,
+                  department: str | None, hosting: str | None) -> Filters:
+    """web W119: the business-context filters, refused when unknown (never "nothing matches")."""
+    if application not in (None, "none") and application not in {a["id"] for a in store.applications()}:
+        raise HTTPException(422, "inventory_unknown_application")
+    if hosting is not None and hosting not in (*HOSTINGS, "not_set"):
+        raise HTTPException(422, "inventory_unknown_hosting")
+    return replace(filters, application=application, organization=organization or None,
+                   department=department or None, hosting=hosting)
 
 
 @app.get("/v1/inventory/sources/{name}", response_model=None)
@@ -2213,18 +2413,140 @@ def get_inventory_system(name: str, request: Request,
                          regulation: str | None = None, q: str = Query(default="", max_length=200),
                          group: str | None = None, value: str | None = Query(default=None, max_length=200),
                          offset: int = Query(default=0, ge=0),
+                         limit: int = Query(default=200), status: str | None = None,
+                         found: Literal["yes", "no"] | None = None,
+                         category: str | None = None,
+                         ext: str | None = Query(default=None, max_length=11),
                          actor: str = Depends(authenticate),
                          store: Store = Depends(job_store)) -> Any:
-    """One system's objects, worst first, in pages. Admins (and keys without a role) see a
-    saved mail source's configured mailbox addresses instead of their masked tags."""
+    """One system's objects, worst first, in pages (web W114: of `limit` rows). Admins (and keys
+    without a role) see a saved mail source's configured mailbox addresses instead of their
+    masked tags. web W132: filtered by findings found, a category and a file extension."""
+    if category is not None and category not in INVENTORY_CATEGORIES:
+        raise HTTPException(422, "inventory_unknown_category")
+    if ext is not None and not EXTENSION.fullmatch(ext):
+        raise HTTPException(422, "inventory_unknown_extension")
     filters = _inventory_filters(type_, None, shape, object_type, regulation, q, False, False,
                                  group, OBJECT_GROUPS)
     view = system_objects(store, name, filters, group, value if group else None, offset,
+                          limit=_inventory_limit(limit),
                           is_admin=actor_role(request, actor) in ("admin", None),
-                          keyring=getattr(request.app.state, "keyring", None))
+                          keyring=getattr(request.app.state, "keyring", None),
+                          status=_inventory_status(status), found=found, category=category,
+                          extension=ext)
     if view is None:
         raise HTTPException(404, "source_not_found")
     return view
+
+
+def _inventory_status(status: str | None) -> str | None:  # web W115
+    if status is not None and status not in STATUSES:
+        raise HTTPException(422, "inventory_unknown_status")
+    return status
+
+
+def _inventory_limit(limit: int) -> int:
+    if limit not in LIMITS:
+        raise HTTPException(422, "inventory_unknown_limit")
+    return limit
+
+
+# web W114: the Data Objects tab, every object of the scanned systems (masked names, no value)
+@app.get("/v1/inventory/objects", dependencies=[Depends(authenticate)], response_model=None)
+def get_inventory_objects(q: str = Query(default="", max_length=200),
+                          offset: int = Query(default=0, ge=0), limit: int = Query(default=10),
+                          status: str | None = None,
+                          system: str | None = Query(default=None, max_length=200),
+                          object_type: str | None = None,
+                          store: Store = Depends(job_store)) -> Any:
+    if object_type is not None and object_type not in _INVENTORY_TYPES:
+        raise HTTPException(422, "inventory_unknown_object_type")
+    return all_objects(store, q.strip(), offset, _inventory_limit(limit),
+                       status=_inventory_status(status), system=system, object_type=object_type)
+
+
+# web W114: the uploaded files, a place of their own beside the sources (web K15)
+@app.get("/v1/inventory/uploads", dependencies=[Depends(authenticate)], response_model=None)
+def get_inventory_uploads(q: str = Query(default="", max_length=200),
+                          offset: int = Query(default=0, ge=0), limit: int = Query(default=10),
+                          found: Literal["yes", "no"] | None = None,  # web W132
+                          up: Uploads = Depends(uploads)) -> Any:
+    return upload_files(up.store, q.strip(), offset, _inventory_limit(limit), found)
+
+
+# web W113: Choose Data's object list for one scan of a source (names masked, never a value)
+@app.get("/v1/inventory/sources/{name}/objects", dependencies=[Depends(authenticate)],
+         response_model=None)
+def get_scan_objects(name: str, store: Store = Depends(job_store)) -> Any:
+    view = scan_objects(store, name)
+    if view is None:
+        raise HTTPException(404, "source_not_found")
+    return view
+
+
+# --- web W121: a data object's elements, and a reviewer's decision on one ----------------
+
+class ElementReviewBody(BaseModel):
+    object: str = Field(min_length=1, max_length=300)
+    path: str = Field(max_length=1000)  # empty: a data type within a file
+    entity: str = Field(min_length=1, max_length=100)
+    decision: Literal["confirmed", "rejected", "none"]
+    reason: str | None = Field(default=None, max_length=500)
+
+
+@app.get("/v1/inventory/sources/{name}/elements", dependencies=[Depends(authenticate)],
+         response_model=None)
+def get_object_elements(request: Request, name: str,
+                        object_key: str = Query(alias="object", min_length=1, max_length=300),
+                        store: Store = Depends(job_store)) -> Any:
+    view = object_elements(store, name, object_key, request.app.state.settings.policy_path)
+    if view is None:
+        raise HTTPException(404, "object_not_found")
+    return view
+
+
+# web W134: one object's Summary or Detailed Report (CSV; never a value)
+@app.get("/v1/inventory/sources/{name}/report", dependencies=[Depends(authenticate)],
+         response_model=None)
+def get_object_report(request: Request, name: str,
+                      object_key: str = Query(alias="object", min_length=1, max_length=300),
+                      level: Literal["summary", "detailed"] = "summary",
+                      store: Store = Depends(job_store)) -> Response:
+    report = object_report(store, name, object_key, request.app.state.settings.policy_path, level)
+    if report is None:
+        raise HTTPException(404, "object_not_found")
+    object_name, body = report
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "-", f"{name}-{object_name}").strip("-")[:120]
+    return Response(body, media_type="text/csv; charset=utf-8",
+                    headers=_attachment(f"{stem}-{level}.csv"))
+
+
+@app.put("/v1/inventory/sources/{name}/elements/review", response_model=None)
+def review_object_element(name: str, body: ElementReviewBody, actor: str = Depends(named_actor),
+                          store: Store = Depends(job_store)) -> Any:
+    """Confirm, reject (Not Sensitive: marks the element's findings, reason required) or clear
+    a reviewer's decision on one element. The reason is returned, never logged."""
+    reason = (body.reason or "").strip() or None
+    if body.decision == "rejected" and reason is None:
+        raise HTTPException(422, "element_reason_required")
+    if not is_data_type(body.entity):
+        raise HTTPException(422, "inventory_unknown_type")
+    found = element_exists(store, name, body.object, body.path, body.entity)
+    if found is None:
+        raise HTTPException(404, "element_not_found")
+    system, base = found
+    try:
+        row = store.review_element(name=name, kind=system["kind"], source_id=system["source_id"],
+                                   object_key=base.key, asset_ids=base.asset_ids, path=body.path,
+                                   entity=body.entity, decision=body.decision,
+                                   reason=reason if body.decision == "rejected" else None,
+                                   actor=actor)
+    except StoreError as exc:
+        raise HTTPException(409 if exc.code == "element_review_conflict" else 422, exc.code) from None
+    if row is None:
+        return {"decision": None}
+    return {"decision": row["decision"], "reason": row["reason"], "by": row["actor"],
+            "at_ms": row["created_ms"]}
 
 
 @app.get("/v1/inventory/export", response_model=None)
@@ -2235,13 +2557,18 @@ def get_inventory_export(request: Request, format: Literal["csv", "xlsx"] = "csv
                          kind: str | None = None, shape: str | None = None,
                          object_type: str | None = None, regulation: str | None = None,
                          q: str = Query(default="", max_length=200), high_risk: bool = False,
-                         not_fully_read: bool = False, actor: str = Depends(authenticate),
+                         not_fully_read: bool = False,
+                         application: str | None = Query(default=None, max_length=36),
+                         organization: str | None = Query(default=None, max_length=OWNER_MAX),
+                         department: str | None = Query(default=None, max_length=OWNER_MAX),
+                         hosting: str | None = None, actor: str = Depends(authenticate),
                          store: Store = Depends(job_store)) -> Response:
     """The inventory as CSV (one level) or XLSX (Systems, Objects, About), with the page's
     filters; from a system page, `system` limits it to that system's objects. Admins' files
     carry configured mailbox addresses, as their page does."""
-    filters = _inventory_filters(type_, kind, shape, object_type, regulation, q, high_risk,
-                                 not_fully_read, None, GROUPS)
+    filters = _with_context(store, _inventory_filters(type_, kind, shape, object_type, regulation, q,
+                                                      high_risk, not_fully_read, None, GROUPS),
+                            application, organization, department, hosting)
     if system is not None and system_objects(store, system, Filters(), limit=0) is None:
         raise HTTPException(404, "source_not_found")
     admin = actor_role(request, actor) in ("admin", None)
@@ -2306,6 +2633,34 @@ def lookup_value(body: Lookup, request: Request, actor: str = Depends(named_acto
             "awaiting_rescan": sources_awaiting_rescan(store, body.entity),
             "uploads": uploads,
             "uploads_awaiting_rescan": uploads_awaiting_rescan(store, body.entity)}
+
+
+class PersonIdentifier(BaseModel):
+    entity: str = Field(min_length=1, max_length=100)
+    value: str = Field(min_length=1, max_length=500)
+
+
+class PersonLookup(BaseModel):
+    identifiers: list[PersonIdentifier] = Field(min_length=1, max_length=MAX_IDENTIFIERS)
+
+
+@app.post("/v1/lookup/person", response_model=None)
+def lookup_person(body: PersonLookup, request: Request, actor: str = Depends(named_actor),
+                  store: Store = Depends(job_store)) -> Any:
+    """web W112: one person found by several identifiers, answered by place (audit/person.py).
+    As /v1/lookup: admins with their own sign-in, values fingerprinted in memory and never
+    stored, logged or returned; each identifier recorded (who, data type, matches) before the
+    answer leaves."""
+    keyring = request.app.state.keyring
+    if keyring is None:
+        raise HTTPException(503, "hmac_key_unavailable")
+    try:
+        answer, audit = person_lookup(store, keyring, [(i.entity, i.value) for i in body.identifiers])
+    except ScanError:
+        raise HTTPException(422, "unknown_data_type") from None
+    for entity, matches in audit:
+        store.record_lookup(actor, entity, matches)
+    return answer
 
 
 @app.get("/v1/lookups", dependencies=[Depends(named_actor)], response_model=None)

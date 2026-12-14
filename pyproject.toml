@@ -15,7 +15,7 @@ dependencies = [
   "pypdf>=5.4,<7",
   "pypdfium2>=4.30,<6",
   "python-docx>=1.1,<2",
-  "Pillow>=11,<13",
+  "Pillow>=13,<14",  # 13.0.0 fixes 43 OSV advisories in 12.x (5 critical)
   "pytesseract>=0.3.13,<1",
   "openpyxl>=3.1,<4",
   "xlrd>=2.0.1,<3",  # web W18: Excel 97-2003 (.xls), BSD
@@ -63,6 +63,13 @@ dev = [
 postgres = [
     "psycopg[binary]>=3.2,<4",
 ]
+# iPhone photos (.heic/.heif), scan only (web W108): pi-heif decodes only (BSD-3; its wheels
+# bundle libheif and libde265, LGPL-3; HEVC is patent-pooled: legal review). Not in the default
+# image; without it a HEIC file fails as format_extra_missing.
+heic = ["pi-heif>=1.1,<2"]
+# DICOM medical images (.dcm), scan only (web W125): pydicom (MIT) reads the header and the
+# uncompressed pixels (numpy, BSD); without it a .dcm file fails as format_extra_missing.
+dicom = ["pydicom>=3,<4", "numpy>=1.26"]
 # Change watch for `privacy-scan serve` (jobs with `watch: true`)
 watch = ["watchdog>=4,<7"]
 s3 = [
@@ -109,6 +116,14 @@ columnar = [
     "pyarrow>=17,<27",
 ]
 msg = [
+    "olefile>=0.47,<1",
+]
+# Word 97-2003 documents (web W126): olefile (BSD) opens the compound file; the text is read here
+doc = [
+    "olefile>=0.47,<1",
+]
+# PowerPoint 97-2003 decks (web W127): olefile opens the compound file; the records are read here
+ppt = [
     "olefile>=0.47,<1",
 ]
 
@@ -158,7 +173,7 @@ python_version = "3.12"
 module = ["boto3.*", "botocore.*", "defusedxml.*", "olefile.*", "openpyxl.*", "paddleocr.*", "xlrd.*",
           "paramiko.*", "pyarrow.*", "pypdfium2.*", "pytesseract.*", "regex.*", "fastavro.*",
           "gliner2.*", "extract_msg.*", "watchdog.*", "peft.*", "transformers.*", "torch.*",
-          "jpype.*", "pymongo.*", "bson.*"]
+          "jpype.*", "pymongo.*", "bson.*", "pi_heif.*"]
 ignore_missing_imports = true
 
 # gap T50: `pytest --cov` fails under 85% (89% on 2026-11-19). Migrations run inside

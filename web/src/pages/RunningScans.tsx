@@ -89,6 +89,35 @@ const SOURCE_KINDS: Record<string, string> = {
 };
 const kindName = (kind: string) => SOURCE_KINDS[kind] ?? kind;
 
+function sapTelemetryText(run: SourceRun): string | null {
+  const metrics = run.sap_telemetry;
+  if (!metrics) return null;
+  const parts: string[] = [];
+  if (metrics.http_requests != null) parts.push(`HTTP requests: ${metrics.http_requests}`);
+  if (metrics.http_failures) parts.push(`HTTP failures: ${metrics.http_failures}`);
+  if (metrics.throttled_retries) parts.push(`Throttle retries: ${metrics.throttled_retries}`);
+  if (metrics.auth_renewals) parts.push(`Auth renewals: ${metrics.auth_renewals}`);
+  if (metrics.cursor_expired_restarts) parts.push(`Cursor restarts: ${metrics.cursor_expired_restarts}`);
+  if (metrics.provider_budget_wait_ms) {
+    parts.push(`Provider wait: ${(metrics.provider_budget_wait_ms / 1000).toFixed(1)}s`);
+  }
+  if (metrics.throttle_retry_wait_ms) {
+    parts.push(`Retry-After wait: ${(metrics.throttle_retry_wait_ms / 1000).toFixed(1)}s`);
+  }
+  if (metrics.provider_budget_deferrals) {
+    parts.push(`Deferred waits: ${metrics.provider_budget_deferrals}`);
+  }
+  return parts.length ? parts.join(" · ") : null;
+}
+
+function sapAssetRateText(run: SourceRun, now: number): string | null {
+  const isSap = ["s4hana", "successfactors", "sap_rfc", "hana"].includes(run.kind)
+    || Boolean(run.sap_telemetry);
+  const elapsed = (run.finished_ms ?? now) - run.started_ms;
+  if (!isSap || !run.assets_done || elapsed <= 0) return null;
+  return `Average run rate: ${(run.assets_done * 1000 / elapsed).toFixed(2)} objects/s`;
+}
+
 /** web W22: when a scheduled source runs, in words. Only `serve` repeats a job. */
 export function scheduleText(schedule: { interval_minutes: number | null; hint: string | null;
                                          watch: boolean }): string {
@@ -225,7 +254,7 @@ export function RunningScans() {
           .filter(Boolean).join(" · "),
         source: "upload", state: displayState(scan, workerOk, now),
         note: scan.state === "failed" && scan.error_code ? errorCopy(scan.error_code).title : null,
-        pct: scan.files_total ? Math.round((finished / scan.files_total) * 100) : 0,
+        pct: scan.progress?.percent ?? 0,  // web W98: as the scan's page reads
         findings: scan.state === "queued" || scan.state === "draft" ? null : scan.progress?.findings ?? 0,
         timeMain: done && scan.finished_ms ? formatDateTime(scan.finished_ms)
           : scan.state === "queued" ? (took ? timeLeft(scan, finished, now) : startsAfter(scan, scans))
@@ -243,12 +272,15 @@ export function RunningScans() {
       const elapsed = formatDuration(ended - run.started_ms);
       return {
         key: `run:${run.id}`, tab: under, name: run.source, link: runLink(run),
-        sub: [kindName(run.kind), total != null ? `${total.toLocaleString()} ${total === 1 ? "file" : "files"}` : null]
+        sub: [kindName(run.kind), total != null ? `${total.toLocaleString()} ${total === 1 ? "file" : "files"}` : null,
+          sapAssetRateText(run, now), sapTelemetryText(run)]
           .filter(Boolean).join(" · "),
         source: run.kind, state,
         note: run.stale ? "The worker is not running this scan; Stop ends it"  // web W92
           : run.reason === "uploads_first" && run.status === "paused" ? "Gave way to an upload; goes on after it"
-          : under === "failed" && run.error_code ? errorCopy(run.error_code).title : null,
+          // sap R18: a run stopped for a reason (its source deleted or revoked) says why, as a
+          // failed run does; one a person stopped has no code
+          : (under === "failed" || under === "stopped") && run.error_code ? errorCopy(run.error_code).title : null,
         pct: total ? Math.round(((run.assets_done ?? 0) / total) * 100) : 0,
         findings: run.findings_found,
         timeMain: run.stale ? "Not running" : run.status === "running" ? runTimeLeft(run, now)
@@ -410,6 +442,11 @@ export function RunningScans() {
               {stopLabel}
             </Button>
           )}
+          {scan.state === "draft" && (  // web W98: a scan set up but never started goes on from where it was
+            <Button variant="outline" as={Link} to={scanLink(scan)} aria-label={`Continue Setup: ${scan.name}`}>
+              Continue Setup
+            </Button>
+          )}
           {["completed", "stopped", "failed"].includes(scan.state) && (
             <Button variant="outline" as={Link} to={scanLink(scan)} aria-label={`View Results: ${scan.name}`}>
               View Results
@@ -454,6 +491,7 @@ export function RunningScans() {
   };
 
   const loading = !data || !runs.data;
+  const picking = !loading && actionable.length > 0;  // web W106: no empty select column
   return (
     <>
       <PageHeader title="Running Scans" meta="See every scan, how far it has got, and pause, resume or stop it."
@@ -485,7 +523,8 @@ export function RunningScans() {
           <TabsList variant="line" className="tabs44" aria-label="Scan lists">
             {TABS.map((t) => (
               <TabsTrigger key={t.id} active={tab === t.id} onSelect={() => chooseTab(t.id)}>
-                {t.label} <Badge variant={tab === t.id ? (t.id === "failed" ? "destructive" : "default") : "secondary"}>{counts[t.id]}</Badge>
+                {t.label}{" "}{/* web W98: no count until the lists have loaded (a "0" read as none) */}
+                {!loading && <Badge variant={tab === t.id ? (t.id === "failed" ? "destructive" : "default") : "secondary"}>{counts[t.id]}</Badge>}
               </TabsTrigger>
             ))}
           </TabsList>
@@ -542,14 +581,15 @@ export function RunningScans() {
             <Table aria-label={`${TABS.find((t) => t.id === tab)!.label} scans`}>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="sc-pick">
-                    {actionable.length > 0 && (
+                  {/* web W106 (canvas 05): the select column only when a scan here can be selected */}
+                  {picking && (
+                    <TableHead className="sc-pick">
                       <Checkbox aria-label="Select every scan you can control"
                                 checked={chosen.length > 0 && chosen.length === actionable.length}
                                 indeterminate={chosen.length > 0 && chosen.length < actionable.length}
                                 onCheckedChange={(on: boolean) => setSelected(new Set(on ? actionable.map((r) => r.key) : []))} />
-                    )}
-                  </TableHead>
+                    </TableHead>
+                  )}
                   <TableHead className="cell-first">Scan</TableHead>
                   <TableHead>State</TableHead>
                   <TableHead>Progress</TableHead>
@@ -561,16 +601,18 @@ export function RunningScans() {
               </TableHeader>
               <TableBody>
                 {loading && (
-                  <TableRow><TableCell colSpan={8} className="cell-first"><span className="muted">Loading scans…</span></TableCell></TableRow>
+                  <TableRow><TableCell colSpan={picking ? 8 : 7} className="cell-first"><span className="muted">Loading scans…</span></TableCell></TableRow>
                 )}
                 {!loading && rows.map((row) => (
                   <TableRow key={row.key}>
-                    <TableCell className="sc-pick">
-                      {actionable.includes(row) && (
-                        <Checkbox aria-label={`Select ${row.name}`} checked={selected.has(row.key)}
-                                  onCheckedChange={(on: boolean) => pick(row.key, on)} />
-                      )}
-                    </TableCell>
+                    {picking && (
+                      <TableCell className="sc-pick">
+                        {actionable.includes(row) && (
+                          <Checkbox aria-label={`Select ${row.name}`} checked={selected.has(row.key)}
+                                    onCheckedChange={(on: boolean) => pick(row.key, on)} />
+                        )}
+                      </TableCell>
+                    )}
                     <TableCell className="cell-first">
                       <span className="cell-stack">
                         {row.link ? <Link className="scan-name" to={row.link}>{row.name}</Link>

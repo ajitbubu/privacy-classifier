@@ -4,9 +4,9 @@
  "benign_false_positives": 0,
  "documents": {
   "benign": 30,
-  "model": 55
+  "model": 60
  },
- "fingerprint": "eafe45218d14e00d026c7c710eb34935586e897ad5d18d362ccace8f23229c09",
+ "fingerprint": "7c671355d13cb58cbbe1f6ba21126168975ffd058cfdd5dfed2c952d91eab24c",
  "gates": {
   "benign_doc_flag_rate_max": {
    "limit": 0.1,
@@ -16,12 +16,12 @@
   "per_source_f1_max_gap": {
    "limit": 0.05,
    "passed": true,
-   "value": 0.0
+   "value": 0.0244
   },
   "precision_all_min": {
    "limit": 0.85,
    "passed": true,
-   "value": 1.0
+   "value": 0.9919
   },
   "recall_high_risk_min": {
    "limit": 0.95,
@@ -35,6 +35,6 @@
   "precision_all_min",
   "recall_high_risk_min"
  ],
- "model_reference": "gliner2/2.6.0+labels@870c496fa77a+adapter@6ad8aab0ae12@unpinned",
- "recorded": "2026-12-01"
+ "model_reference": "gliner2/2.8.0+labels@870c496fa77a+adapter@0578061181c7@unpinned",
+ "recorded": "2026-12-03"
 }

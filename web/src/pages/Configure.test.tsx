@@ -59,7 +59,7 @@ function Harness({ onContinue = vi.fn(), policies = [] as Policy[],
                    onSavePolicy = undefined as ((name: string) => Promise<string | null>) | undefined,
                    onDeletePolicy = undefined as ((policy: Policy) => Promise<string | null>) | undefined,
                    onUpdatePolicy = undefined as ((policy: Policy, name: string) => Promise<string | null>) | undefined,
-                   onSetup = (_setup: Setup) => {}, uploading = 0, initial = GDPR_START }) {
+                   onSetup = (_setup: Setup) => {}, uploading = 0, initial = GDPR_START, onBack = vi.fn() }) {
   const [setup, setSetup] = useState<Setup>(initial);
   const [undo, setUndo] = useState<Setup | null>(null);
   onSetup(setup);
@@ -69,7 +69,7 @@ function Harness({ onContinue = vi.fn(), policies = [] as Policy[],
         <ConfigureForm catalog={CATALOG} setup={setup} files={3} undo={undo} policies={policies}
                        onSavePolicy={onSavePolicy} onDeletePolicy={onDeletePolicy} onUpdatePolicy={onUpdatePolicy}
                        onChange={(next, previous) => { setUndo(previous ?? null); setSetup(next); }}
-                       onBack={vi.fn()} onContinue={onContinue} uploading={uploading} />
+                       onBack={onBack} onContinue={onContinue} uploading={uploading} />
       </AnnouncerProvider>
     </MemoryRouter>);
 }
@@ -155,16 +155,28 @@ describe("Configure Detection", () => {
   // PRD C7
   // gap T73, web W90: Strict, Balanced and Broad in the canvas's order; Broad says what it costs,
   // and claims nothing about handwriting or poor scans
+  // web W106 (canvas 02): Back beside Continue in the header, as well as at the foot
+  it("goes back from the header as well as the foot", async () => {
+    const onBack = vi.fn();
+    render(<Harness onBack={onBack} />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Back" }));
+    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: /Back to Upload/ })).toBeTruthy();
+  });
+
   it("offers Strict, Balanced and Broad with the approved wording", async () => {
     const user = userEvent.setup();
     let latest: Setup | null = null;
     render(<Harness onSetup={(setup) => { latest = setup; }} />);
-    expect(screen.getAllByRole("radio").filter((r) => ["Strict", "Balanced (recommended)", "Broad"]
+    expect(screen.getAllByRole("radio").filter((r) => ["Strict", "Balanced", "Broad"]
       .includes(r.closest("label")?.textContent ?? "")).map((r) => r.closest("label")!.textContent))
-      .toEqual(["Strict", "Balanced (recommended)", "Broad"]);
-    expect(screen.getByText("Flags everything the scanner finds. You'll review more.")).toBeTruthy();
+      .toEqual(["Strict", "Balanced", "Broad"]);
+    // web W106 (canvas 02): "Recommended." leads Balanced's hint, and only Balanced's
+    expect(document.getElementById("conf-hint")!.textContent).toBe(
+      "Recommended. Flags everything the scanner finds. You'll review more.");
     await user.click(screen.getByRole("radio", { name: "Strict" }));
     expect(screen.getByText(/Only flags findings confirmed by a checksum or a nearby label/)).toBeTruthy();
+    expect(document.getElementById("conf-hint")!.textContent).not.toContain("Recommended");
     await user.click(screen.getByRole("radio", { name: "Broad" }));
     expect(screen.getByText(/numbers that pass an identifier's checksum with no label near them/)).toBeTruthy();
     expect(latest!.mode).toBe("broad");

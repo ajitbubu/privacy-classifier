@@ -9,6 +9,8 @@ import { AnnouncerProvider } from "../components/Announcer";
 import { CATALOG } from "../test/catalog";
 import { AsRole } from "../test/asRole";
 import { mockFetch } from "../test/mockApi";
+import { errorCopy } from "../copy/errors";
+import { reasonCopy } from "../copy/reasons";
 import { bytesPercent, fileProgress, ScanProgress, typeOf } from "./ScanProgress";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -175,8 +177,25 @@ describe("Scan in Progress", () => {
     expect(screen.getByText("This scan was stopped. 1 of 3 files scanned. Results for those files are ready to review.")).toBeTruthy();
     // web W72: files the stop left unread count neither in the percent nor as done
     expect(screen.getByRole("progressbar", { name: "Scan progress" }).getAttribute("aria-valuenow")).toBe("33");
+    // web W98: nor in the bytes read (they once counted whole: "6.0 KB of 6.0 KB")
+    expect(screen.getByText("· 2.0 KB of 6.0 KB")).toBeTruthy();
     expect(stat("Files Done")).toBe("1");
     expect(screen.getByRole("link", { name: "View Partial Results" }).getAttribute("href")).toBe("/scans/s1/results");
+    // web W106 (canvas 04d): the summary has its own way to the results
+    const summary = screen.getByText(/^1 of 3 files scanned/).closest(".sp-stopped")!;
+    expect(within(summary as HTMLElement).getByRole("link", { name: /View Partial Results/i })
+      .getAttribute("href")).toBe("/scans/s1/results");
+  });
+
+  // web W106 (canvas 04): the file being read, the next one up, finished files newest first, the rest
+  it("lists what is being read, then the next file, then finished files newest first", async () => {
+    renderPage(scan("pausing", [file(0, "done"), file(1, "done"), file(2, "extracting"), file(3, "queued"),
+                                file(4, "queued"), file(5, "failed")]));
+    const table = await screen.findByRole("table");
+    const names = within(table).getAllByRole("row").slice(1).map((r) => r.querySelector("td")?.textContent ?? "");
+    expect(names.map((n) => n.match(/file-\d/)?.[0])).toEqual(
+      ["file-2", "file-3", "file-5", "file-1", "file-0", "file-4"]);
+    expect(screen.getByText("files / min · pausing")).toBeTruthy();
   });
 
   it("scans only the files a stop left unscanned", async () => {
@@ -288,6 +307,8 @@ describe("Stop while paused", () => {
     const pages = { ...file(2, "reading_image"), extension: ".pdf", size_bytes: 1000, progress_done: 1,
                     progress_total: 4, progress_unit: "pages" as const };
     expect(bytesPercent([pages])).toBe(25);
+    // web W98: a file a stop left unscanned was never read
+    expect(bytesPercent([file(0, "done"), file(1, "not_scanned")])).toBe(50);
   });
 
   // web W10: each file's type, and filters by type and stage
@@ -369,5 +390,30 @@ describe("Stop while paused", () => {
   it("names each file's kind as the canvas does", () => {
     expect([".tiff", ".eml", ".xlsx", ".docx", ".pdf", ".txt", ".zzz", ""].map((extension) => typeOf({ extension })))
       .toEqual(["Image", "Email", "Spreadsheet", "Word", "PDF", "Text", "ZZZ", "—"]);
+  });
+  // web W123: an SVG is a drawing, and its codes have plain words
+  it("names an SVG as a drawing and says why one couldn't be read", () => {
+    expect(typeOf({ extension: ".SVG" })).toBe("Drawing");
+    expect(errorCopy("svg_invalid").title).toBe("This SVG drawing can't be read.");
+    expect(reasonCopy("embedded_image_not_scanned").text).toBe("A picture inside the file isn't scanned");
+  });
+
+  // web W125: a DICOM file is a medical image
+  it("names a DICOM file as a medical image and says when its pixels weren't read", () => {
+    expect(typeOf({ extension: ".dcm" })).toBe("Medical image");
+    expect(errorCopy("dicom_invalid").title).toBe("This DICOM file can't be read.");
+    expect(reasonCopy("dicom_pixels_not_read").text).toBe("The image's pixels weren't read for burned-in text");
+  });
+  // web W126, W127: Word and PowerPoint 97-2003 files, and why their pictures weren't read
+  it("names .doc and .ppt files and says their pictures weren't scanned", () => {
+    expect(typeOf({ extension: ".doc" })).toBe("Word");
+    expect(typeOf({ extension: ".ppt" })).toBe("Presentation");
+    expect(errorCopy("encrypted_ppt_not_supported").title).toBe("Password-protected PowerPoint decks aren't scanned.");
+    expect(reasonCopy("ppt_pictures_not_read").text).toBe("Pictures in the PowerPoint deck weren't scanned");
+    expect(reasonCopy("doc_pictures_not_read").text).toBe("Pictures in the Word document weren't scanned");
+  });
+  // web W128: a deck's master that couldn't be read (its slides were)
+  it("says when a PowerPoint master couldn't be read", () => {
+    expect(reasonCopy("masters_not_read").text).toBe("A master slide in the PowerPoint deck couldn't be read");
   });
 });

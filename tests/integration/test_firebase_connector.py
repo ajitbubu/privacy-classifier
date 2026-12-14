@@ -85,6 +85,10 @@ class Google:
         self.auth_headers: list[str | None] = []
         self.status_for: dict[str, int] = {}  # path prefix -> status
         self.firestore_missing = self.auth_missing = self.rtdb_missing = False
+        self.generations: dict[str, str] = {}  # gap T136: an object's generation, "1" unless set
+        self.short_body = False  # gap T136: a download that breaks off before its length
+        self.reject_next_media = False  # gap T136: a token that ended early, once
+        self.media: list[str] = []
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -220,7 +224,8 @@ class Google:
             names = sorted(objects)
             page = names[start:start + 2]
             body = {"items": [{"name": n, "size": str(len(objects[n])), "md5Hash": f"md5-{len(objects[n])}-{n[-6:]}",
-                               "generation": "1", "updated": "2026-11-01T10:00:00.000Z"} for n in page]}
+                               "generation": self.generations.get(n, "1"),
+                               "updated": "2026-11-01T10:00:00.000Z"} for n in page]}
             if start + 2 < len(names):
                 body["nextPageToken"] = str(start + 2)
             return h._json(body)
@@ -228,6 +233,20 @@ class Google:
         assert query.get("alt") == "media"
         if name not in objects:
             return h._json({"error": {"code": 404}}, 404)
+        if self.reject_next_media:
+            self.reject_next_media = False
+            return h._json({"error": {"code": 401}}, 401)
+        wanted = query.get("ifGenerationMatch")
+        if wanted is not None and wanted != self.generations.get(name, "1"):
+            return h._json({"error": {"code": 412}}, 412)
+        self.media.append(name)
+        if self.short_body:
+            h.send_response(200)
+            h.send_header("Content-Length", str(len(objects[name]) + 100))
+            h.end_headers()
+            h.wfile.write(objects[name])
+            h.close_connection = True
+            return None
         return h._send(200, objects[name], "application/octet-stream")
 
     def realtime(self, h, rest, query):
@@ -542,3 +561,66 @@ def test_a_firebase_job(google, tmp_path):
             assert kept_out not in stored
     finally:
         store.close()
+
+
+# gap T136 (infra T5): a Storage file past one read's limit, of a type the streaming extractor
+# takes, is read in parts through the encrypted spool, only the generation listed; other types
+# are still refused without a download; a download that breaks off is refused.
+def test_a_large_storage_file_is_read_in_parts_in_a_run(google, tmp_path, monkeypatch):
+    import tempfile
+
+    from pii_app.extract import core
+    from pii_app.jobs import files
+
+    for module in (core, firebase):
+        monkeypatch.setattr(module, "MAX_BYTES", 4_000)
+    monkeypatch.setattr(core, "MAX_CHARS", 1_000)
+    monkeypatch.setattr(files, "PART_CHARS", 3_000)
+    spools = tmp_path / "spools"
+    spools.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(spools))
+    google.buckets[f"{PROJECT}.appspot.com"] = {
+        "exports/contacts.csv": ("name,email\n" + "".join(
+            f"Person {n},person{n}@example.com\n" for n in range(300))).encode(),
+        "exports/contacts.docx": b"PK" + b"\x00" * 5_000}
+    job = Job.model_validate({"version": 1, "name": "app", "source": {
+        "kind": "firebase", **source(google), "firestore": False, "users": False,
+        "realtime_database": False}})
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    try:
+        outcome = run_job(job, store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                          settings=Settings(provider="none", ocr=False),
+                          config=RunnerConfig(60, 120, 300))
+        assert outcome.status == "partial" and outcome.summary["failures"] == {"file_size_limit": 1}
+        source_id = store.ensure_source("app", "firebase")
+        assets = {a.locator: a for a in store.assets_for_source(source_id)}
+        streamed = assets["storage/exports/contacts.csv"]
+        assert streamed.coverage == "full" and streamed.asset_metadata["read_in_parts"] > 3
+        emails = [f for f in store.findings_for_source(source_id)
+                  if f.asset_id == streamed.id and f.entity == "EMAIL"]
+        assert len(emails) == 300
+        assert assets["storage/exports/contacts.docx"].coverage == "failed:file_size_limit"
+        assert google.media == ["exports/contacts.csv"]  # the docx was never downloaded
+        assert list(spools.iterdir()) == []
+    finally:
+        store.close()
+
+
+def test_a_storage_file_is_read_only_as_listed(google):
+    c = connector(google, firestore=False, users=False, realtime_database=False)
+    refs = {r.locator: r for r in c.list_assets()}
+    ref = refs["storage/uploads/id-card.txt"]
+    assert ref.metadata["generation"] == "1"
+    google.generations["uploads/id-card.txt"] = "2"  # replaced since it was listed
+    with pytest.raises(AssetReadError, match="asset_changed"):
+        b"".join(c.stream(ref))
+    google.generations.clear()
+    google.reject_next_media = True  # the token ended early: replaced before the body
+    assert b"".join(c.stream(ref)) == b"Passport holder dana.person@example.com\n"
+    google.short_body = True
+    with pytest.raises(SourceError, match="firebase_unreachable"):
+        c.read(ref)  # never the shorter file

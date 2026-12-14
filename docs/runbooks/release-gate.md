@@ -101,10 +101,21 @@ The same adapter with `gliner2/2.6.0`: a date or date of birth whose span holds 
 dropped (retrained runs read a whole email address as a date). Unchanged: recall 1.00,
 precision 1.00, benign flag rate 0.00, family gap 0.00.
 
+## The fifth release: lora-11 (2026-12-03, gap T109)
+
+Adapter `gliner2-lora-11` (seed 1 of three: identity cards as OCR reads them added to lora-6's
+data, with some bank letters, statements and card-and-password documents), `gliner2/2.7.0` (a
+middle name repeating a first or last name is dropped), on the model corpus with five licence
+documents added (60). Recall 1.00, precision 0.99, benign flag rate 0.00, family gap 0.04
+(limit 0.05). The gap rose from 0.00 only with the new documents (lora-6 measures 0.62 on
+them); recorded with `--accept`, the user's decision to adopt. Not the full three-seed rule:
+seed 2 failed the gap on the licence documents. Load it with
+`PII_MODEL_ADAPTER_PATH=~/.privacy-scan-local/adapters/gliner2-lora-11` (lora-6 kept beside it).
+
 ## Limits
 
 - The record says which model was measured; `--check` cannot see which model a deployment
   loads. Deploying another model (or adapter, or verifier) needs its own gate run.
 - `unpinned`: without `PII_MODEL_MANIFEST` the model's revision is not pinned; pin it
   (`privacy-scan model manifest --revision R`) so the record names exactly what was measured.
-- The corpora are small (55 and 30 documents): one document moves a rate by 0.02 to 0.03.
+- The corpora are small (60 and 30 documents): one document moves a rate by 0.02 to 0.03.

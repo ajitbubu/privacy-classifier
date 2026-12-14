@@ -14,7 +14,7 @@ const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select
                   'textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export function AccessibleDialog({ open, onClose, title, description, children, footer,
-                                  drawer = false, eyebrow, steps, icon }: {
+                                  drawer = false, eyebrow, steps, icon, badge, className }: {
   open: boolean;
   onClose: () => void;
   title: string;
@@ -28,9 +28,14 @@ export function AccessibleDialog({ open, onClose, title, description, children, 
   /** Drawer only: "Step 1 of 2" above the title. */
   eyebrow?: string;
   /** Drawer only: each step's label, and which is current, shown under the description. */
-  steps?: { label: string; current: boolean }[];
+  steps?: { label: string; current: boolean; done?: boolean }[];
   /** A decorative tile before the title (web W42: the connector's icon; web W72: a dialog's). */
   icon?: ReactNode;
+  /** Dialog only: a status chip on the title's line (web W133: the elements dialog's). */
+  badge?: ReactNode;
+  /** Dialog only: a class on the panel, for a dialog laid out apart (web W133: wider, its icon
+   *  beside the title). */
+  className?: string;
 }) {
   const titleId = useId();
   const descriptionId = useId();
@@ -93,7 +98,7 @@ export function AccessibleDialog({ open, onClose, title, description, children, 
             <ol className="ad-steps" aria-label="Steps">
               {steps.map((step) => (
                 <li key={step.label} aria-current={step.current ? "step" : undefined}
-                    className={step.current ? "ad-step ad-step--on" : "ad-step"}>{step.label}</li>
+                    className={step.current || step.done ? "ad-step ad-step--on" : "ad-step"}>{step.label}</li>
               ))}
             </ol>
           )}
@@ -105,11 +110,12 @@ export function AccessibleDialog({ open, onClose, title, description, children, 
   }
   return (
     <Dialog open onOpenChange={(next: boolean) => { if (!next) onClose(); }}>
-      <DialogContent ref={panel} showCloseButton onClose={onClose} closeButtonLabel="Close" aria-labelledby={titleId}
+      <DialogContent ref={panel} className={className} showCloseButton onClose={onClose} closeButtonLabel="Close" aria-labelledby={titleId}
                      aria-describedby={description ? descriptionId : undefined}>
         <DialogHeader>
           {icon && <span className="ad-dialog-icon" aria-hidden="true">{icon}</span>}
-          <DialogTitle id={titleId}>{title}</DialogTitle>
+          {badge ? <div className="ad-dialog-titlerow"><DialogTitle id={titleId}>{title}</DialogTitle>{badge}</div>
+            : <DialogTitle id={titleId}>{title}</DialogTitle>}
           {description && <DialogDescription id={descriptionId}>{description}</DialogDescription>}
         </DialogHeader>
         {children}
