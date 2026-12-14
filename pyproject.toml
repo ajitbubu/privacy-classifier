@@ -59,6 +59,8 @@ dev = [
   "mypy>=1.13,<2",
   "types-PyYAML>=6,<7",
   "pytest-cov>=6,<8",
+  # tests/unit/test_id_packs.py builds the wheel in-process (Python 3.12 venvs ship no setuptools)
+  "setuptools>=75",
 ]
 postgres = [
     "psycopg[binary]>=3.2,<4",
@@ -173,7 +175,9 @@ python_version = "3.12"
 module = ["boto3.*", "botocore.*", "defusedxml.*", "olefile.*", "openpyxl.*", "paddleocr.*", "xlrd.*",
           "paramiko.*", "pyarrow.*", "pypdfium2.*", "pytesseract.*", "regex.*", "fastavro.*",
           "gliner2.*", "extract_msg.*", "watchdog.*", "peft.*", "transformers.*", "torch.*",
-          "jpype.*", "pymongo.*", "bson.*", "pi_heif.*"]
+          "jpype.*", "pymongo.*", "bson.*", "pi_heif.*",
+          # optional extras CI does not install (dicom, spserver, oracle)
+          "numpy.*", "pydicom.*", "requests_ntlm.*", "oracledb.*"]
 ignore_missing_imports = true
 
 # gap T50: `pytest --cov` fails under 85% (89% on 2026-11-19). Migrations run inside

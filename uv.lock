@@ -1678,6 +1678,7 @@ dev = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "ruff" },
+    { name = "setuptools" },
     { name = "types-pyyaml" },
 ]
 dicom = [
@@ -1793,6 +1794,7 @@ requires-dist = [
     { name = "regex", specifier = ">=2024.4" },
     { name = "requests-ntlm", marker = "extra == 'spserver'", specifier = ">=1.3,<2" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.11,<1" },
+    { name = "setuptools", marker = "extra == 'dev'", specifier = ">=75" },
     { name = "sqlalchemy", specifier = ">=2.0.30,<3" },
     { name = "sqlalchemy-hana", marker = "extra == 'hana'", specifier = ">=4,<6" },
     { name = "torch", marker = "sys_platform == 'linux' and extra == 'gliner2'", specifier = ">=2.2,<3", index = "https://download.pytorch.org/whl/cpu" },

@@ -184,6 +184,7 @@ def test_a_scan_is_pointed_at_an_adapter_by_setting(tmp_path, monkeypatch):
     from pii_app.settings import load_settings
 
     seen = {}
+    monkeypatch.setenv("PII_DEVICE", "cpu")  # the detector is replaced: no torch to find a GPU with
     monkeypatch.setattr(providers, "GLiNER2Detector",
                         lambda path, device, **options: seen.update(options) or "detector")
     monkeypatch.setenv("PII_NER_PROVIDER", "gliner2")

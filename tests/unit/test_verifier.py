@@ -130,7 +130,11 @@ def test_loading_fails_explicitly(tmp_path, monkeypatch):
     junk = tmp_path / "junk"
     junk.mkdir()
     (junk / "config.json").write_text("{}")
-    with pytest.raises(ScanError, match="local_verifier_unloadable"):
+    # without torch and transformers (CI's extras) loading stops earlier, as explicitly
+    import importlib.util
+    unloadable = ("local_verifier_unloadable" if importlib.util.find_spec("torch")
+                  else "verifier_dependencies_missing")
+    with pytest.raises(ScanError, match=unloadable):
         LocalVerifier(str(junk))
     assert build_verifier(Settings(provider="none")) is None
     with pytest.raises(ScanError, match="verifier_needs_a_model"):
