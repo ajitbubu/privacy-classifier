@@ -639,3 +639,30 @@ above still override it.
 | Date | Change | Target | Reason |
 |------|--------|--------|--------|
 | 2026-12-07 | Initial setup: four agents, orchestrator, tools registry, setup check | All | user ran harness-setup |
+
+
+
+## Privacy Transformation Engine — Development Instructions
+
+The authoritative specification for the Privacy Transformation Engine is located at:
+
+`docs/specs/privacy-transformation/spec.md`
+
+Before implementing any privacy transformation capability:
+
+1. Read the master specification and existing repository documentation.
+2. Inspect the existing detection, classification, redaction, policy, vault, worker and connector implementations.
+3. Reuse existing capabilities rather than creating duplicate services.
+4. Follow spec-driven development.
+5. Maintain backward compatibility with existing APIs, CLI commands, database schemas and frontend workflows.
+6. Never modify original source data by default.
+7. Never expose raw personal data, encryption keys or secrets in logs.
+8. Preserve local-first and on-premises deployment capabilities.
+9. Implement feature flags for incomplete transformation capabilities.
+10. Do not classify transformed data as anonymous without appropriate privacy-risk validation and release approval.
+11. Maintain separate semantics for finding suppression and data suppression.
+12. Do not remove existing SQL tokenization restrictions without implementing and validating safe vault coordination.
+13. Add unit, integration, security and frontend tests for every capability.
+14. Update the implementation plan, task tracker and acceptance criteria after each milestone.
+
+Do not implement all transformation capabilities in a single pull request. Deliver incremental, independently testable changes.

@@ -45,3 +45,14 @@ The Overview screen hand-off spec that commits 19ebb73 and f7d4232 follow is not
 - an unprefixed citation (`eng D7`, `design 3B`, `plan T10`, `(T11)`, `ET3`) is left in code;
 - a Built or Partial PRD requirement has no citation in code or in a test, or a Not built one is cited;
 - a task the gap plan marks done (`- [x]`) is cited by no test.
+
+
+
+## Privacy Transformation Engine
+
+- [Master Specification](privacy-transformation/spec.md)
+- Status: Proposed
+- Product: Data Safeguard
+- Scope: Privacy-preserving data transformations
+- Dependencies: Discovery, Classification, Redaction,
+  Policy Engine, Token Vault and Connector Framework.
