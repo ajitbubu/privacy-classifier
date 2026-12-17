@@ -489,15 +489,20 @@ class RuleDetector:
         ):
             add(match, "SECRET", "credential_context_candidate", group=2)
 
+        reported: set[tuple[str, int, int]] = set()  # gap T148: two rules, one value, once
         for rule in ID_RULES:
             for match in re.finditer(rule.pattern, text):
+                if (rule.entity, *match.span()) in reported:
+                    continue
                 labeled = label_before(text, match.start(), rule.label)
                 if rule.validate(match.group()) and (labeled or rule.standalone):
-                    validation = (
-                        "checksum_pass_not_issuance_verified"
-                        if rule.has_checksum
-                        else "structure_and_label_only"
-                    )
+                    if rule.has_checksum:
+                        validation = "checksum_pass_not_issuance_verified"
+                    elif labeled:
+                        validation = "structure_and_label_only"
+                    else:
+                        # gap T148: no label and no checksum (a known UPI handle): not evidence
+                        validation = "standalone_structure_only"
                 elif labeled:
                     validation = "validation_failed_review_possible_placeholder_or_ocr"
                 elif self.broad and rule.has_checksum and rule.validate(match.group()):
@@ -505,6 +510,7 @@ class RuleDetector:
                 else:
                     continue
                 add(match, rule.entity, validation)
+                reported.add((rule.entity, *match.span()))
                 if labeled:
                     claimed.append(match.span())
 

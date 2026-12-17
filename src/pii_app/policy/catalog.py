@@ -105,6 +105,7 @@ DATA_TYPES: dict[str, tuple[str, str, str, str]] = {
                            "XXXXXXXXXXXX"),
     "FINANCIAL_DETAILS": ("pfi", "Financial details", "Income, balances and similar.", "X,XX,XXX"),
     "IN_UPI_ID": ("pfi", "UPI ID", "UPI handles in the name@bank format.", "XXXXX@XXXX"),
+    "IN_MMID": ("pfi", "MMID", "IMPS Mobile Money Identifiers (7 digits).", "XXXXXXX"),  # gap T148
     "IN_GSTIN": ("pfi", "GSTIN", "Indian GST registration numbers.", "XXXXXXXXXXXXXXX"),
     "GENETIC_DATA": ("sens", "Genetic data", "Genetic test results or markers.", "XXXXXXX"),
     "BIOMETRIC_DATA": ("sens", "Biometric data", "Fingerprint, face or iris references.", "XXXXXXXXXXXX"),

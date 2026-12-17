@@ -88,6 +88,7 @@ RULES = {
     "IN_ABHA": digits,
     "IN_CKYC": digits,
     "IN_UAN": digits,
+    "IN_MMID": digits,  # gap T148
     "JP_MY_NUMBER": digits,
     "PAYMENT_CARD": digits,
     "ROUTING_NUMBER": digits,

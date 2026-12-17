@@ -47,17 +47,18 @@ none.
 
 | | True positives | False positives | Missed |
 |---|---|---|---|
-| Balanced | 670 | 0 | 0 |
-| Broad | 670 | 36 | 0 |
+| Balanced | 710 | 0 | 0 |
+| Broad | 710 | 36 | 0 |
 
 Broad found nothing that Balanced missed, and added 36 false positives: 11 as Japanese My
 Number, 7 as Aadhaar, 7 as tax IDs, 5 as Canadian SIN, 5 as UK NHS number and 1 as Brazilian
 CPF. (Re-measured 2026-11-30 after gaps T86, T87 and T89 added 340 identifier gold values to the
-corpus; the first measurement, on 330 values, was 17: 3 Aadhaar, 9 My Number, 5 NHS.)
+corpus; the first measurement, on 330 values, was 17: 3 Aadhaar, 9 My Number, 5 NHS. Re-measured
+2026-12-17 after gap T148 added 20 UPI IDs and 20 MMIDs: the 36 are unchanged.)
 
 This shows the cost only. The corpus was written for the rules, so every true identifier in
-it has its label and Balanced already finds all of them. It contains no unlabelled true
-identifier, which is the only thing Broad could find. The benefit of Broad is therefore
+it has its label (or, gap T148, a known UPI handle) and Balanced already finds all of them. It
+contains no true identifier that Balanced leaves out, which is the only thing Broad could find. The benefit of Broad is therefore
 **not measured**: it depends on how often real documents carry identifiers with no label
 near them, and synthetic data cannot say.
 

@@ -236,6 +236,11 @@ def _th(rng_: random.Random) -> str:
     return "".join(map(str, d)) + str((11 - sum(x * (13 - i) for i, x in enumerate(d)) % 11) % 10)
 
 
+def _vpa(rng_: random.Random) -> str:  # gap T148: a few of the pack's known handles
+    name = "".join(rng_.choice(UPPER.lower()) for _ in range(rng_.randint(3, 8)))
+    return f"{name}{_num(rng_, 2)}@{rng_.choice(('ybl', 'okaxis', 'oksbi', 'paytm', 'ibl'))}"
+
+
 # entity, label written before the value, value maker, check, how many values (10 per document)
 ID_RULE_GOLD: list[tuple[str, str, Callable[[random.Random], str], Callable[[str], bool], int]] = [
     ("CA_SIN", "SIN", lambda r: _group(_num(r, 9), (3, 3, 3)), ca_sin_valid, 20),
@@ -270,6 +275,9 @@ ID_RULE_GOLD: list[tuple[str, str, Callable[[random.Random], str], Callable[[str
     ("TH_NATIONAL_ID", "Thai ID",
      lambda r: (lambda v: f"{v[0]}-{v[1:5]}-{v[5:10]}-{v[10:12]}-{v[12]}")(_th(r)), th_id_valid, 10),
     ("TH_NATIONAL_ID", "เลขประจำตัวประชาชน", _th, th_id_valid, 10),
+    # gap T148: a UPI ID with a known handle after a word that is not its label, and the MMID
+    ("IN_UPI_ID", "Pay to", _vpa, lambda v: True, 20),
+    ("IN_MMID", "MMID", lambda r: _num(r, 7), lambda v: True, 20),
 ]
 
 

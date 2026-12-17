@@ -37,6 +37,9 @@ VERSIONS: dict[str, str] = {
     # gap T89: MY_NRIC, TH_NATIONAL_ID
     "starter-multi-jurisdiction/0.4.2":
         "f7dd0b5fdad343f0c5d487b899caff6ef47d4a7b597e0f8a98ce33d897200a0d",
+    # gap T148: IN_MMID
+    "starter-multi-jurisdiction/0.4.3":
+        "a3a26f207342b71a40dd9e198ce90d962e5b6ad6a4df4854041716b1b2ad6149",
 }
 
 

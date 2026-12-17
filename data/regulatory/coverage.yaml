@@ -162,7 +162,8 @@ categories:
   - {framework: DPDP_INDIA, category: "Digital personal data: other Indian identifiers",
      status: detected,
      entities: [IN_VOTER_ID, IN_UAN, IN_ABHA, IN_CKYC, IN_RATION_CARD, IN_GSTIN, IN_UPI_ID,
-                DRIVERS_LICENSE, VEHICLE_ID, BANK_ACCOUNT]}
+                IN_MMID, DRIVERS_LICENSE, VEHICLE_ID, BANK_ACCOUNT],
+     note: "UPI IDs with a known handle need no label; MMID needs its label (gap T148)"}
   - {framework: DPDP_INDIA, category: "Children under 18 (s. 9)", status: detected,
      entities: [CHILD_AGE]}
   - {framework: DPDP_INDIA, category: "Aadhaar VID, masked Aadhaar, passport, TAN, ESIC, EPF",

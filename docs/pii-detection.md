@@ -132,14 +132,15 @@ match has no evidence.
 | Names in form fields | FIRST_NAME, MIDDLE_NAME, LAST_NAME, ALIAS | `First name: X`, `aka X`; the value must start with a capital |
 | Other | MARITAL_STATUS, SECRET (credentials, answers to security questions), COMMUNICATION_CONTENT | Label and value list; credential context |
 
-**Country ID rules** (`identifiers.py` and the YAML packs in `detectors/packs/`, 33 rules). Each
+**Country ID rules** (`identifiers.py` and the YAML packs in `detectors/packs/`, 35 rules). Each
 needs its label nearby, unless marked *standalone* because the format and checksum are
-distinctive enough alone:
+distinctive enough alone (or, gap T148, a UPI ID's handle is a known UPI app or bank handle: no
+checksum, so reported as `standalone_structure_only`, which is not evidence at Strict):
 
 | Pack | Entities (checksum) |
 |---|---|
 | us | ROUTING_NUMBER (ABA) |
-| in | IN_AADHAAR (Verhoeff), IN_PAN, IN_VOTER_ID, DRIVERS_LICENSE, IN_GSTIN (checksum, standalone), ROUTING_NUMBER (IFSC), plus IN_ABHA, IN_CKYC, IN_UAN, IN_RATION_CARD, IN_UPI_ID in `identifiers.py` |
+| in | IN_AADHAAR (Verhoeff), IN_PAN, IN_VOTER_ID, DRIVERS_LICENSE, IN_GSTIN (checksum, standalone), ROUTING_NUMBER (IFSC), plus IN_ABHA, IN_CKYC, IN_UAN, IN_RATION_CARD, IN_UPI_ID (standalone with a known handle, gap T148), IN_MMID (7 digits, label required, gap T148) in `identifiers.py` |
 | uk | UK_NHS_NUMBER (mod 11), UK_NATIONAL_INSURANCE_NUMBER |
 | ca | CA_SIN (Luhn), CA_HEALTH_CARD (Ontario OHIP, Quebec RAMQ, BC PHN, Alberta) |
 | au | AU_MEDICARE_NUMBER, TAX_ID (TFN) |

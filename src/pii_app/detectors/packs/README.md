@@ -22,7 +22,10 @@ rules:
 How a match is judged (identifiers.py docstring): valid and (labelled or standalone) is a
 candidate; invalid but labelled goes to review; otherwise it is dropped. Mark a rule
 `standalone` only when a random value passes its format and check less than about 1 time in
-1,000 (spec section 3, assumption A2).
+1,000 (spec section 3, assumption A2). One exception (gap T148, the user's decision): UPI IDs
+whose handle is on in.yaml's list of known UPI handles; with no checksum, such a match without a
+label is `standalone_structure_only`, not evidence. A value two rules of one entity match is
+reported once, by the first.
 
 To add a country: a new file here, its name in `PACK_ORDER`, any new check in `CHECKS`, gold in
 `eval/build_corpus.py` `ID_RULE_GOLD`, unit tests, a policy entity if it is new, and the

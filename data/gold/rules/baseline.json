@@ -133,6 +133,17 @@
    "recall": 1.0,
    "tp": 10
   },
+  "IN_MMID": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 20,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 20
+  },
   "IN_PAN": {
    "fn": 0,
    "fp": 0,
@@ -159,12 +170,12 @@
    "fn": 0,
    "fp": 0,
    "fp_review": 0,
-   "overlap_found": 10,
+   "overlap_found": 30,
    "overlap_precision": 1.0,
    "overlap_recall": 1.0,
    "precision": 1.0,
    "recall": 1.0,
-   "tp": 10
+   "tp": 30
   },
   "IN_VOTER_ID": {
    "fn": 0,

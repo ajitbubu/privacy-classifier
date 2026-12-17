@@ -30,10 +30,26 @@ rules:
     labels: ['\bIFSC\b|(?<![\u0900-\u097F])आईएफएससी(?![\u0900-\u097F])']
     check: not_placeholder
     has_checksum: false
+  # gap T148: a VPA whose handle is a known UPI app or bank handle needs no label (the user,
+  # 2026-12-17). A curated, partial list, not NPCI's registry; any other handle needs the label
+  # (the rule below). No checksum, so an unlabelled match is not evidence at the Strict level.
+  - entity: IN_UPI_ID
+    pattern: '(?<![\w.@-])[A-Za-z0-9][A-Za-z0-9._-]{1,255}@(?i:ybl|ibl|axl|okhdfcbank|okicici|oksbi|okaxis|paytm|ptyes|ptaxis|pthdfc|ptsbi|apl|yapl|rapl|upi|waicici|waaxis|wahdfcbank|wasbi|axisbank|icici|hdfcbank|sbi|kotak|yesbank|idfcbank|indus|federal|aubank|pnb|ikwik|freecharge)(?![\w.@-])'
+    labels: ['\bUPI\b|\bVPA\b|(?<![\u0900-\u097F])यूपीआई(?![\u0900-\u097F])']
+    check: any
+    has_checksum: false
+    standalone: true
   - entity: IN_UPI_ID
     pattern: '(?<![\w.@-])[A-Za-z0-9][A-Za-z0-9._-]{1,255}@[A-Za-z]{2,64}(?![\w.@-])'
     labels: ['\bUPI\b|\bVPA\b|(?<![\u0900-\u097F])यूपीआई(?![\u0900-\u097F])']
     check: any
+    has_checksum: false
+  # gap T148: India's IMPS Mobile Money Identifier, 7 digits (the first 4 the bank's NBIN, not
+  # checked). No checksum and a common length, so the label is always required.
+  - entity: IN_MMID
+    pattern: '(?<![\w.-])\d{7}(?![\w-])'
+    labels: ['\bMMID\b|mobile\s+money\s+identifier']
+    check: not_placeholder
     has_checksum: false
   - entity: IN_UAN
     pattern: '(?<![\w.-])\d{12}(?![\w-])'

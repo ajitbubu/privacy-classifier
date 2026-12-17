@@ -11,7 +11,7 @@ never by changing detectors.
 
 from ..schema import RegulatoryMapping
 
-POLICY_VERSION = "starter-multi-jurisdiction/0.4.2"  # gap T89: MY_NRIC, TH_NATIONAL_ID
+POLICY_VERSION = "starter-multi-jurisdiction/0.4.3"  # gap T148: IN_MMID
 
 # framework -> (citation URL, whether the URL was verified to load the official text)
 FRAMEWORKS = {
@@ -115,6 +115,7 @@ ENTITY_TRAITS: dict[str, set[str]] = {
     # proprietor, whose PAN it embeds. Candidate only, never RESTRICTED alone.
     "IN_GSTIN": {"personal"},
     "IN_UPI_ID": {"personal", "financial_combo"},
+    "IN_MMID": {"personal", "financial_combo"},  # gap T148: as a UPI ID
     "UK_NHS_NUMBER": {"personal", "gov_id"},
     # gap T87: a provincial health card number identifies a person to a health plan; it is a
     # government identifier, not health data (no special_health trait)
